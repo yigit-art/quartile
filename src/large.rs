@@ -4,7 +4,7 @@
 use crate::aggregates::Running;
 use crate::csv::{self, Layout};
 use crate::engine::{Engine, pick, run_kernel, stop_at_no_rows};
-use crate::files::Format;
+use crate::files::{self, Format};
 use crate::host::{self, stop};
 use crate::ir::{AggCall, Plan, PlanStep};
 use crate::json;
@@ -13,7 +13,7 @@ use crate::table::{Column, SHOWN, Table};
 use crate::text::FastMap;
 use crate::types::*;
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{excel, files, pq};
+use crate::{excel, pq};
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -422,10 +422,48 @@ struct Output {
     to: Target,
 }
 
+enum TextWriter {
+    Plain(BufWriter<File>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Gzip(Box<flate2::write::GzEncoder<BufWriter<File>>>),
+}
+
+impl TextWriter {
+    fn new(path: &Path, gzip: bool) -> std::io::Result<Self> {
+        if gzip {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let out = BufWriter::new(File::create_new(path)?);
+                let encoder = flate2::write::GzEncoder::new(out, Default::default());
+                return Ok(Self::Gzip(Box::new(encoder)));
+            }
+            #[cfg(target_arch = "wasm32")]
+            return Err(std::io::Error::other(files::GZIP_NOT_HERE));
+        }
+        Ok(Self::Plain(BufWriter::new(File::create(path)?)))
+    }
+
+    fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        match self {
+            Self::Plain(file) => file.write_all(bytes),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Gzip(encoder) => encoder.write_all(bytes),
+        }
+    }
+
+    fn finish(self) -> std::io::Result<()> {
+        match self {
+            Self::Plain(mut file) => file.flush(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Gzip(encoder) => encoder.finish()?.flush(),
+        }
+    }
+}
+
 enum Target {
-    Csv(BufWriter<File>),
+    Csv(TextWriter, PathBuf),
     /// Whether it is a list, and whether it has rows already.
-    Json(BufWriter<File>, bool, bool),
+    Json(TextWriter, bool, bool),
     #[cfg(not(target_arch = "wasm32"))]
     Parquet(pq::Writer),
     #[cfg(not(target_arch = "wasm32"))]
@@ -438,7 +476,9 @@ impl Output {
         let mut unfinished = path.clone().into_os_string();
         unfinished.push(".unfinished");
         let unfinished = PathBuf::from(unfinished);
-        let format = Format::of(&path);
+        let gzip = files::gzip_name(&path).unwrap_or_else(|e| failed(&path, e));
+        let name = gzip.unwrap_or(&path);
+        let format = Format::of(name);
         #[cfg(not(target_arch = "wasm32"))]
         if let Format::Parquet | Format::Excel = format {
             let to = if format == Format::Parquet {
@@ -452,7 +492,7 @@ impl Output {
             return Output { path, unfinished, to };
         }
         let start = || {
-            let mut file = BufWriter::new(File::create(&unfinished)?);
+            let mut file = TextWriter::new(&unfinished, gzip.is_some())?;
             Ok(match format {
                 Format::Json => {
                     file.write_all(b"[\n")?;
@@ -460,8 +500,8 @@ impl Output {
                 }
                 Format::JsonLines => Target::Json(file, false, false),
                 _ => {
-                    file.write_all(&csv::header(schema, &path))?;
-                    Target::Csv(file)
+                    file.write_all(&csv::header(schema, name))?;
+                    Target::Csv(file, name.to_owned())
                 }
             })
         };
@@ -476,8 +516,8 @@ impl Output {
                 *started |= batch.rows > 0;
                 file.write_all(rows.as_bytes()).map_err(|e| e.to_string())
             }
-            Target::Csv(file) => {
-                file.write_all(&csv::rows(batch, &self.path)).map_err(|e| e.to_string())
+            Target::Csv(file, name) => {
+                file.write_all(&csv::rows(batch, name)).map_err(|e| e.to_string())
             }
             #[cfg(not(target_arch = "wasm32"))]
             Target::Parquet(writer) => writer.add(batch),
@@ -489,10 +529,10 @@ impl Output {
 
     fn finish(self) {
         let done = match self.to {
-            Target::Csv(mut file) => file.flush().map_err(|e| e.to_string()),
+            Target::Csv(file, _) => file.finish().map_err(|e| e.to_string()),
             Target::Json(mut file, in_list, _) => {
                 let end: &[u8] = if in_list { b"\n]\n" } else { b"" };
-                file.write_all(end).and_then(|_| file.flush()).map_err(|e| e.to_string())
+                file.write_all(end).and_then(|_| file.finish()).map_err(|e| e.to_string())
             }
             #[cfg(not(target_arch = "wasm32"))]
             Target::Parquet(writer) => writer.finish(),
