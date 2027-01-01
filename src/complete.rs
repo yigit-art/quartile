@@ -73,6 +73,7 @@ pub const STEPS: &[(&str, &str, &str)] = &[
     ("regress", "regress price on size", "A linear model of one column by others."),
     ("compare", "compare revenue by variant", "The mean of each group, and how they differ."),
     ("bars", "bars revenue by city", "Draws a bar for each row."),
+    ("boxes", "boxes price by city", "Draws how the values of each group are spread."),
     ("histogram", "histogram price", "Draws how many rows there are in each range."),
     ("plot", "plot revenue by day", "Draws a line or dots."),
     ("group", "group city { n = count() }", "One row for each group."),

@@ -1,4 +1,4 @@
-use super::{Code, Function};
+use super::{Code, Function, whole};
 
 pub const FUNCTIONS: &[Function] = &[
     Function {
@@ -6,6 +6,6 @@ pub const FUNCTIONS: &[Function] = &[
         about: "Rounds down to a whole number.",
         example: "floor(2.7)",
         gives: "2",
-        code: Code::FloatToInt(|a| a.floor() as i64),
+        code: Code::FloatToInt(|a| whole(a.floor())),
     },
 ];
