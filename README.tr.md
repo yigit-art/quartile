@@ -60,6 +60,9 @@ quartile run main.qtl
 - **Birikimli toplam ve özet tablolar.** `window` her satıra hareketli ortalama, sıra numarası ya da önceki satırı ekler;
   `pivot` yeni sütunların adını program çalışmadan bilir.
 - **Grafikler de var.** `bars`, `histogram` ve `plot` terminalde çizer ya da SVG olarak kaydeder.
+- **Paylaşılacak raporlar.** `quartile report dosya.qtl`, tabloları, grafikleri ve yazıları tek bir HTML sayfasında toplar.
+- **Veri elinde olmadan kontrol.** `quartile schema` dosyaların sütunlarını ve türlerini yazar; program bu dosyayla, veri
+  olmadan da denetlenir.
 - **Testler dilin içinde.** `test` blokları yaz, `quartile test` ile çalıştır.
 
 Başlamak için tarayıcıda çalışan [on kısa ders](https://yigit-art.github.io/quartile/learn.html) var (İngilizce).

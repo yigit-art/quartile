@@ -6,6 +6,7 @@ use crate::interpret;
 use crate::ir::*;
 use crate::keys::{self, Index, NONE, group_ids};
 use crate::large;
+use crate::page;
 use crate::parallel;
 use crate::pivot;
 use crate::sort;
@@ -28,6 +29,15 @@ pub struct Engine {
     pub tables: Vec<Arc<Table>>,
     pub trace: bool,
     pub failed_assert: Option<usize>,
+}
+
+/// Shows a table on the terminal or on the page that is being made.
+pub fn show(table: &Table) {
+    if page::is_on() {
+        page::table(table);
+    } else {
+        host::print(&(table.show() + "\n"));
+    }
 }
 
 /// Which outputs a kernel writes. Without filters every row survives, so
@@ -167,10 +177,12 @@ impl Engine {
                     Arc::new(t)
                 }
                 PlanStep::Chart(chart, file) => {
-                    let drawn = chart.draw(&table, file.is_some()).unwrap_or_else(|e| {
+                    let on_page = file.is_none() && page::is_on();
+                    let drawn = chart.draw(&table, file.is_some() || on_page).unwrap_or_else(|e| {
                         stop(&format!("`{}` on line {} {e}", chart.name(), plan_ref.line))
                     });
                     match file {
+                        None if on_page => page::chart(&drawn),
                         None => host::print(&(drawn + "\n")),
                         Some(path) => {
                             if let Err(e) = host::write_file(path.as_ref(), drawn.as_bytes()) {
@@ -181,7 +193,7 @@ impl Engine {
                     continue;
                 }
                 PlanStep::Show => {
-                    host::print(&(table.show() + "\n"));
+                    show(&table);
                     continue;
                 }
                 PlanStep::Save(path) => {

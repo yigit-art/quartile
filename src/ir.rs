@@ -3,10 +3,12 @@ use crate::aggregates::Starter;
 use crate::ast::{JoinKind, Op};
 use crate::chart::Chart;
 use crate::functions::Function;
+use crate::schema::Load;
 use crate::stats::Stat;
 use crate::table::Table;
 use crate::types::{Schema, Ty};
 use crate::window::WindowCall;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -177,4 +179,8 @@ pub struct Module {
     pub tests: Vec<(String, TBlock)>,
     pub plans: Vec<Plan>,
     pub tables: Vec<Arc<Table>>,
+    /// The files that the script loads, and the values of the columns that
+    /// `pivot` looked up.
+    pub loads: Vec<Load>,
+    pub values: HashMap<(usize, usize), Vec<i64>>,
 }

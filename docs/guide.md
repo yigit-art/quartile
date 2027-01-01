@@ -215,6 +215,50 @@ Istanbul  ███████████████████████�
 Add a file name for an image that goes into a page or a report: `bars income by city to "income.svg"`. In a
 browser, it shows the exact numbers when you point at a bar or a dot.
 
+## A report to share
+
+```sh
+quartile report sales.qtl
+```
+
+runs a script and makes `sales.html`, one page with everything that the script shows: tables with up to 100 rows, charts that
+give the exact numbers when you point at them, and what `print` writes. A printed line that starts with `#` is a heading:
+
+```
+print("# How the shop is doing")
+print("There were", orders |> compute count(), "orders.")
+orders |> group city { income = sum(price) } |> bars income by city
+```
+
+The page needs no other files and no connection, so it can be sent as it is. It holds the script, folded away at its end;
+`--no-script` leaves that out. [`examples/report.qtl`](../examples/report.qtl) is a longer one.
+
+## Checking without the data
+
+A script is checked against its files, so these have to be there. Where they are not, such as in the tests of a repository, or
+because the data is large or private, a schema file can stand in for them:
+
+```sh
+quartile schema report.qtl                          # makes report.schema
+quartile check report.qtl --schema report.schema    # reads no data
+quartile test report.qtl --schema report.schema
+```
+
+The schema file says which columns there are:
+
+```
+"orders.csv"
+    city: str in ["Lima", "Osaka"]
+    price: float
+    discount: float?
+```
+
+It holds no rows, and only the values of columns that `pivot` turns into columns, after `in`. It is meant to be read and
+changed: with a `?` after a type that has no gaps today, the script has to say what it does when there are some.
+
+With `quartile run report.qtl --schema report.schema`, the data is read, and the script stops before it starts if a column is
+gone, has another type, or has missing values where the schema allows none. New columns are fine.
+
 ## Files larger than memory
 
 There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more is not kept in memory: checking the script reads it

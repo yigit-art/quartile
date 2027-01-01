@@ -55,7 +55,7 @@ impl Offer {
     }
 }
 
-fn is_plain(name: &str) -> bool {
+pub fn is_plain(name: &str) -> bool {
     matches!(&lex(name).as_deref(), Ok([(Tok::Ident(word), _), ..]) if word == name)
         && !parser::RESERVED.contains(&name)
 }

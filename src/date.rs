@@ -49,6 +49,13 @@ pub fn text(date: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
+/// Today's date in UTC.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn today() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    text(now.map_or(0, |t| t.as_secs() as i64 / 86_400))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

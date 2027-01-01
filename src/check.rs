@@ -9,6 +9,7 @@ use crate::functions;
 use crate::hints;
 use crate::ir::*;
 use crate::large;
+use crate::schema::{self, Described, Load};
 use crate::stats::Stat;
 use crate::table;
 use crate::table::Table;
@@ -72,6 +73,13 @@ struct Checker<'a> {
     result: Option<Arc<Schema>>,
     /// Set when an editor asks what can be written at the marker.
     offers: Option<Vec<Offer>>,
+    /// What files are taken to be, without reading them.
+    described: Option<&'a [Described]>,
+    /// What files have to be.
+    expected: Option<&'a [Described]>,
+    loads: Vec<Load>,
+    /// The values of columns that `pivot` looked up, by table and column.
+    values: HashMap<(usize, usize), Vec<i64>>,
 }
 
 /// A function on tables, checked for tables with these columns.
@@ -105,8 +113,19 @@ fn columns(schema: &Schema) -> String {
     columns.join(", ")
 }
 
-pub fn check(program: &Program, src: &str, dir: &Path) -> Result<Module> {
-    Checker::new(program, src, dir)?.check(program)
+/// Files have to be as `described`. Without `data` they are not read, but taken
+/// to be that way.
+pub fn check(
+    program: &Program,
+    src: &str,
+    dir: &Path,
+    described: Option<&[Described]>,
+    data: bool,
+) -> Result<Module> {
+    let mut c = Checker::new(program, src, dir)?;
+    c.described = described.filter(|_| !data);
+    c.expected = described.filter(|_| data);
+    c.check(program)
 }
 
 /// What can stand where the marker is, and the tables that were read.
@@ -158,6 +177,10 @@ impl<'a> Checker<'a> {
             open: Vec::new(),
             result: None,
             offers: None,
+            described: None,
+            expected: None,
+            loads: Vec::new(),
+            values: HashMap::new(),
         })
     }
 
@@ -183,7 +206,9 @@ impl<'a> Checker<'a> {
         }
         c.no_printing_in_kernels()?;
         let (funcs, plans) = (std::mem::take(&mut c.done), std::mem::take(&mut c.plans));
-        Ok(Module { funcs, main, tests, plans, tables: std::mem::take(&mut c.tables) })
+        let (tables, loads) = (std::mem::take(&mut c.tables), std::mem::take(&mut c.loads));
+        let values = std::mem::take(&mut c.values);
+        Ok(Module { funcs, main, tests, plans, tables, loads, values })
     }
 }
 
@@ -715,15 +740,34 @@ impl Checker<'_> {
                 let id = match self.files.get(&key) {
                     Some(id) => *id,
                     None => {
-                        let table = match files::read(&path, sheet.as_deref()) {
-                            Ok(t) => t,
-                            Err(message) => {
-                                return err(e.span, format!("cannot load \"{file}\": {message}"));
-                            }
+                        let id = self.tables.len();
+                        // Tests run, so they need the data itself.
+                        let table = match self.described.filter(|_| !self.in_test) {
+                            Some(all) => self.described(all, file, sheet, e.span)?,
+                            None => match files::read(&path, sheet.as_deref()) {
+                                Ok(t) => t,
+                                Err(message) => {
+                                    let message = format!("cannot load \"{file}\": {message}");
+                                    return err(e.span, message);
+                                }
+                            },
                         };
+                        if let Some(files) = self.expected {
+                            let wrong = schema::differences(files, file, sheet, &table.schema);
+                            if !wrong.is_empty() {
+                                let file = schema::title(file, sheet);
+                                return err_help(
+                                    e.span,
+                                    format!("{file} is not as the schema file says"),
+                                    wrong.join("; "),
+                                );
+                            }
+                        }
                         self.tables.push(Arc::new(table));
-                        self.files.insert(key, self.tables.len() - 1);
-                        self.tables.len() - 1
+                        self.files.insert(key, id);
+                        let (file, sheet) = (file.clone(), sheet.clone());
+                        self.loads.push(Load { file, sheet, table: id });
+                        id
                     }
                 };
                 self.const_table(id, line)
@@ -739,6 +783,29 @@ impl Checker<'_> {
                 self.pipe(source, steps, line)?
             }
         })
+    }
+
+    /// A file that is not read, as an empty table.
+    fn described(
+        &mut self,
+        all: &[Described],
+        file: &str,
+        sheet: &Option<String>,
+        span: Span,
+    ) -> Result<Table> {
+        let Some(d) = all.iter().find(|d| d.file == file && d.sheet == *sheet) else {
+            return err_help(
+                span,
+                format!("the schema file does not describe {}", schema::title(file, sheet)),
+                "`quartile schema` makes a schema file with all files of a script",
+            );
+        };
+        let id = self.tables.len();
+        for (column, values) in &d.values {
+            self.values.insert((id, *column), values.clone());
+        }
+        let columns = vec![Arc::new(Vec::new()); d.schema.len()];
+        Ok(Table { schema: Arc::new(d.schema.clone()), columns, rows: 0, large: None })
     }
 
     fn const_table(&self, id: usize, line: usize) -> TExpr {
@@ -2048,8 +2115,24 @@ impl Checker<'_> {
                 ),
             );
         };
+        if let Some(values) = self.values.get(&(id, column)) {
+            return Ok(values.clone());
+        }
+        if self.described.is_some() && self.loads.iter().any(|l| l.table == id) {
+            return err_help(
+                by.span,
+                format!("the schema file does not say which values `{n}` has"),
+                format!(
+                    "list them there, such as `{n}: {} in [...]`, or here with `by {n} in [...]`",
+                    field.ty
+                ),
+            );
+        }
         match large::values(&self.tables[id], column, LIMIT) {
-            Some(values) => Ok(values),
+            Some(values) => {
+                self.values.insert((id, column), values.clone());
+                Ok(values)
+            }
             None => err_help(
                 by.span,
                 format!("`{n}` has more than {LIMIT} different values, and each would be a column"),

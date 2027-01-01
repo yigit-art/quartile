@@ -159,6 +159,7 @@ mod inner {
             interpret: true,
             tables: vec![],
             result: None,
+            schema: None,
         };
         !crate::run("main.qtl", &src, Path::new(""), options) as i32
     }

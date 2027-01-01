@@ -3,12 +3,13 @@
 //! rows at a time, and only the columns that it uses.
 use crate::aggregates::Running;
 use crate::csv::{self, Layout};
-use crate::engine::{Engine, pick, run_kernel, stop_at_no_rows};
+use crate::engine::{Engine, pick, run_kernel, show, stop_at_no_rows};
 use crate::files::Format;
-use crate::host::{self, stop};
+use crate::host::stop;
 use crate::ir::{AggCall, Plan, PlanStep};
 use crate::json;
 use crate::keys::group_ids;
+use crate::page;
 use crate::table::{Column, SHOWN, Table};
 use crate::text::{self, FastMap};
 use crate::types::*;
@@ -326,6 +327,7 @@ impl Engine {
             }
             _ if only_output && plan.unused => {
                 let mut top = Collected::default();
+                let limit = if page::is_on() { page::ROWS } else { SHOWN };
                 let mut rows = 0;
                 let mut files: Vec<Output> = rest
                     .iter()
@@ -335,7 +337,7 @@ impl Engine {
                     })
                     .collect();
                 each(&mut |batch| {
-                    top.add(&batch, SHOWN - top.rows);
+                    top.add(&batch, limit - top.rows);
                     rows += batch.rows;
                     files.iter_mut().for_each(|f| f.add(&batch));
                     true
@@ -345,7 +347,7 @@ impl Engine {
                 let mut t = top.table(schema);
                 t.rows = rows;
                 for _ in rest.iter().filter(|s| matches!(s, PlanStep::Show)) {
-                    host::print(&(t.show() + "\n"));
+                    show(&t);
                 }
                 t
             }

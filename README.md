@@ -75,11 +75,14 @@ Osaka          2     45.1    22.55
 - **Everyday statistics are steps.** `correlate`, `regress` and `compare` (for A/B tests) give tables with confidence
   intervals, and CI checks them against SciPy and statsmodels.
 - **CSV, Excel, JSON and Parquet.** All of them are checked in the same way, and `save` writes them too.
+- **The data can stay where it is.** `quartile schema` writes down the columns, types and gaps of your files. With that
+  file, scripts are checked and tested without the data, and a run stops if the data has changed.
 - **Steps of your own.** A function can take a table and give one back, and is then used like any other step.
 - **Programs without an installation.** `quartile build report.qtl` makes one file that runs on a computer without Quartile.
 - **It works with Python.** [`quartile.run(script, orders=df)`](python/README.md) takes pandas and Polars tables and gives
   one back.
 - **Charts, too.** `bars`, `histogram` and `plot` draw in the terminal, or write an SVG image.
+- **Reports to share.** `quartile report file.qtl` makes one HTML page with the tables, charts and text of a script.
 - **Tests are built in.** Write `test` blocks next to your code and run `quartile test`.
 
 ## Try it

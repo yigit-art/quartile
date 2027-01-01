@@ -198,6 +198,87 @@ fn tables_come_in_and_out_by_option() {
     assert!(!fine && output.contains("there is no file at"), "{output}");
 }
 
+/// A folder of its own with files from `examples`, and a way to run Quartile in it.
+fn workshop(name: &str) -> (std::path::PathBuf, impl Fn(&[&str]) -> (String, bool)) {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["report.qtl", "orders.csv"] {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(file);
+        std::fs::copy(from, dir.join(file)).unwrap();
+    }
+    let here = dir.clone();
+    let quartile = move |arguments: &[&str]| {
+        let mut quartile = Command::new(env!("CARGO_BIN_EXE_quartile"));
+        let out = quartile.current_dir(&here).args(arguments).output().unwrap();
+        let text = String::from_utf8([out.stdout, out.stderr].concat()).unwrap();
+        (text.replace("\r\n", "\n"), out.status.success())
+    };
+    (dir, quartile)
+}
+
+#[test]
+fn reports_hold_what_a_script_shows() {
+    let (dir, quartile) = workshop("report");
+    assert_eq!(quartile(&["report", "report.qtl"]), ("made report.html\n".into(), true));
+    let page = std::fs::read_to_string(dir.join("report.html")).unwrap();
+    for part in [
+        "<title>How the shop is doing</title>",
+        "<h1>How the shop is doing</h1>",
+        "<p>There were 8 orders, worth 229.5 in total.</p>",
+        "<title>Nairobi: 83.8</title>",
+        "<th class=\"n\">coffee</th>",
+        "<td class=\"n\"><i>missing</i></td>",
+        "print(&quot;## Cities&quot;)",
+    ] {
+        assert!(page.contains(part), "{part} is not in\n{page}");
+    }
+    assert_eq!(page.matches("<svg").count(), 2);
+    assert!(!page.contains("<script"));
+
+    std::fs::write(dir.join("unsafe.csv"), "a <b>\n<script>alert(1)</script>\n").unwrap();
+    let script = "load \"unsafe.csv\" |> show\nprint(\"<img src=x>\")";
+    std::fs::write(dir.join("unsafe.qtl"), script).unwrap();
+    assert!(quartile(&["report", "unsafe.qtl", "--no-script"]).1);
+    let page = std::fs::read_to_string(dir.join("unsafe.html")).unwrap();
+    assert!(page.contains("<h1>unsafe</h1>") && page.contains("&lt;script&gt;alert"));
+    assert!(!page.contains("<script") && !page.contains("<img") && !page.contains("<details"));
+
+    std::fs::write(dir.join("quiet.qtl"), "let a = 1").unwrap();
+    let (text, fine) = quartile(&["report", "quiet.qtl"]);
+    assert!(!fine && text.contains("shows nothing"), "{text}");
+}
+
+#[test]
+fn schemas_stand_in_for_data() {
+    let (dir, quartile) = workshop("schema");
+    let with = ["report.qtl", "--schema", "report.schema"];
+    let all = |command| [&[command], &with[..]].concat();
+    assert_eq!(quartile(&["schema", "report.qtl"]), ("made report.schema\n".into(), true));
+    let first = std::fs::read_to_string(dir.join("report.schema")).unwrap();
+    assert!(first.contains("    product: str in [\"coffee\", \"tea\"]\n    price: float\n"));
+    assert!(quartile(&all("run")).1);
+
+    // Without the data, mistakes are found just the same.
+    let data = std::fs::read_to_string(dir.join("orders.csv")).unwrap();
+    std::fs::remove_file(dir.join("orders.csv")).unwrap();
+    assert!(!quartile(&["check", "report.qtl"]).1);
+    assert_eq!(quartile(&all("check")), ("report.qtl is fine\n".into(), true));
+    let careful = first.replace("price: float", "price: float?");
+    std::fs::write(dir.join("careful.schema"), careful).unwrap();
+    let (text, fine) = quartile(&["check", "report.qtl", "--schema", "careful.schema"]);
+    assert!(!fine && text.contains("`price` may be missing here"), "{text}");
+    let (text, fine) = quartile(&all("run"));
+    assert!(!fine && text.contains("there is no file at"), "{text}");
+
+    // Data that became different stops a run.
+    let other = data.replace("quantity", "amount").replace("4.50", "");
+    std::fs::write(dir.join("orders.csv"), other).unwrap();
+    let (text, fine) = quartile(&all("run"));
+    assert!(!fine && text.contains("\"orders.csv\" is not as the schema file says"), "{text}");
+    assert!(text.contains("`price` should never be missing, but it is in 1 of 8 rows"), "{text}");
+    assert!(text.contains("there is no column `quantity`"), "{text}");
+}
+
 /// The web page interprets scripts, and must agree with compiled code.
 #[test]
 fn programs_interpreted() {

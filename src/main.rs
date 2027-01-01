@@ -12,6 +12,8 @@ Quartile, a compiled language for data
   quartile check FILE           only check it
   quartile test FILE            run the tests in it
   quartile build FILE           make a program of it that runs without Quartile
+  quartile report FILE          run it, and make a web page of everything it shows
+  quartile schema FILE          write down what its data files look like, for `--schema`
   quartile inspect FILE         show what is in a file and what looks wrong with it
   quartile functions            list the built-in functions, aggregates and window functions
   quartile new NAME             make a folder with an example to start from
@@ -23,6 +25,13 @@ Quartile, a compiled language for data
 --let NAME=FILE    gives the script a table, as `let NAME = load ...` would
 --folder PATH      looks for the files of the script there, not next to it
 --result FILE      saves the table that a pipeline at the end of the script gives
+--schema FILE      with `check` and `test`: uses this description and does not need the data;
+                   with `run`: stops if the data is different from it
+
+For `report` and `schema`:
+
+--out FILE         the name of what is made
+--no-script        leaves the script itself out of the report
 
 For `build`:
 
@@ -41,14 +50,16 @@ It looks for its files next to itself. Options:
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let trace = args.iter().any(|a| a == "--trace");
+    let no_script = args.iter().any(|a| a == "--no-script");
     let mut folder = None;
-    let (mut out, mut base) = (None, None);
+    let (mut out, mut base, mut schema) = (None, None, None);
     let (mut tables, mut result, mut rest) = (Vec::new(), None, Vec::new());
     let whole = |file: &str| {
         let file = std::path::absolute(file).unwrap_or_else(|_| file.into());
         file.to_string_lossy().into_owned()
     };
-    let mut words = args.iter().map(String::as_str).filter(|a| *a != "--trace");
+    let mut words =
+        args.iter().map(String::as_str).filter(|a| !["--trace", "--no-script"].contains(a));
     while let Some(word) = words.next() {
         match word {
             "--let" => match words.next().and_then(|t| t.split_once('=')) {
@@ -64,6 +75,19 @@ fn main() -> ExitCode {
                 Some(file) => result = Some(whole(file)),
                 None => {
                     eprintln!("error: `--result` needs a file, such as `--result out.parquet`");
+                    return ExitCode::from(2);
+                }
+            },
+            "--schema" => match words.next() {
+                Some(file) => match std::fs::read_to_string(file) {
+                    Ok(text) => schema = Some((file.to_string(), text)),
+                    Err(e) => {
+                        eprintln!("error: cannot read {file}: {e}");
+                        return ExitCode::from(2);
+                    }
+                },
+                None => {
+                    eprintln!("error: `--schema` needs a file that `quartile schema` made");
                     return ExitCode::from(2);
                 }
             },
@@ -88,7 +112,14 @@ fn main() -> ExitCode {
     let options = |mode| {
         // For testing: run without machine code, the way the web page does.
         let interpret = std::env::var_os("QUARTILE_INTERPRET").is_some();
-        Options { mode, trace, interpret, tables: tables.clone(), result: result.clone() }
+        Options {
+            mode,
+            trace,
+            interpret,
+            tables: tables.clone(),
+            result: result.clone(),
+            schema: schema.clone(),
+        }
     };
     let program = std::env::current_exe().unwrap_or_default();
     if let Some(own) = standalone::script_in(&program) {
@@ -121,6 +152,8 @@ fn main() -> ExitCode {
                 }
             }
         }
+        ["report", file] => report(file, folder.as_deref(), out, !no_script, options(Mode::Run)),
+        ["schema", file] => describe(file, folder.as_deref(), out),
         ["inspect", file] => match quartile::inspect(Path::new(file)) {
             true => ExitCode::SUCCESS,
             false => ExitCode::FAILURE,
@@ -154,16 +187,64 @@ fn main() -> ExitCode {
     }
 }
 
-fn script(file: &str, folder: Option<&str>, options: Options) -> ExitCode {
-    let src = match std::fs::read_to_string(file) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("error: cannot read {file}: {e}");
-            return ExitCode::from(2);
-        }
+fn report(
+    file: &str,
+    folder: Option<&str>,
+    out: Option<&Path>,
+    with_script: bool,
+    options: Options,
+) -> ExitCode {
+    let Some(src) = read(file) else { return ExitCode::from(2) };
+    let Ok(page) = quartile::report(file, &src, folder_of(file, folder), options, with_script)
+    else {
+        return ExitCode::FAILURE;
     };
-    let dir = folder.map(Path::new).or(Path::new(file).parent()).unwrap_or(Path::new(""));
-    let ok = quartile::run(file, &src, dir, options);
+    let Some(page) = page else {
+        eprintln!(
+            "error: {file} shows nothing, so there is no report\n  = help: end a pipeline with `|> show` or a chart such as `|> bars price by city`"
+        );
+        return ExitCode::FAILURE;
+    };
+    write(file, "html", out, &page)
+}
+
+fn describe(file: &str, folder: Option<&str>, out: Option<&Path>) -> ExitCode {
+    let Some(src) = read(file) else { return ExitCode::from(2) };
+    match quartile::describe(file, &src, folder_of(file, folder)) {
+        Some(schema) => write(file, "schema", out, &schema),
+        None => ExitCode::FAILURE,
+    }
+}
+
+fn read(file: &str) -> Option<String> {
+    let src = std::fs::read_to_string(file);
+    src.inspect_err(|e| eprintln!("error: cannot read {file}: {e}")).ok()
+}
+
+/// Writes what was made from a script, to `out` or a file with its name.
+fn write(script: &str, ending: &str, out: Option<&Path>, content: &str) -> ExitCode {
+    let made = Path::new(script).with_extension(ending);
+    let out = out.unwrap_or(Path::new(made.file_name().unwrap_or_default()));
+    match std::fs::write(out, content) {
+        Ok(()) => {
+            println!("made {}", out.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("error: cannot write {}: {e}", out.display());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Where the files of a script are.
+fn folder_of<'a>(file: &'a str, folder: Option<&'a str>) -> &'a Path {
+    folder.map(Path::new).or(Path::new(file).parent()).unwrap_or(Path::new(""))
+}
+
+fn script(file: &str, folder: Option<&str>, options: Options) -> ExitCode {
+    let Some(src) = read(file) else { return ExitCode::from(2) };
+    let ok = quartile::run(file, &src, folder_of(file, folder), options);
     if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 

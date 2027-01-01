@@ -422,7 +422,7 @@ struct Svg {
     body: String,
 }
 
-fn escape(s: &str) -> String {
+pub fn escape(s: &str) -> String {
     // XML does not allow control characters, not even escaped.
     let s: String = s.chars().filter(|c| !c.is_control()).collect();
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")

@@ -29,12 +29,16 @@ mod keys;
 mod ir;
 mod large;
 mod lexer;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+mod page;
 mod parallel;
 mod parser;
 mod pivot;
 #[cfg(not(target_arch = "wasm32"))]
 mod pq;
 mod runtime;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+mod schema;
 mod sort;
 mod stats;
 mod table;
@@ -63,6 +67,9 @@ pub struct Options {
     pub tables: Vec<(String, String)>,
     /// Where to save the table of a pipeline at the end of the script.
     pub result: Option<String>,
+    /// The name and content of a schema file. Checks and tests use it instead
+    /// of the data; a run stops if the data is different.
+    pub schema: Option<(String, String)>,
 }
 
 /// Adds what the options say to a script.
@@ -120,6 +127,36 @@ pub fn inspect(file: &Path) -> bool {
     true
 }
 
+/// Runs a script and makes an HTML page of what it shows. The page is `None` if
+/// the script shows nothing, and the error is already printed if it fails.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn report(
+    file: &str,
+    src: &str,
+    dir: &Path,
+    options: Options,
+    with_script: bool,
+) -> Result<Option<String>, ()> {
+    page::start();
+    if !run(file, src, dir, options) {
+        return Err(());
+    }
+    let name = Path::new(file).file_stem().unwrap_or_default().to_string_lossy();
+    Ok(page::finish(&name, with_script.then_some(src), &date::today()))
+}
+
+/// Checks a script with its data, and describes the files it loads. The error
+/// is already printed if there is none.
+pub fn describe(file: &str, src: &str, dir: &Path) -> Option<String> {
+    match parser::parse(src).and_then(|p| check::check(&p, src, dir, None, true)) {
+        Ok(m) => Some(schema::write(&m.loads, &m.tables, &m.values)),
+        Err(e) => {
+            host::note(&e.render(file, src));
+            None
+        }
+    }
+}
+
 /// What can be written at the end of an unfinished script, as JSON.
 pub fn complete(src: &str, dir: &Path) -> String {
     complete::complete(src, dir)
@@ -128,10 +165,18 @@ pub fn complete(src: &str, dir: &Path) -> String {
 /// Checks a script and runs it or its tests. `dir` is where its files are.
 /// Returns whether all went well; errors are already printed.
 pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
+    let described = match options.schema.as_ref().map(|(_, text)| schema::parse(text)).transpose() {
+        Ok(d) => d,
+        Err(e) => {
+            let (name, text) = options.schema.as_ref().unwrap();
+            host::note(&e.render(name, text));
+            return false;
+        }
+    };
     let clock = host::Clock::start();
     let module = match parser::parse(src).and_then(|mut p| {
         extend(&mut p, &options);
-        check::check(&p, src, dir)
+        check::check(&p, src, dir, described.as_deref(), options.mode == Mode::Run)
     }) {
         Ok(m) => m,
         Err(e) => {

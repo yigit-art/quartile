@@ -1,0 +1,20 @@
+# Makes a page to share: quartile report examples/report.qtl
+let orders = load "orders.csv"
+let sales = orders |> derive paid = price * quantity * (1 - (discount ?? 0.0))
+
+print("# How the shop is doing")
+print("There were", orders |> compute count(), "orders, worth", sales |> compute sum(paid), "in total.")
+
+print("## Cities")
+sales |> group city { orders = count(), income = sum(paid) } |> sort -income |> bars income by city
+
+print("## Products in each city")
+sales |> pivot city by product { sum(paid) } |> show
+
+print("## Every order")
+sales
+    |> sort order
+    |> window { so_far = running_sum(paid) }
+    |> select order, city, product, quantity, discount, paid, so_far
+    |> show
+sales |> sort order |> window { so_far = running_sum(paid) } |> plot so_far by order

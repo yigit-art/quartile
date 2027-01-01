@@ -1,6 +1,7 @@
 //! What compiled code calls back into.
 use crate::engine::Engine;
 use crate::host::{self, stop};
+use crate::page;
 use crate::table::value_text;
 use crate::text;
 use crate::types::Base;
@@ -25,11 +26,16 @@ pub extern "C" fn fail(what: i64, line: i64) {
 
 pub extern "C" fn print(base: i64, raw: i64, last: i64) {
     let base = [Base::Int, Base::Float, Base::Bool, Base::Str, Base::Date][base as usize];
-    host::print(&(value_text(base, raw) + if last != 0 { "\n" } else { " " }));
+    let text = value_text(base, raw) + if last != 0 { "\n" } else { " " };
+    if !page::print(&text) {
+        host::print(&text);
+    }
 }
 
 pub extern "C" fn print_line() {
-    host::print("\n");
+    if !page::print("\n") {
+        host::print("\n");
+    }
 }
 
 pub extern "C" fn compare(a: i64, b: i64) -> i64 {
