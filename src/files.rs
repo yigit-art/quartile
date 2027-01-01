@@ -182,7 +182,10 @@ pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
             pq::read(path)
         }
         #[cfg(not(target_arch = "wasm32"))]
-        Format::Excel => excel::read(bytes()?, part),
+        Format::Excel => {
+            let bytes = bytes()?;
+            survive(|| excel::read(bytes, part))
+        }
         #[cfg(not(target_arch = "wasm32"))]
         Format::Database => {
             std::fs::File::open(path).map_err(|e| cannot_read(path, e))?;
@@ -283,4 +286,28 @@ fn cannot_read(path: &Path, e: std::io::Error) -> String {
         Some(near) => format!("there is no file at {}, but there is {near}", path.display()),
         None => format!("there is no file at {}", path.display()),
     }
+}
+
+/// Runs code that reads a file with someone else's library. Some of them panic when the file is
+/// damaged, which must not end the program.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn survive<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    use std::cell::Cell;
+    use std::panic;
+    thread_local! {
+        static READS: Cell<bool> = const { Cell::new(false) };
+    }
+    static QUIET: std::sync::Once = std::sync::Once::new();
+    QUIET.call_once(|| {
+        let usual = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            if !READS.get() {
+                usual(info);
+            }
+        }));
+    });
+    let before = READS.replace(true);
+    let out = panic::catch_unwind(panic::AssertUnwindSafe(f));
+    READS.set(before);
+    out.unwrap_or_else(|_| Err("the file is damaged".into()))
 }

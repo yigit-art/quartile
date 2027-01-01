@@ -2,6 +2,7 @@
 use crate::ast::Part;
 use crate::cells::{self, Cell};
 use crate::diag::closest;
+use crate::files;
 use crate::table::Table;
 use crate::types::*;
 use crate::web::ANY_COPY;
@@ -64,7 +65,7 @@ pub fn binary(name: &str) -> String {
 }
 
 pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
-    read_rows(path, part).unwrap_or_else(|e| Err(explain(e)))
+    files::survive(|| read_rows(path, part).unwrap_or_else(|e| Err(explain(e))))
 }
 
 fn explain(e: rusqlite::Error) -> String {

@@ -3,6 +3,7 @@
 //! A file consists of row groups. They are read on all cores, and they are
 //! the batches of a file that is too large for memory.
 use crate::date;
+use crate::files;
 use crate::parallel;
 use crate::table::{Column, Table};
 use crate::text;
@@ -247,7 +248,9 @@ fn base_of(kind: Kind, only_dates: bool) -> Base {
 
 fn reader(path: &Path) -> Result<SerializedFileReader<File>, String> {
     let file = File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    SerializedFileReader::new(file).map_err(|e| format!("this is not a Parquet file: {e}"))
+    files::survive(|| {
+        SerializedFileReader::new(file).map_err(|e| format!("this is not a Parquet file: {e}"))
+    })
 }
 
 /// Reads these columns of these row groups; the result is in the same order.
@@ -263,7 +266,7 @@ fn read_parts(path: &Path, kinds: &[Kind], jobs: &[(usize, usize)]) -> Result<Ve
         jobs.iter()
             .skip(t)
             .step_by(threads)
-            .map(|(g, c)| read_column(&reader, *g, *c, kinds[*c]))
+            .map(|(g, c)| files::survive(|| read_column(&reader, *g, *c, kinds[*c])))
             .collect()
     });
     let mut done: Vec<_> =
