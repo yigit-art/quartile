@@ -1,0 +1,15 @@
+# A summary can calculate with aggregates.
+let trips = table {
+    shop = ["A", "A", "B", "B", "C"]
+    miles = [10.0, 5.0, 3.0, missing, missing]
+    hours = [0.5, 0.25, 0.5, 1.0, 1.0]
+}
+trips |> group shop { speed = sum(miles ?? 0.0) / sum(hours), n = count(), twice = 2 * count() } |> show
+let least = 1
+trips |> summarize { share = max(hours) / sum(hours), many = count() > least, same = mean(hours) } |> show
+trips |> group shop { range = max(hours) - min(hours) } |> sort -range, shop |> show
+trips |> group shop { label = if count() > 1 { "some" } else { "one" } } |> show
+
+# Without names, all columns count.
+trips |> drop missing |> show
+trips |> select shop |> drop missing |> show

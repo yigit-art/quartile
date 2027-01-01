@@ -1,0 +1,6 @@
+error: there is no column or variable `height`
+ --> tests/errors/summary_column.qtl:1:57
+  |
+1 | load "../data/people.csv" |> group city { n = count() + height } |> show
+  |                                                         ^^^^^^
+  = help: a column goes inside an aggregate here, such as `max(height)`

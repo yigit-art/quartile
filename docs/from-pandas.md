@@ -24,6 +24,16 @@ orders = pd.read_csv("orders.csv")
 You do not have to move everything at once: [the Python package](../python/README.md) runs Quartile on a `DataFrame` and
 gives one back.
 
+Many files with the same columns are one table right away:
+
+```python
+orders = pd.concat([pd.read_csv(f) for f in sorted(glob.glob("orders*.csv"))], ignore_index=True)
+```
+
+```quartile
+load "orders*.csv" |> show
+```
+
 ## Look at a table
 
 ```python
@@ -118,6 +128,7 @@ visits |> derive minutes = minutes_between(came, left) |> show
 ```python
 orders["discount"].fillna(0)
 orders.dropna(subset=["discount"])
+orders.dropna()
 orders[orders["discount"].isna()]
 orders["discount"].mean()
 ```
@@ -125,6 +136,7 @@ orders["discount"].mean()
 ```quartile
 orders |> derive discount = discount ?? 0.0 |> show
 orders |> drop missing discount |> show
+orders |> drop missing |> show
 orders |> where discount is missing |> show
 print(orders |> drop missing discount |> compute mean(discount))
 ```
@@ -136,6 +148,9 @@ print(orders |> drop missing discount |> compute mean(discount))
     .agg(orders=("order", "size"), income=("price", "sum"), products=("product", "nunique"))
     .reset_index())
 orders["city"].value_counts()
+
+by_city = orders.groupby("city")
+by_city["price"].sum() / by_city["quantity"].sum()
 ```
 
 ```quartile
@@ -143,6 +158,7 @@ orders
     |> group city { orders = count(), income = sum(price), products = distinct(product) }
     |> show
 orders |> group city { n = count() } |> sort -n |> show
+orders |> group city { each = sum(price) / sum(quantity) } |> show
 ```
 
 Groups come in the order in which they first appear; add `sort city` for the order pandas uses.

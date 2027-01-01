@@ -9,6 +9,7 @@ use crate::excel;
 use crate::host;
 use crate::json;
 use crate::large;
+use crate::many;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::postgres;
 #[cfg(not(target_arch = "wasm32"))]
@@ -16,6 +17,7 @@ use crate::pq;
 use crate::table::Table;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::web;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,6 +135,16 @@ fn read_gzip(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Reads a table.
 pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
+    read_for(path, part, None)
+}
+
+/// Reads a table for a script with these names. Of a large file, columns that it does not name may
+/// then count as having missing values without a look at them.
+pub fn read_for(
+    path: &Path,
+    part: &Part,
+    words: Option<&HashSet<String>>,
+) -> Result<Table, String> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(address) = path.to_str().filter(|p| is_server(p)) {
         return postgres::read(address, part);
@@ -144,6 +156,9 @@ pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(address) = path.to_str().filter(|p| is_address(p)) {
         return read(&web::copy(address)?, part);
+    }
+    if many::is_pattern(path) {
+        return many::read(path, part, words);
     }
     // The page that runs Quartile gets these before the script starts.
     #[cfg(target_arch = "wasm32")]
@@ -167,7 +182,7 @@ pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
         _ => {}
     }
     if gzip.is_none() && large::is_large(path) {
-        return large::open(path);
+        return large::open(path, words);
     }
     let bytes = || match gzip {
         Some(_) => read_gzip(path),

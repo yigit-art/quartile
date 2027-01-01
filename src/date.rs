@@ -55,7 +55,7 @@ pub const DAY: i64 = 86_400_000_000;
 
 /// Whether a date with a time is in the years 1 to 9999.
 pub fn is_time(micros: i64) -> bool {
-    (FIRST..=LAST).contains(&micros.div_euclid(DAY))
+    (FIRST * DAY..(LAST + 1) * DAY).contains(&micros)
 }
 
 /// Reads `2026-12-31 14:30`, also with seconds, parts of a second, a `T` in

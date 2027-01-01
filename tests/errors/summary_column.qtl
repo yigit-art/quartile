@@ -1,0 +1,1 @@
+load "../data/people.csv" |> group city { n = count() + height } |> show

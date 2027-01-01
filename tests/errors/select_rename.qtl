@@ -1,0 +1,1 @@
+load "../data/people.csv" |> select years = age |> show

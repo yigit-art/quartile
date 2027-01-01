@@ -159,6 +159,7 @@ impl Interpreter<'_> {
         let row = self.row.as_ref().unwrap();
         match source {
             Source::Derived(i) => row.derived[i],
+            Source::Unused => unreachable!(),
             // SAFETY: every input column has a value for each row.
             Source::Input(i) => unsafe { *row.inputs[i].add(row.index) },
         }

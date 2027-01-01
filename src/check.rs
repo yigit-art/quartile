@@ -10,6 +10,7 @@ use crate::functions;
 use crate::hints;
 use crate::ir::*;
 use crate::large;
+use crate::lexer::{Tok, lex};
 use crate::schema::{self, Described, Load};
 use crate::stats::Stat;
 use crate::table;
@@ -17,7 +18,7 @@ use crate::table::Table;
 use crate::text;
 use crate::types::*;
 use crate::window::{self, Fold, WindowCall};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -52,6 +53,8 @@ struct Checker<'a> {
     /// The functions by file and name.
     sigs: HashMap<(usize, String), usize>,
     starts: &'a [usize],
+    /// The names in the script, if no others matter.
+    words: Option<HashSet<String>>,
     funcs: &'a [Func],
     /// For each function: whether it prints, and which functions it calls.
     prints: Vec<bool>,
@@ -120,15 +123,20 @@ fn columns(schema: &Schema) -> String {
 }
 
 /// Files have to be as `described`. Without `data` they are not read, but taken
-/// to be that way.
+/// to be that way. `whole` is for a description of the files: otherwise, columns of large files
+/// that the script does not name are not looked at.
 pub fn check(
     program: &Program,
     src: &str,
     dir: &Path,
     described: Option<&[Described]>,
     data: bool,
+    whole: bool,
 ) -> Result<Module> {
     let mut c = Checker::new(program, src, dir)?;
+    if !whole && described.is_none() {
+        c.words = Some(words(src));
+    }
     c.described = described.filter(|_| !data);
     c.expected = described.filter(|_| data);
     c.check(program)
@@ -166,10 +174,20 @@ pub fn offers(
 ) -> (Vec<Offer>, Vec<Arc<Table>>) {
     let Ok(mut c) = Checker::new(program, src, dir) else { return Default::default() };
     c.offers = Some(Vec::new());
+    c.words = Some(words(src));
     c.given = Some(given);
     // Nearly always stops with an error at the marker.
     let _ = c.check(program);
     (c.offers.unwrap(), c.tables)
+}
+
+/// All names in a script.
+fn words(src: &str) -> HashSet<String> {
+    let name = |t| match t {
+        (Tok::Ident(s) | Tok::Quoted(s), _) => Some(s),
+        _ => None,
+    };
+    lex(src).unwrap_or_default().into_iter().filter_map(name).collect()
 }
 
 /// Which file a place is in, if they start at `starts` after the script.
@@ -222,6 +240,7 @@ impl<'a> Checker<'a> {
             dir: dir.to_path_buf(),
             sigs,
             starts: &program.starts,
+            words: None,
             funcs: &program.funcs,
             prints: vec![false; n],
             calls: vec![Vec::new(); n],
@@ -346,7 +365,7 @@ impl Checker<'_> {
             let (ty, line) = (tail.ty.clone(), tail.line);
             let kind = match ty {
                 Type::Table(_) => {
-                    self.plans.push(Plan { steps: vec![PlanStep::Show], line, unused: true });
+                    self.plans.push(Plan::new(vec![PlanStep::Show], line, true));
                     TKind::Run { plan: self.plans.len() - 1, source: tail, captures: Vec::new() }
                 }
                 Type::Missing => {
@@ -876,10 +895,20 @@ impl Checker<'_> {
                         // Tests run, so they need the data itself.
                         let table = match self.described.filter(|_| !self.in_test) {
                             Some(all) => self.described(all, file, part, e.span)?,
-                            None => match files::read(&path, part) {
+                            None => match files::read_for(&path, part, self.words.as_ref()) {
                                 Ok(t) => t,
                                 Err(message) => {
                                     let message = format!("cannot load \"{file}\": {message}");
+                                    if !path.exists()
+                                        && crate::files_in(self.src).saves.contains(file)
+                                    {
+                                        return err_help(
+                                            e.span,
+                                            message,
+                                            "this script saves it, but a script is checked before it \
+                                             runs; use the table itself, with a name from `let`",
+                                        );
+                                    }
                                     return err(e.span, message);
                                 }
                             },
@@ -1526,7 +1555,7 @@ impl Checker<'_> {
         let result = self.steps(steps, schema);
         let rows = self.rows.take().unwrap();
         let (plan_steps, ty) = result?;
-        self.plans.push(Plan { steps: plan_steps, line, unused: false });
+        self.plans.push(Plan::new(plan_steps, line, false));
         let kind = TKind::Run {
             plan: self.plans.len() - 1,
             source: Box::new(from),
@@ -1636,7 +1665,17 @@ impl Checker<'_> {
                     kernel.changed = true;
                 }
                 StepKind::DropMissing(names) => {
-                    for n in names {
+                    // Without names, it is about all columns that can be missing.
+                    let all: Vec<Name> = match names.is_empty() {
+                        true => {
+                            let can = |f: &&Col| f.field.ty.maybe || f.field.ty.base == Base::Float;
+                            let name =
+                                |c: &Col| Name { text: c.field.name.clone(), span: step.span };
+                            self.cols().iter().filter(can).map(name).collect()
+                        }
+                        false => Vec::new(),
+                    };
+                    for n in names.iter().chain(&all) {
                         let i = self.col(n)?;
                         let col = &mut self.cols()[i];
                         let e = value(col.field.ty, TKind::Column(col.source), line);
@@ -1975,7 +2014,7 @@ impl Checker<'_> {
                             seen: None,
                             origin: f.origin,
                         });
-                        take.push(i);
+                        take.push(Some(i));
                     }
                     let fields = Arc::new(fields);
                     let table = TExpr { ty: Type::Table(schema), kind: TKind::Local(slot), line };
@@ -2425,12 +2464,14 @@ impl Checker<'_> {
         let schema: Arc<Schema> = Arc::new(self.cols().iter().map(|c| c.field.clone()).collect());
         if kernel.changed {
             let rows = self.rows.as_mut().unwrap();
+            let for_stages = rows.reads.len();
             for i in 0..rows.cols.len() {
                 rows.read(rows.cols[i].source);
             }
             let reads = std::mem::take(&mut rows.reads);
             out.push(PlanStep::Kernel(Kernel {
                 reads,
+                for_stages,
                 inputs: kernel.inputs,
                 stages: std::mem::take(&mut kernel.stages),
                 outputs: self.cols().iter().map(|c| c.source).collect(),
@@ -2510,6 +2551,13 @@ fn inputs(schema: &Schema) -> Vec<Col> {
 }
 
 fn no_column_help(name: &str, cols: &[Col], near: Option<&str>) -> String {
+    // The parser gives such names to the aggregates in a calculation.
+    let hidden = |c: &Col| {
+        c.field.name.rsplit_once(": ").is_some_and(|(_, n)| n.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if cols.iter().any(hidden) {
+        return format!("a column goes inside an aggregate here, such as `max({name})`");
+    }
     if let Some(s) = near {
         let plain = s.chars().all(|c| c.is_alphanumeric() || c == '_');
         return if plain {

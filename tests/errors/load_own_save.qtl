@@ -1,0 +1,2 @@
+load "../data/people.csv" |> take 1 |> save "not_there.csv"
+load "not_there.csv" |> show

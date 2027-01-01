@@ -34,6 +34,8 @@ pub struct TExpr {
 pub enum Source {
     Input(usize),
     Derived(usize),
+    /// No later step uses this column, so it stays empty.
+    Unused,
 }
 
 #[derive(Clone, Debug)]
@@ -108,8 +110,9 @@ pub struct Kernel {
     pub stages: Vec<Stage>,
     pub outputs: Vec<Source>,
     pub schema: Arc<Schema>,
-    /// The input columns that are used.
+    /// The input columns that are used. So many of them, from the start, are for the stages.
     pub reads: Vec<usize>,
+    pub for_stages: usize,
     /// Source text of each `Where`, for `--trace`.
     pub filters: Vec<String>,
 }
@@ -162,7 +165,8 @@ pub enum PlanStep {
         capture: usize,
         left: Vec<usize>,
         right: Vec<usize>,
-        take: Vec<usize>,
+        /// What comes from the other table. `None` is a column that no later step uses.
+        take: Vec<Option<usize>>,
         schema: Arc<Schema>,
         label: String,
     },
@@ -177,6 +181,54 @@ pub struct Plan {
     pub line: usize,
     /// Whether nothing uses the resulting table.
     pub unused: bool,
+    /// The columns of the source that are used, if not all.
+    pub needs: Option<Vec<usize>>,
+}
+
+impl Plan {
+    pub fn new(steps: Vec<PlanStep>, line: usize, unused: bool) -> Plan {
+        let mut plan = Plan { steps, line, unused, needs: None };
+        plan.leave_out_unused();
+        plan
+    }
+
+    /// Goes from the last step to the first, and finds the columns that nothing uses.
+    fn leave_out_unused(&mut self) {
+        let mut needs: Option<Vec<usize>> = None;
+        for step in self.steps.iter_mut().rev() {
+            needs = match step {
+                PlanStep::Kernel(k) => {
+                    if let Some(needs) = needs {
+                        k.reads.truncate(k.for_stages);
+                        for (i, output) in k.outputs.iter_mut().enumerate() {
+                            match output {
+                                _ if !needs.contains(&i) => *output = Source::Unused,
+                                Source::Input(i) if !k.reads.contains(i) => k.reads.push(*i),
+                                _ => {}
+                            }
+                        }
+                    }
+                    Some(k.reads.clone())
+                }
+                PlanStep::Group { keys, aggs, .. } => {
+                    Some((0..*keys).chain(aggs.iter().filter_map(|a| a.input)).collect())
+                }
+                PlanStep::Compute(agg) => Some(agg.input.into_iter().collect()),
+                PlanStep::Join { left, take, schema, .. } => needs.map(|needs| {
+                    let width = schema.len() - take.len();
+                    for (i, column) in take.iter_mut().enumerate() {
+                        if !needs.contains(&(width + i)) {
+                            *column = None;
+                        }
+                    }
+                    let own = needs.into_iter().filter(|i| *i < width);
+                    own.chain(left.iter().copied()).collect()
+                }),
+                _ => None,
+            };
+        }
+        self.needs = needs;
+    }
 }
 
 pub struct TFunc {

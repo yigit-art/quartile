@@ -1,3 +1,4 @@
+use crate::aggregates;
 use crate::ast::*;
 use crate::chart::Chart;
 use crate::diag::{Error, Result, Span, closest, err, err_help};
@@ -45,6 +46,51 @@ pub const STEPS: &[&str] = &[
 /// How deep expressions and blocks can be inside each other. More would need too much stack in the
 /// checker and the compiler.
 const DEEPEST: usize = if cfg!(target_arch = "wasm32") { 200 } else { 1000 };
+
+/// The parts of a calculation, except for those with statements.
+fn inner(e: &mut Expr) -> Vec<&mut Expr> {
+    match &mut e.kind {
+        ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::IsMissing(a, _) => vec![a],
+        ExprKind::Bin(_, a, b) | ExprKind::Default(a, b) => vec![a, b],
+        ExprKind::InList(a, all, _) => [&mut **a].into_iter().chain(all).collect(),
+        ExprKind::Call(_, args) => args.iter_mut().collect(),
+        ExprKind::If(cond, a, b) => {
+            let values =
+                a.iter_mut().chain(b.iter_mut().flatten()).filter_map(|s| match &mut s.kind {
+                    StmtKind::Expr(e) => Some(e),
+                    _ => None,
+                });
+            [&mut **cond].into_iter().chain(values).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Finds the aggregates in a calculation.
+fn aggregates_in(e: &Expr, found: &mut Vec<Agg>) {
+    let mut e = e.clone();
+    fn look(e: &mut Expr, found: &mut Vec<Agg>) {
+        if let ExprKind::Call(func, args) = &e.kind
+            && args.len() < 2
+            && aggregates::all().any(|a| a.name == func.text)
+        {
+            let (func, arg) = (func.clone(), args.first().cloned());
+            found.push(Agg { func, arg, rows: None, span: e.span });
+            return;
+        }
+        inner(e).into_iter().for_each(|e| look(e, found));
+    }
+    look(&mut e, found);
+}
+
+/// Puts a column in the place of the aggregate at `span`.
+fn replace(e: &mut Expr, span: Span, name: &str) {
+    if e.span == span {
+        e.kind = ExprKind::Name(name.into());
+        return;
+    }
+    inner(e).into_iter().for_each(|e| replace(e, span, name));
+}
 
 struct Parser {
     toks: Vec<(Tok, Span)>,
@@ -300,6 +346,29 @@ impl Parser {
             Tok::Ident(_) | Tok::Quoted(_) => {
                 err_help(self.span(), "expected a comma between the names", "write `a, b, c`")
             }
+            Tok::Sym("=")
+                if matches!(
+                    self.toks.get(self.pos + 1),
+                    Some((Tok::Ident(_) | Tok::Quoted(_), _))
+                ) && matches!(
+                    self.toks.get(self.pos + 2),
+                    Some((Tok::Sym("," | "|>") | Tok::Newline | Tok::Eof, _))
+                ) =>
+            {
+                err_help(
+                    self.span(),
+                    "only names of columns can be here",
+                    "to give a column another name, write `|> rename new = old` before this step",
+                )
+            }
+            Tok::Sym("(") => err_help(
+                names.last().unwrap().span,
+                "only names of columns can be here",
+                format!(
+                    "calculate it one step earlier: `|> derive {0} = {0}(...)`",
+                    names.last().unwrap().text
+                ),
+            ),
             Tok::Sym("=") => err_help(
                 self.span(),
                 "only names of columns can be here",
@@ -486,7 +555,7 @@ impl Parser {
                 source = Expr { kind: ExprKind::Call(name, args), span };
                 self.taller()?;
             } else {
-                steps.push(self.step()?);
+                self.step(&mut steps)?;
             }
             if !self.sym_on_next_line("|>") {
                 break;
@@ -523,8 +592,10 @@ impl Parser {
         Some(name)
     }
 
-    fn step(&mut self) -> Result<Step> {
+    /// Reads a step. One that is short for several gives all of them.
+    fn step(&mut self, steps: &mut Vec<Step>) -> Result<()> {
         let start = self.span();
+        let mut after = Vec::new();
         let verb = match self.next() {
             Tok::Ident(s) => s,
             other => {
@@ -542,7 +613,10 @@ impl Parser {
                 Ok((name, p.binary(0)?))
             })?),
             "select" => StepKind::Select(self.names("a column name")?),
-            "drop" if self.word("missing") => StepKind::DropMissing(self.names("a column name")?),
+            "drop" if self.word("missing") => StepKind::DropMissing(match self.peek() {
+                Tok::Ident(_) | Tok::Quoted(_) => self.names("a column name")?,
+                _ => Vec::new(),
+            }),
             "drop" => StepKind::Drop(self.names("a column name")?),
             "rename" => StepKind::Rename(self.list(|p| {
                 let new = p.name("the new name")?;
@@ -560,9 +634,10 @@ impl Parser {
             "take" => StepKind::Take(self.binary(0)?),
             "group" => {
                 let keys = self.names("a column name")?;
-                StepKind::Group(keys, self.aggs()?)
+                let aggs = self.summary(&keys, &mut after)?;
+                StepKind::Group(keys, aggs)
             }
-            "summarize" => StepKind::Group(Vec::new(), self.aggs()?),
+            "summarize" => StepKind::Group(Vec::new(), self.summary(&[], &mut after)?),
             "window" => {
                 let keys = match self.peek() {
                     Tok::Sym("{") => Vec::new(),
@@ -657,12 +732,80 @@ impl Parser {
                 return err_help(start, format!("there is no step `{other}`"), help);
             }
         };
-        Ok(Step { kind, span: start.to(self.prev_span()) })
+        let span = start.to(self.prev_span());
+        steps.extend([kind].into_iter().chain(after).map(|kind| Step { kind, span }));
+        Ok(())
+    }
+
+    /// The columns of a `group`. One like `sum(a) / sum(b)` is calculated from aggregates that get
+    /// a column for themselves, which `after` uses and removes.
+    fn summary(&mut self, keys: &[Name], after: &mut Vec<StepKind>) -> Result<Vec<(Name, Agg)>> {
+        let mut names = keys.to_vec();
+        let (mut aggs, mut made) = (Vec::new(), Vec::new());
+        self.columns(|p, name| {
+            if let Some(old) = names.iter().find(|n| n.text == name.text) {
+                return err(name.span, format!("there already is a column `{}`", old.text));
+            }
+            names.push(name.clone());
+            let (pos, height) = (p.pos, p.height);
+            let value = p.binary(0);
+            let parts = value.as_ref().map_or(Vec::new(), |e| {
+                let mut parts = Vec::new();
+                aggregates_in(e, &mut parts);
+                parts
+            });
+            let single = match &value {
+                Ok(Expr { kind: ExprKind::Call(..), span }) => match &parts[..] {
+                    [] => true,
+                    [one, ..] => one.span == *span,
+                },
+                Ok(_) => false,
+                Err(_) => true,
+            };
+            if single {
+                (p.pos, p.height) = (pos, height);
+                aggs.push((name, p.agg()?));
+                // Without a mistake in the aggregate, it is one after it.
+                value?;
+                return Ok(());
+            }
+            let mut value = value?;
+            if parts.is_empty() {
+                return err_help(
+                    value.span,
+                    "this does not summarize anything",
+                    "use an aggregate, such as `sum(price)` or `count()`",
+                );
+            }
+            for agg in parts {
+                let text = format!("{}: {}", name.text, aggs.len() + 1);
+                let own = Name { text, span: agg.span };
+                replace(&mut value, agg.span, &own.text);
+                aggs.push((own, agg));
+            }
+            made.push((name, value));
+            Ok(())
+        })?;
+        if !made.is_empty() {
+            after.push(StepKind::Derive(made));
+            after.push(StepKind::Select(names));
+        }
+        Ok(aggs)
     }
 
     fn aggs(&mut self) -> Result<Vec<(Name, Agg)>> {
-        self.need("{")?;
         let mut out = Vec::new();
+        self.columns(|p, name| {
+            out.push((name, p.agg()?));
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
+    /// The part in braces of `group` and `window`. `each` reads what is after a `name =`.
+    fn columns(&mut self, mut each: impl FnMut(&mut Self, Name) -> Result<()>) -> Result<()> {
+        self.need("{")?;
+        let mut empty = true;
         loop {
             while self.sym(",") || *self.peek() == Tok::Newline {
                 self.newlines();
@@ -672,23 +815,24 @@ impl Parser {
             }
             let name = self.name("a new column name")?;
             self.need("=")?;
-            out.push((name, self.agg()?));
+            each(self, name)?;
+            empty = false;
             if !matches!(self.peek(), Tok::Sym("," | "}") | Tok::Newline) {
                 return err_help(
                     self.span(),
-                    "a summary column holds one aggregate call",
-                    "combine results in a following `|> derive` step",
+                    format!("expected the end of this column, found {}", describe(self.peek())),
+                    "one call is enough here; calculate with it in a following `|> derive` step",
                 );
             }
         }
-        if out.is_empty() {
+        if empty {
             return err_help(
                 self.prev_span(),
                 "this summary is empty",
                 "add at least one line such as `n = count()`",
             );
         }
-        Ok(out)
+        Ok(())
     }
 
     fn agg(&mut self) -> Result<Agg> {

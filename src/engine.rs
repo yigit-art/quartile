@@ -53,7 +53,11 @@ pub fn show(table: &Table) {
 /// Which outputs a kernel writes. Without filters every row survives, so
 /// untouched input columns are shared instead of copied.
 pub fn is_written(kernel: &Kernel, output: Source) -> bool {
-    !kernel.filters.is_empty() || matches!(output, Source::Derived(_))
+    match output {
+        Source::Derived(_) => true,
+        Source::Input(_) => !kernel.filters.is_empty(),
+        Source::Unused => false,
+    }
 }
 
 struct Shared<T>(T);
@@ -93,8 +97,10 @@ impl Engine {
             if let Some(value) = start.value {
                 return value;
             }
-            if let PlanStep::Kernel(_) = plan_ref.steps[0] {
-                kernels.next();
+            for step in &plan_ref.steps[..start.steps] {
+                if let PlanStep::Kernel(_) = step {
+                    kernels.next();
+                }
             }
             (table, done) = (Arc::new(start.table), start.steps);
         }
@@ -199,15 +205,7 @@ impl Engine {
                     let other = &large::whole(&self.tables[capture(*c) as usize]);
                     let (t, unmatched) =
                         join(&table, other, *kind, left, right, take, schema.clone());
-                    let fate = if *kind == JoinKind::Left {
-                        "kept without a match"
-                    } else {
-                        "had no match and were dropped"
-                    };
-                    notes.push(format!(
-                        "{label}: {before} rows became {}; {unmatched} {fate}",
-                        t.rows
-                    ));
+                    notes.push(join_note(label, *kind, before, t.rows, unmatched));
                     Arc::new(t)
                 }
                 PlanStep::Chart(chart, file) => {
@@ -259,7 +257,21 @@ impl Engine {
     }
 }
 
-fn filter_notes(k: &Kernel, rows: usize, passed: &[i64]) -> Vec<String> {
+pub fn join_note(
+    label: &str,
+    kind: JoinKind,
+    before: usize,
+    after: usize,
+    unmatched: usize,
+) -> String {
+    let fate = match kind {
+        JoinKind::Left => "kept without a match",
+        _ => "had no match and were dropped",
+    };
+    format!("{label}: {before} rows became {after}; {unmatched} {fate}")
+}
+
+pub fn filter_notes(k: &Kernel, rows: usize, passed: &[i64]) -> Vec<String> {
     let mut left = rows as i64;
     let mut notes = Vec::new();
     for (label, n) in k.filters.iter().zip(passed) {
@@ -367,6 +379,7 @@ pub fn run_kernel(
     let share = |o: Source| match o {
         Source::Input(i) => table.columns[i].clone(),
         Source::Derived(_) => unreachable!(),
+        Source::Unused => Column::default(),
     };
     if !written.contains(&true) && k.filters.is_empty() {
         let columns = k.outputs.iter().map(|o| share(*o)).collect();
@@ -433,7 +446,11 @@ pub fn run_kernel(
 }
 
 pub fn pick(columns: &[Column], index: &[u32]) -> Vec<Column> {
-    let pick = |c: &Column| Arc::new(parallel::fill(index.len(), |i| c[index[i] as usize]));
+    let pick = |c: &Column| match c.is_empty() {
+        // No step uses it.
+        true => c.clone(),
+        false => Arc::new(parallel::fill(index.len(), |i| c[index[i] as usize])),
+    };
     columns.iter().map(pick).collect()
 }
 
@@ -539,13 +556,13 @@ fn group(table: &Table, keys: usize, aggs: &[AggCall], schema: Arc<Schema>, line
 }
 
 /// Also returns how many left rows had no match.
-fn join(
+pub fn join(
     left: &Table,
     right: &Table,
     kind: JoinKind,
     on_left: &[usize],
     on_right: &[usize],
-    take: &[usize],
+    take: &[Option<usize>],
     schema: Arc<Schema>,
 ) -> (Table, usize) {
     check_size(left.rows.max(right.rows));
@@ -590,6 +607,10 @@ fn join(
         (pick(&left.columns, &l.concat()), r.concat())
     };
     for c in take {
+        let Some(c) = c else {
+            columns.push(Column::default());
+            continue;
+        };
         let missing = right.schema[*c].ty.base.missing();
         let column = &right.columns[*c];
         columns.push(Arc::new(parallel::fill(r.len(), |i| match r[i] {

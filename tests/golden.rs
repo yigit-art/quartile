@@ -159,6 +159,13 @@ fn watch() {
     wait("error");
     write("w.qtl", script);
     wait("42");
+    write("m-1.csv", "x\n100\n");
+    write("w.qtl", "print(load \"m-*.csv\" |> compute sum(x))");
+    wait("100");
+    write("m-2.csv", "x\n23\n");
+    wait("123");
+    std::fs::remove_file(dir.join("m-2.csv")).unwrap();
+    wait("100");
     let more = lines.recv_timeout(std::time::Duration::from_millis(600));
     child.kill().unwrap();
     child.wait().unwrap();
@@ -373,6 +380,32 @@ fn gzip_text_formats() {
             flate2::read::MultiGzDecoder::new(file).read_to_end(&mut bytes).unwrap();
             assert_eq!(bytes, expected, "{gzip}");
             assert_eq!(run(&dir, &format!("load \"{gzip}\" |> show"), settings, &[]), shown);
+        }
+    }
+}
+
+/// Parquet files say much about their columns, and not all of them are read.
+#[test]
+fn many_parquet_files() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("many");
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = "
+        let a = table { n = [1, missing, 3], x = [1.5, missing, 2.5], t = [missing, \"b\", \"c\"] }
+        a |> save \"p-1.parquet\"
+        table { x = [7, 8], n = [4, 5], u = [true, false], t = [\"d\", \"e\"] } |> save \"p-2.parquet\"
+        a |> where (n ?? 0) == 1 |> derive x = sqrt(0.0 - 1.0) |> save \"p-3.parquet\"";
+    let (message, ok) = run(&dir, save, &[], &[]);
+    assert!(ok, "{message}");
+    for script in [
+        "load \"p-*.parquet\" |> show",
+        "load \"p-*.parquet\" |> drop missing |> show",
+        "load \"p-*.parquet\" |> group n { all = sum(x ?? 0.0) / count() } |> sort n |> show",
+        "load \"p-*.parquet\" |> where t != \"b\" |> save \"out.csv\"\nload \"p-*.parquet\" |> summarize { n = count() } |> show",
+    ] {
+        let whole = run(&dir, script, &[], &[]);
+        assert!(whole.1, "{}", whole.0);
+        for settings in [&[("QUARTILE_BATCH", "2")][..], INTERPRETED] {
+            assert_eq!(run(&dir, script, settings, &[]), whole, "{script}");
         }
     }
 }

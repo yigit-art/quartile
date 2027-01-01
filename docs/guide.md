@@ -106,6 +106,16 @@ In the installed version, add `.gz` to `.csv`, `.tsv`, `.json`, `.jsonl` or `.nd
 For example, `load "sales.csv.gz" |> save "sales.jsonl.gz"` reads compressed CSV and writes
 compressed JSON Lines. The whole input must fit in memory after decompression.
 
+### Many files as one table
+
+`load "sales-*.csv"` reads all files next to each other whose names fit, in the order of their names: `*` is any text,
+and `?` is one character. Any of the formats above will do. Columns go together by name. A column that a file does not
+have is missing in its rows, and a whole number in one file and a fraction in another become a `float`. If a column is
+text in one file and a number in another, the error names both files. Do not save into a name that fits the pattern,
+or the next run reads that file too.
+
+### What files say about their types
+
 In a JSON file, an object inside an object becomes columns with a dot: `` `place.city` ``. Lists stay as text. A file
 with one object that holds a single list of objects, such as `{"count": 2, "items": [...]}`, is read as that list. In
 an Excel sheet, the first row that has values holds the names.
@@ -120,7 +130,7 @@ A pipeline passes a table through steps. It gives a new table and never changes 
 | `where price > 10 and city == "Lima"` | keeps the rows that match |
 | `derive paid = price * 2, big = paid > 9` | adds or replaces columns; later ones can use earlier ones |
 | `select a, b` / `drop a` | keeps or removes columns |
-| `drop missing a, b` | removes the rows where one of these is missing |
+| `drop missing a, b` | removes the rows where one of these is missing; without names, where any column is |
 | `rename new = old` | |
 | `sort -paid, city` | `-` is largest first; missing values come last |
 | `distinct city` | the first row for each city; `distinct` alone leaves out rows that are exact copies of an earlier one |
@@ -145,6 +155,13 @@ A pipeline passes a table through steps. It gives a new table and never changes 
 
 Expressions can use columns, variables and your own functions. If a column and a variable have the same
 name, the compiler asks you to rename the variable. The name of a table is no problem.
+
+A column in `group`, `summarize` and `pivot` can only use other columns inside an aggregate. In `group` and `summarize`, it
+can calculate with several of them:
+
+```
+trips |> group month { speed = sum(miles) / sum(hours), share = sum(tip) / sum(price) * 100 }
+```
 
 `quartile functions` lists every built-in function, aggregate and window function with an example.
 
@@ -373,11 +390,13 @@ To check a script where the database cannot be reached, for example in CI, use a
 
 ## Files larger than memory
 
-There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more, unless it is compressed with gzip, is not kept in memory: checking the script reads it
+There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more, unless it is compressed with gzip, is not kept in memory. The same goes for many files that have
+this size together. Checking the script reads it
 once for its columns, and every pipeline that starts from it reads it again, in batches, taking only the
-columns it uses. A Parquet file is read one row group at a time. `where`, `derive`, `group`, `summarize`, `compute`, `take`, and a final `show` or `save` need no more
+columns it uses. A Parquet file is read one row group at a time; it is packed so well that it can
+count as large long before 1 GB. `where`, `derive`, `join`, `group`, `summarize`, `compute`, `take`, and a final `show` or `save` need no more
 memory for a longer file. The other steps, such as `sort` and `window`, and the aggregates `median` and `distinct`, keep the rows and columns that reach them, so put `where`
-and `select` first. A large table on the right side of a `join` is read into memory as a whole.
+and `select` first. So does a step of your own that is not the first one in the pipeline. A large table on the right side of a `join` is read into memory as a whole.
 
 If several pipelines need the same few columns, name that smaller table once, and it stays in memory:
 `let paid = load "sales.csv" |> where price > 0 |> select city, price`.

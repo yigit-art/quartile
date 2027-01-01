@@ -3,18 +3,22 @@
 //! rows at a time, and only the columns that it uses.
 use crate::aggregates::Running;
 use crate::csv::{self, Layout};
-use crate::engine::{Engine, pick, run_kernel, show, stop_at_no_rows};
+use crate::engine::{
+    Engine, KernelFn, filter_notes, join, join_note, pick, run_kernel, show, stop_at_no_rows,
+};
 use crate::files::{self, Format};
 use crate::host::stop;
-use crate::ir::{AggCall, Plan, PlanStep};
+use crate::ir::{AggCall, Kernel, Plan, PlanStep};
 use crate::json;
 use crate::keys::group_ids;
+use crate::many::Piece;
 use crate::page;
 use crate::table::{Column, SHOWN, Table};
 use crate::text::{self, FastMap};
 use crate::types::*;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{excel, pq};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -37,23 +41,51 @@ pub struct Large {
     layout: Option<Layout>,
     bases: Vec<Base>,
     size: u64,
+    /// The files of `load "sales-*.csv"`; the rest is then empty.
+    pieces: Vec<Piece>,
+}
+
+impl Large {
+    pub fn of(pieces: Vec<Piece>) -> Large {
+        Large { path: PathBuf::new(), layout: None, bases: vec![], size: 0, pieces }
+    }
+}
+
+/// Whether so many bytes are better read in batches.
+pub fn is_much(size: u64) -> bool {
+    size >= LARGE || batch_for_testing().is_some()
+}
+
+pub fn can_batch(path: &Path) -> bool {
+    matches!(Format::of(path), Format::Csv | Format::Parquet)
+        && !matches!(files::gzip_name(path), Ok(Some(_)))
 }
 
 pub fn is_large(path: &Path) -> bool {
-    if !matches!(Format::of(path), Format::Csv | Format::Parquet) {
-        return false;
+    let size = if can_batch(path) { weight(path) } else { 0 };
+    size > 0 && is_much(size)
+}
+
+/// How much a file weighs against `LARGE`. Parquet is packed so well that its size says little
+/// about the memory that it needs: that is 8 bytes for each value.
+pub fn weight(path: &Path) -> u64 {
+    let size = std::fs::metadata(path).ok().filter(|m| m.is_file()).map_or(0, |m| m.len());
+    #[cfg(not(target_arch = "wasm32"))]
+    if size > 0 && Format::of(path) == Format::Parquet {
+        return size.max(pq::cells(path).unwrap_or(0) * 4);
     }
-    let size = std::fs::metadata(path).ok().filter(|m| m.is_file()).map(|m| m.len());
-    size.is_some_and(|n| n >= LARGE || batch_for_testing().is_some())
+    size
 }
 
 /// Reads a file for its schema.
-pub fn open(path: &Path) -> Result<Table, String> {
+pub fn open(path: &Path, words: Option<&HashSet<String>>) -> Result<Table, String> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = words;
     #[cfg(not(target_arch = "wasm32"))]
     if Format::of(path) == Format::Parquet {
         let size = std::fs::metadata(path).map_or(0, |m| m.len());
-        let (schema, rows) = pq::scan(path)?;
-        let large = Large { path: path.into(), layout: None, bases: vec![], size };
+        let (schema, rows) = pq::scan(path, words)?;
+        let large = Large { path: path.into(), layout: None, bases: vec![], size, pieces: vec![] };
         let large = Some(Arc::new(large));
         return Ok(Table { schema: Arc::new(schema), columns: vec![], rows, large });
     }
@@ -70,7 +102,7 @@ pub fn open(path: &Path) -> Result<Table, String> {
     }
     let (schema, rows) = scan.finish(&layout);
     let bases = schema.iter().map(|f| f.ty.base).collect();
-    let large = Large { path: path.into(), layout: Some(layout), bases, size };
+    let large = Large { path: path.into(), layout: Some(layout), bases, size, pieces: vec![] };
     Ok(Table { schema: Arc::new(schema), columns: vec![], rows, large: Some(Arc::new(large)) })
 }
 
@@ -143,8 +175,24 @@ impl<'a> Batches<'a> {
 
 /// Calls `f` with every batch until it returns false. Columns that are not
 /// needed are left empty.
-fn each_batch(table: &Table, needed: &[bool], mut f: impl FnMut(Table) -> bool) {
-    let large = table.large.as_ref().unwrap();
+fn each_batch(table: &Table, needed: &[bool], f: &mut dyn FnMut(Table) -> bool) {
+    let Some(large) = &table.large else {
+        f(table.clone());
+        return;
+    };
+    if !large.pieces.is_empty() {
+        let mut more = true;
+        for piece in &large.pieces {
+            each_batch(&piece.table, &piece.needed(needed), &mut |batch: Table| {
+                more = f(piece.fit(&batch, &table.schema, needed));
+                more
+            });
+            if !more {
+                return;
+            }
+        }
+        return;
+    }
     let name = large.path.display();
     let changed = || -> ! { stop(&format!("{name} changed while the script was running")) };
     let size = std::fs::metadata(&large.path).map_or(0, |m| m.len());
@@ -212,7 +260,7 @@ pub fn whole(table: &Arc<Table>) -> Arc<Table> {
         return table.clone();
     }
     let mut all = Collected::default();
-    each_batch(table, &vec![true; table.schema.len()], |batch| {
+    each_batch(table, &vec![true; table.schema.len()], &mut |batch| {
         all.add(&batch, usize::MAX);
         true
     });
@@ -236,7 +284,7 @@ pub fn values(table: &Table, column: usize, limit: usize) -> Option<Vec<i64>> {
         look(&table.columns[column]);
     } else {
         let needed: Vec<bool> = (0..table.schema.len()).map(|i| i == column).collect();
-        each_batch(table, &needed, |batch| look(&batch.columns[column]));
+        each_batch(table, &needed, &mut |batch| look(&batch.columns[column]));
     }
     if found.len() > limit {
         return None;
@@ -247,6 +295,14 @@ pub fn values(table: &Table, column: usize, limit: usize) -> Option<Vec<i64>> {
         _ => found.sort(),
     }
     Some(found)
+}
+
+/// A step that is done for each batch, and what `--trace` tells about it.
+enum Work<'a> {
+    /// How many rows passed each filter, and how many there were.
+    Kernel(&'a Kernel, Option<&'a KernelFn>, Vec<i64>, usize),
+    /// A join with this table. The rows before and after it, and those without a match.
+    Join(&'a PlanStep, Arc<Table>, [usize; 3]),
 }
 
 /// The first steps of a pipeline on a large file.
@@ -268,33 +324,59 @@ impl Engine {
         table: &Table,
         captures: *const i64,
     ) -> Start {
-        let kernel = match &plan.steps[0] {
-            PlanStep::Kernel(k) => Some(k),
-            _ => None,
+        let needs = |i| plan.needs.as_ref().is_none_or(|n| n.contains(&i));
+        let needed: Vec<bool> = (0..table.schema.len()).map(needs).collect();
+        // These work on any rows, so they can be done for each batch.
+        let first = plan
+            .steps
+            .iter()
+            .take_while(|s| matches!(s, PlanStep::Kernel(_) | PlanStep::Join { .. }));
+        let mut compiled = self.kernels.iter().flat_map(|k| &k[number]);
+        let mut works: Vec<Work> = first
+            .map(|step| match step {
+                PlanStep::Kernel(k) => {
+                    Work::Kernel(k, compiled.next(), vec![0; k.filters.len()], 0)
+                }
+                PlanStep::Join { capture, .. } => {
+                    let other = unsafe { *captures.add(*capture) };
+                    Work::Join(step, whole(&self.tables[other as usize]), [0; 3])
+                }
+                _ => unreachable!(),
+            })
+            .collect();
+        let schema = match works.last() {
+            Some(Work::Kernel(k, ..)) => &k.schema,
+            Some(Work::Join(PlanStep::Join { schema, .. }, ..)) => schema,
+            _ => &table.schema,
         };
-        let compiled = self.kernels.as_ref().and_then(|k| k[number].first());
-        let needed = match kernel {
-            Some(k) => (0..table.schema.len()).map(|i| k.reads.contains(&i)).collect(),
-            None => vec![true; table.schema.len()],
-        };
-        let schema = kernel.map_or(&table.schema, |k| &k.schema).clone();
-        let mut passed = vec![0; kernel.map_or(0, |k| k.filters.len())];
+        let schema = schema.clone();
+        let mut steps = works.len();
         let mut read = 0;
         let mut each = |f: &mut dyn FnMut(Table) -> bool| {
-            each_batch(table, &needed, |batch| {
+            each_batch(table, &needed, &mut |batch| {
                 read += batch.rows;
-                f(match kernel {
-                    Some(k) => {
-                        let (t, kept) = run_kernel(k, compiled, &self.funcs, &batch, captures);
+                f(works.iter_mut().fold(batch, |batch, work| match work {
+                    Work::Kernel(k, compiled, passed, before) => {
+                        *before += batch.rows;
+                        let (t, kept) = run_kernel(k, *compiled, &self.funcs, &batch, captures);
                         passed.iter_mut().zip(kept).for_each(|(a, b)| *a += b);
                         t
                     }
-                    None => batch,
-                })
+                    Work::Join(step, other, counts) => {
+                        let PlanStep::Join { kind, left, right, take, schema, .. } = step else {
+                            unreachable!()
+                        };
+                        let (t, unmatched) =
+                            join(&batch, other, *kind, left, right, take, schema.clone());
+                        for (all, n) in counts.iter_mut().zip([batch.rows, t.rows, unmatched]) {
+                            *all += n;
+                        }
+                        t
+                    }
+                }))
             })
         };
 
-        let mut steps = kernel.is_some() as usize;
         let mut value = None;
         let mut extra = Vec::new();
         let rest = &plan.steps[steps..];
@@ -363,13 +445,61 @@ impl Engine {
             }
         };
         let mut notes = vec![format!("read {read} rows in batches")];
-        let mut left = read as i64;
-        for (label, n) in kernel.iter().flat_map(|k| &k.filters).zip(passed) {
-            notes.push(format!("{label}: kept {n} of {left} rows"));
-            left = n;
+        for work in &works {
+            match work {
+                Work::Kernel(k, _, passed, before) if !k.filters.is_empty() => {
+                    notes.extend(filter_notes(k, *before, passed));
+                }
+                Work::Join(PlanStep::Join { kind, label, .. }, _, [before, after, unmatched]) => {
+                    notes.push(join_note(label, *kind, *before, *after, *unmatched));
+                }
+                _ => {}
+            }
         }
         notes.extend(extra);
         Start { table, steps, value, notes }
+    }
+}
+
+/// Finds the number of a group by its keys, which are in the columns of `Groups`. There can be many
+/// millions, so none has memory of its own.
+#[derive(Default)]
+struct Numbers {
+    /// One more than the number of a group, or 0. There is always room.
+    slots: Vec<u32>,
+    hashes: Vec<u64>,
+}
+
+impl Numbers {
+    /// The number of the group with the keys in row `row` of `new`. A new one is added.
+    fn of(&mut self, columns: &mut [Vec<i64>], new: &[Column], row: usize) -> u32 {
+        if self.hashes.len() * 2 >= self.slots.len() {
+            self.slots = vec![0; (self.slots.len() * 2).max(1 << 10)];
+            for (i, hash) in self.hashes.iter().enumerate() {
+                let mut at = *hash as usize & (self.slots.len() - 1);
+                while self.slots[at] != 0 {
+                    at = (at + 1) & (self.slots.len() - 1);
+                }
+                self.slots[at] = i as u32 + 1;
+            }
+        }
+        let hash = new.iter().fold(0u64, |h, c| {
+            let h = (h ^ c[row] as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            h ^ (h >> 32)
+        });
+        let mut at = hash as usize & (self.slots.len() - 1);
+        while let Some(group) = (self.slots[at] as usize).checked_sub(1) {
+            if self.hashes[group] == hash
+                && columns.iter().zip(new).all(|(c, n)| c[group] == n[row])
+            {
+                return group as u32;
+            }
+            at = (at + 1) & (self.slots.len() - 1);
+        }
+        columns.iter_mut().zip(new).for_each(|(c, n)| c.push(n[row]));
+        self.hashes.push(hash);
+        self.slots[at] = self.hashes.len() as u32;
+        self.hashes.len() as u32 - 1
     }
 }
 
@@ -377,7 +507,7 @@ impl Engine {
 struct Groups<'a> {
     keys: usize,
     aggs: &'a [AggCall],
-    numbers: FastMap<Vec<i64>, u32>,
+    numbers: Numbers,
     /// The keys of each group, by column.
     columns: Vec<Vec<i64>>,
     /// `None` counts rows.
@@ -391,7 +521,7 @@ impl<'a> Groups<'a> {
         Groups {
             keys,
             aggs,
-            numbers: FastMap::default(),
+            numbers: Numbers::default(),
             columns: vec![Vec::new(); keys],
             states: aggs.iter().map(|a| a.input.map(|_| (a.start)())).collect(),
             counts: vec![0; (keys == 0) as usize],
@@ -409,18 +539,10 @@ impl<'a> Groups<'a> {
             let first;
             (ids, first) = group_ids(&batch.columns[..self.keys], batch.rows);
             let new = pick(&batch.columns[..self.keys], &first);
-            let global: Vec<u32> = (0..first.len())
-                .map(|g| {
-                    let key: Vec<i64> = new.iter().map(|c| c[g]).collect();
-                    let next = self.numbers.len() as u32;
-                    *self.numbers.entry(key).or_insert_with_key(|key| {
-                        self.columns.iter_mut().zip(key).for_each(|(c, v)| c.push(*v));
-                        next
-                    })
-                })
-                .collect();
+            let global: Vec<u32> =
+                (0..first.len()).map(|g| self.numbers.of(&mut self.columns, &new, g)).collect();
             ids.iter_mut().for_each(|g| *g = global[*g as usize]);
-            self.counts.resize(self.numbers.len(), 0);
+            self.counts.resize(self.numbers.hashes.len(), 0);
         }
         ids.iter().for_each(|g| self.counts[*g as usize] += 1);
         for (state, agg) in self.states.iter_mut().zip(self.aggs) {

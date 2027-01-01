@@ -1,0 +1,12 @@
+# Columns go by name, and their types have to hold the values of every file.
+let trips = load "../data/months/2024-*.csv"
+trips |> show
+trips |> group shop { n = count(), fees = max(tip ?? 0.0) } |> sort shop |> show
+load "../data/months/2024-?2.csv" |> where shop != "B" |> show
+print(load "../data/months/2024-0?.csv" |> compute sum(miles))
+load "../data/months/*-01.csv" |> show
+
+let shops = table { shop = ["A", "B"], city = ["Lima", "Oslo"] }
+trips |> join shops on shop |> derive far = (miles ?? 0) > 5 |> where far |> group city { far = count() } |> sort city |> show
+trips |> left_join shops on shop |> where city is missing |> show
+trips |> drop missing |> show

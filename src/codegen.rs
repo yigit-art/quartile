@@ -873,6 +873,7 @@ impl Gen<'_, '_> {
         let row = self.row.as_ref().unwrap();
         match source {
             Source::Derived(i) => self.b.use_var(row.schema_derived[&i]),
+            Source::Unused => unreachable!(),
             Source::Input(i) => {
                 let (base, index) = (row.inputs[i], row.index);
                 let at = self.b.use_var(index);

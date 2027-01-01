@@ -40,6 +40,7 @@ mod keys;
 mod ir;
 mod large;
 mod lexer;
+mod many;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod page;
 pub mod parallel;
@@ -63,7 +64,7 @@ pub mod types;
 mod web;
 pub mod window;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -176,6 +177,14 @@ pub fn files_in(src: &str) -> Uses {
     uses
 }
 
+/// The files that a name in `load` stands for, such as `sales-*.csv`.
+pub fn files_that_fit(path: &Path) -> Vec<PathBuf> {
+    match many::is_pattern(path) {
+        true => many::find(path),
+        false => vec![path.to_path_buf()],
+    }
+}
+
 /// A script that `fix` made.
 pub struct Fixed {
     pub script: String,
@@ -264,8 +273,9 @@ pub fn report(
 /// Checks a script with its data, and describes the files it loads. The error
 /// is already printed if there is none.
 pub fn describe(file: &str, src: &str, dir: &Path) -> Option<String> {
-    let checked = import::read(file, src, dir)
-        .and_then(|w| check::check(&w.program, &w.src, dir, None, true).map_err(|e| w.explain(&e)));
+    let checked = import::read(file, src, dir).and_then(|w| {
+        check::check(&w.program, &w.src, dir, None, true, true).map_err(|e| w.explain(&e))
+    });
     match checked {
         Ok(m) => Some(schema::write(&m.loads, &m.tables, &m.values)),
         Err(e) => {
@@ -296,8 +306,15 @@ pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
     let clock = host::Clock::start();
     let module = match import::read(file, src, dir).and_then(|mut w| {
         extend(&mut w.program, &options);
-        check::check(&w.program, &w.src, dir, described.as_deref(), options.mode == Mode::Run)
-            .map_err(|e| w.explain(&e))
+        check::check(
+            &w.program,
+            &w.src,
+            dir,
+            described.as_deref(),
+            options.mode == Mode::Run,
+            false,
+        )
+        .map_err(|e| w.explain(&e))
     }) {
         Ok(m) => m,
         Err(e) => {

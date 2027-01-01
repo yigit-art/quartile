@@ -1,0 +1,6 @@
+error: only names of columns can be here
+ --> tests/errors/group_call.qtl:1:36
+  |
+1 | load "../data/people.csv" |> group upper(city) { n = count() } |> show
+  |                                    ^^^^^
+  = help: calculate it one step earlier: `|> derive upper = upper(...)`

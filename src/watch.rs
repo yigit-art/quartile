@@ -17,6 +17,8 @@ fn stamp(file: &Path) -> Stamp {
 }
 
 struct Watched {
+    /// Names such as `sales-*.csv`, and the files that fit now.
+    patterns: Vec<(PathBuf, Vec<PathBuf>)>,
     files: Vec<(PathBuf, Stamp)>,
     /// Whether the script saves files. Stopping it in the middle would leave half of one.
     saves: bool,
@@ -48,7 +50,15 @@ impl Watched {
             }
             i += 1;
         }
-        let data = uses.loads.iter().map(place).filter(|f| !saves.contains(f));
+        let patterns: Vec<(PathBuf, Vec<PathBuf>)> = uses
+            .loads
+            .iter()
+            .map(|f| folder.join(f))
+            .map(|f| (f.clone(), quartile::files_that_fit(&f)))
+            .collect();
+        let full = |f: &PathBuf| f.canonicalize().or(std::path::absolute(f)).unwrap_or(f.clone());
+        let data =
+            patterns.iter().flat_map(|(_, files)| files).map(full).filter(|f| !saves.contains(f));
         let files = always
             .iter()
             .cloned()
@@ -56,11 +66,12 @@ impl Watched {
             .chain(data)
             .map(|f| (f.clone(), stamp(&f)))
             .collect();
-        Watched { files, saves: !uses.saves.is_empty() }
+        Watched { patterns, files, saves: !uses.saves.is_empty() }
     }
 
     fn changed(&self) -> bool {
         self.files.iter().any(|(file, old)| stamp(file) != *old)
+            || self.patterns.iter().any(|(p, old)| quartile::files_that_fit(p) != *old)
     }
 
     /// Waits until nobody is writing any more.

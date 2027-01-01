@@ -1,0 +1,6 @@
+error: cannot load "not_there.csv": there is no file at tests/errors/not_there.csv
+ --> tests/errors/load_own_save.qtl:2:1
+  |
+2 | load "not_there.csv" |> show
+  | ^^^^^^^^^^^^^^^^^^^^
+  = help: this script saves it, but a script is checked before it runs; use the table itself, with a name from `let`
