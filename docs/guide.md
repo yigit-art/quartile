@@ -24,6 +24,12 @@ A date plus or minus a whole number is a date that many days away, and a date mi
 days between them. `weekday(day)` and `month_start(day)` help with grouping, and `to_date` reads a text.
 A column of a file holds dates when every value looks like `2026-12-31`.
 
+Use `in` and `not in` to compare a value with a list, for example
+`city in ["Lima", "Osaka"]` or `day not in [@2026-01-01, @2026-12-31]`.
+As with `==`, the types must agree (whole numbers can be compared with floats), and missing values
+must be handled first. An empty list never matches: `x in []` is false and `x not in []` is true.
+The value on the left is evaluated once.
+
 ## Missing values
 
 A type with `?`, such as `int?`, may be missing. It cannot be used until you say what missing means:
@@ -75,6 +81,10 @@ such as `007`, stay text. A column name that is not a plain word goes in backquo
 | `.json`, `.jsonl`, `.ndjson` | a list of objects, or one object on each line |
 | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods` | the first sheet, or `load "sales.xlsx" sheet "March"` |
 
+In the installed version, add `.gz` to `.csv`, `.tsv`, `.json`, `.jsonl` or `.ndjson` for gzip compression.
+For example, `load "sales.csv.gz" |> save "sales.jsonl.gz"` reads compressed CSV and writes
+compressed JSON Lines. The whole input must fit in memory after decompression.
+
 In a JSON file, an object inside an object becomes columns with a dot: `` `place.city` ``. Lists stay as text. A file
 with one object that holds a single list of objects, such as `{"count": 2, "items": [...]}`, is read as that list. In
 an Excel sheet, the first row that has values holds the names.
@@ -105,6 +115,7 @@ A pipeline passes a table through steps. It gives a new table and never changes 
 | `regress price on size, rooms` | a linear model: what each column adds to the price |
 | `compare revenue by variant` | the mean of each group, and its difference from the first one |
 | `bars revenue by city` | a bar for each row, up to 40 |
+| `boxes price by city` | a box plot for each city, up to 40 |
 | `histogram price` | how many rows there are in each range of values |
 | `plot revenue by day` | a line if `day` only goes up or is a date without repeats, otherwise dots |
 | `show` | prints the first 20 rows |
@@ -197,7 +208,7 @@ function can take more than one table, but it cannot call itself, and it cannot 
 
 ## Charts
 
-`bars`, `histogram` and `plot` draw in the terminal, as the last step of a pipeline:
+`bars`, `boxes`, `histogram` and `plot` draw in the terminal as the last step of a pipeline.
 
 ```
 orders |> group city { income = sum(price) } |> sort -income |> bars income by city
@@ -214,6 +225,21 @@ Istanbul  ███████████████████████�
 
 Add a file name for an image that goes into a page or a report: `bars income by city to "income.svg"`. In a
 browser, it shows the exact numbers when you point at a bar or a dot.
+
+To compare prices across cities, give `boxes` the individual orders. It groups the rows for you.
+
+```
+orders |> boxes price by city
+orders |> boxes price by city to "price.svg"
+```
+
+The box holds the middle half of the prices. Its ends are the first and third quartiles, with a line at
+the median. The terminal also prints the median on the right. Quartiles use linear interpolation, as in
+pandas by default. For two prices of 4 and 12 the box runs from 6 to 10 and the median is 8.
+
+Each whisker reaches the furthest price within 1.5 box widths of that end. Dots show prices beyond it.
+One price gives a single line. All groups share a scale. The first 40 cities are shown in the order
+they appear, counting every order for those cities. Point at a box in the SVG to see its numbers.
 
 ## A report to share
 
@@ -261,7 +287,7 @@ gone, has another type, or has missing values where the schema allows none. New 
 
 ## Files larger than memory
 
-There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more is not kept in memory: checking the script reads it
+There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more, unless it is compressed with gzip, is not kept in memory: checking the script reads it
 once for its columns, and every pipeline that starts from it reads it again, in batches, taking only the
 columns it uses. A Parquet file is read one row group at a time. `where`, `derive`, `group`, `summarize`, `compute`, `take`, and a final `show` or `save` need no more
 memory for a longer file. The other steps, such as `sort` and `window`, and the aggregates `median` and `distinct`, keep the rows and columns that reach them, so put `where`

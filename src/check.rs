@@ -651,6 +651,7 @@ impl Checker<'_> {
                 value(BOOL, TKind::Not(Box::new(self.want(a, BOOL, "`not`")?)), line)
             }
             ExprKind::Bin(op, a, b) => self.bin(*op, a, b, line)?,
+            ExprKind::InList(a, items, not) => self.in_list(a, items, *not, line)?,
             ExprKind::Default(a, b) => {
                 let left = self.expr(a, true)?;
                 let right = self.expr(b, true)?;
@@ -940,9 +941,53 @@ impl Checker<'_> {
                 line,
             ));
         }
-        let compare = matches!(op, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge);
         let left = self.expr(a, true)?;
         let right = self.expr(b, true)?;
+        self.bin_values(op, (left, a), (right, b), line)
+    }
+
+    fn in_list(&mut self, a: &Expr, items: &[Expr], not: bool, line: usize) -> Result<TExpr> {
+        let left = self.expr(a, true)?;
+        match left.ty {
+            Type::Value(ty) if ty.maybe => return self.may_be_missing(&left, a.span),
+            Type::Value(_) => {}
+            Type::Missing => return err(a.span, "`missing` alone does not say which type it is"),
+            _ => return err(a.span, "this does not give a value"),
+        }
+        let slot = self.slots;
+        self.slots += 1;
+        let local = TExpr { ty: left.ty.clone(), kind: TKind::Local(slot), line: left.line };
+        let mut result = None;
+        for b in items {
+            let right = self.expr(b, true)?;
+            let cmp = self.bin_values(Op::Eq, (local.clone(), a), (right, b), line).map_err(
+                |mut e| {
+                    if e.span == a.span.to(b.span) {
+                        e.span = b.span;
+                    }
+                    e
+                },
+            )?;
+            result = Some(match result {
+                None => cmp,
+                Some(prev) => value(BOOL, TKind::Or(Box::new(prev), Box::new(cmp)), line),
+            });
+        }
+        let mut result = result.unwrap_or_else(|| value(BOOL, TKind::Const(0), line));
+        if not {
+            result = value(BOOL, TKind::Not(Box::new(result)), line);
+        }
+        Ok(value(BOOL, TKind::Bind(slot, Box::new(left), Box::new(result)), line))
+    }
+
+    fn bin_values(
+        &self,
+        op: Op,
+        (left, a): (TExpr, &Expr),
+        (right, b): (TExpr, &Expr),
+        line: usize,
+    ) -> Result<TExpr> {
+        let compare = matches!(op, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge);
         let sides = [(&left, a, b), (&right, b, a)];
         for (t, e, other) in sides {
             if matches!(t.ty, Type::Missing) && compare {
@@ -1426,7 +1471,8 @@ impl Checker<'_> {
                         let e = value(col.field.ty, TKind::Column(col.source), line);
                         col.field.ty = col.field.ty.sure();
                         col.field.seen = None;
-                        if matches!(e.ty, Type::Value(t) if t.maybe) {
+                        // A float can also be missing because a calculation has no answer.
+                        if matches!(e.ty, Type::Value(t) if t.maybe || t.base == Base::Float) {
                             let source = col.source;
                             self.rows.as_mut().unwrap().read(source);
                             let cond = value(BOOL, TKind::IsMissing(Box::new(e), true), line);
@@ -1842,9 +1888,9 @@ impl Checker<'_> {
         Ok((out, Type::Table(Arc::new(schema))))
     }
 
-    /// Statistics take numbers that are there, and `compare` also a group.
-    fn fits_stat(&self, stat: Stat, is_group: bool, name: &Name, field: &Field) -> Result<()> {
-        let (n, ty, step) = (&name.text, field.ty, stat.name());
+    /// Statistics and charts need present values and discrete group keys.
+    fn require_present(&self, name: &Name, ty: Ty, is_group: bool) -> Result<()> {
+        let n = &name.text;
         if ty.maybe {
             return err_help(
                 name.span,
@@ -1859,6 +1905,13 @@ impl Checker<'_> {
                 format!("make groups first, such as `|> derive large = {n} > 10`"),
             );
         }
+        Ok(())
+    }
+
+    /// Statistics take numbers that are there, and `compare` also a group.
+    fn fits_stat(&self, stat: Stat, is_group: bool, name: &Name, field: &Field) -> Result<()> {
+        let (n, ty, step) = (&name.text, field.ty, stat.name());
+        self.require_present(name, ty, is_group)?;
         if !is_group && matches!(ty.base, Base::Str | Base::Date) {
             return err_help(
                 name.span,
@@ -1874,13 +1927,15 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// Charts take numbers that are there. Bars can have any name, and a plot
-    /// can run over dates.
+    /// Bars can have any name, boxes take a group, and a plot can run over dates.
     fn fits_chart(&mut self, chart: Chart, is_first: bool, name: &Name) -> Result<()> {
         let at = self.col(name)?;
         let ty = self.cols()[at].field.ty;
         if chart == Chart::Bars && !is_first {
             return Ok(());
+        }
+        if chart == Chart::Boxes && !is_first {
+            return self.require_present(name, ty, true);
         }
         let n = &name.text;
         if matches!(ty.base, Base::Str | Base::Bool) || is_first && ty.base == Base::Date {
@@ -1892,14 +1947,7 @@ impl Checker<'_> {
                 ),
             );
         }
-        if ty.maybe {
-            return err_help(
-                name.span,
-                format!("`{n}` may be missing here"),
-                format!("remove those rows first with `|> drop missing {n}`"),
-            );
-        }
-        Ok(())
+        self.require_present(name, ty, false)
     }
 
     /// Checks an expression of a step that does not look at rows.

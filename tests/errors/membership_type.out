@@ -1,0 +1,5 @@
+error: this is int, but the other side is str
+ --> tests/errors/membership_type.qtl:1:27
+  |
+1 | print("Lima" in ["Osaka", 1])
+  |                           ^

@@ -156,6 +156,99 @@ fn other_formats_keep_everything() {
 }
 
 #[test]
+fn boxes_keep_later_rows_of_the_first_forty_groups() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("boxes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut csv = String::from("city,price\nA&B,100\n");
+    for i in 1..=41 {
+        csv += &format!("city{i},{i}\n");
+    }
+    csv += "A&B,5\nA&B,1\nA&B,4\nA&B,2\nA&B,3\ncity1,1.25\n";
+    std::fs::write(dir.join("orders.csv"), csv).unwrap();
+    let script = r#"let orders = load "orders.csv"
+orders |> boxes price by city
+orders |> boxes price by city to "price.svg""#;
+    let (output, ok) = run(&dir, script, &[], &[]);
+    assert!(ok, "{output}");
+    assert!(output.contains("… 2 more groups"));
+    assert!(output.contains("city39") && !output.contains("city40"));
+    let svg = std::fs::read_to_string(dir.join("price.svg")).unwrap();
+    assert_eq!(svg.matches(": low ").count(), 40);
+    assert!(svg.contains("A&amp;B: low 1, Q1 2.25, median 3.5, Q3 4.75, high 5"));
+    assert!(svg.contains("<title>A&amp;B: 100</title>"));
+    assert!(svg.contains("city1: low 1, Q1 1.0625, median 1.125, Q3 1.1875, high 1.25"));
+    assert!(svg.contains("2 more groups are not shown"));
+}
+
+#[test]
+fn gzip_text_formats() {
+    use std::io::Read;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gzip");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/people.csv");
+    std::fs::copy(source, dir.join("people.csv")).unwrap();
+    let shown = run(&dir, "load \"people.csv\" |> show", &[], &[]);
+    assert!(shown.1);
+    for ending in ["csv", "TSV", "json", "jsonl", "ndjson"] {
+        let plain = format!("t.{ending}");
+        let save = |file: &str| format!("load \"people.csv\" |> save \"{file}\"");
+        assert_eq!(run(&dir, &save(&plain), &[], &[]), (String::new(), true));
+        let expected = std::fs::read(dir.join(&plain)).unwrap();
+        let gzip = format!("{plain}.gz");
+        for settings in [&[][..], &[("QUARTILE_BATCH", "50")]] {
+            assert_eq!(run(&dir, &save(&gzip), settings, &[]), (String::new(), true));
+            let file = std::fs::File::open(dir.join(&gzip)).unwrap();
+            let mut bytes = Vec::new();
+            flate2::read::MultiGzDecoder::new(file).read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, expected, "{gzip}");
+            assert_eq!(run(&dir, &format!("load \"{gzip}\" |> show"), settings, &[]), shown);
+        }
+    }
+}
+
+#[test]
+fn gzip_checks_every_member() {
+    use std::io::Write;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gzip-members");
+    std::fs::create_dir_all(&dir).unwrap();
+    let member = |bytes: &[u8]| {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    };
+    let mut data = [member(b"x\n1\n"), member(b"2\n")].concat();
+    let load = |bytes: &[u8]| {
+        std::fs::write(dir.join("parts.csv.GZ"), bytes).unwrap();
+        run(&dir, "print(load \"parts.csv.GZ\" |> compute count())", &[], &[])
+    };
+    assert_eq!(load(&data), ("2\n".into(), true));
+    let crc = data.len() - 8;
+    data[crc] ^= 1;
+    for bad in [&data[..crc], &data, b"plain text"] {
+        let (output, ok) = load(bad);
+        assert!(!ok && output.contains("gzip") && output.contains("parts.csv.GZ"), "{output}");
+    }
+}
+
+#[test]
+fn gzip_failed_save_keeps_existing_file() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gzip-save");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("input.csv"), "x\n1\n").unwrap();
+    let output = dir.join("out.csv.gz");
+    let unfinished = dir.join("out.csv.gz.unfinished");
+    std::fs::write(&output, "original").unwrap();
+    std::fs::write(&unfinished, "in use").unwrap();
+    for settings in [&[][..], &[("QUARTILE_BATCH", "7")]] {
+        let script = r#"load "input.csv" |> save "out.csv.gz""#;
+        let (message, ok) = run(&dir, script, settings, &[]);
+        assert!(!ok && message.contains("cannot save"), "{message}");
+        assert_eq!(std::fs::read(&output).unwrap(), b"original");
+        assert_eq!(std::fs::read(&unfinished).unwrap(), b"in use");
+    }
+}
+
+#[test]
 fn programs_that_need_no_installation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("standalone");
@@ -306,4 +399,19 @@ fn programs_interpreted() {
 #[test]
 fn errors_interpreted() {
     check("errors", "qtl", false, INTERPRETED);
+}
+
+/// A calculation without an answer is a missing value, also in a file.
+#[test]
+fn no_answers_are_saved() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no_answer");
+    std::fs::create_dir_all(&dir).unwrap();
+    for ending in ["parquet", "csv", "json", "jsonl", "xlsx"] {
+        let save =
+            format!("table {{ n = [4.0, -1.0] }} |> derive r = sqrt(n) |> save \"r.{ending}\"");
+        assert_eq!(run(&dir, &save, &[], &[]), (String::new(), true), "{ending}");
+        let load = format!("print(load \"r.{ending}\" |> where r is missing |> compute sum(n))");
+        let (out, ok) = run(&dir, &load, &[], &[]);
+        assert!(ok && out.trim().parse() == Ok(-1.0), "{ending}: {out}");
+    }
 }

@@ -44,6 +44,7 @@ const STEPS: Hints = &[
         "use `compare`, such as `|> compare revenue by variant`",
     ),
     (&["bar", "barplot", "bar_chart", "barh"], "use `bars`, such as `|> bars revenue by city`"),
+    (&["box", "boxplot", "box_plot"], "use `boxes`, such as `|> boxes price by city`"),
     (&["hist"], "use `histogram`, such as `|> histogram price`"),
     (
         &["line", "scatter", "chart", "lineplot", "draw"],
@@ -194,7 +195,6 @@ pub fn unexpected(before: Option<&str>, found: &str) -> Option<&'static str> {
         "asc" | "ascending" => "the smallest come first already",
         "then" => "write `if a > b { a } else { b }`",
         "if" => "the condition comes first: `if a > b { a } else { b }`",
-        "in" => "compare with each value, such as `city == \"Lima\" or city == \"Oslo\"`",
         "between" => "write `a >= 1 and a <= 9`",
         "like" => "use `contains(name, \"text\")` or `starts_with(name, \"text\")`",
         "as" => "the new name comes first, such as `|> derive total = price * quantity`",

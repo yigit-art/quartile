@@ -5,6 +5,7 @@
 //! which columns there are.
 use crate::ast::Program;
 use crate::check;
+use crate::files;
 use crate::json::quote;
 use crate::large;
 use crate::lexer::{Tok, lex};
@@ -72,6 +73,7 @@ pub const STEPS: &[(&str, &str, &str)] = &[
     ("regress", "regress price on size", "A linear model of one column by others."),
     ("compare", "compare revenue by variant", "The mean of each group, and how they differ."),
     ("bars", "bars revenue by city", "Draws a bar for each row."),
+    ("boxes", "boxes price by city", "Draws how the values of each group are spread."),
     ("histogram", "histogram price", "Draws how many rows there are in each range."),
     ("plot", "plot revenue by day", "Draws a line or dots."),
     ("group", "group city { n = count() }", "One row for each group."),
@@ -302,7 +304,9 @@ fn data_files(dir: &Path) -> Vec<Offer> {
             names.push(format!("{name}/{}", file.file_name().to_string_lossy()));
         }
         for name in names {
-            let ending = Path::new(&name).extension().unwrap_or_default().to_string_lossy();
+            let gzip = files::gzip_name(Path::new(&name)).ok().flatten();
+            let plain = gzip.unwrap_or(Path::new(&name));
+            let ending = plain.extension().unwrap_or_default().to_string_lossy();
             if ENDINGS.contains(&ending.to_lowercase().as_str()) {
                 out.push(Offer::new("file", &quote(&name), "a data file", ""));
             }

@@ -2,7 +2,7 @@
 
 **A compiled language for data that checks your script against your real data before running it.**
 
-English | [Türkçe](README.tr.md) | [Playground](https://yigit-art.github.io/quartile/) | [Tutorial](https://yigit-art.github.io/quartile/learn.html) | [Gallery](https://yigit-art.github.io/quartile/gallery.html)
+English | [Türkçe](README.tr.md) | [中文](README.zh-CN.md) | [Playground](https://yigit-art.github.io/quartile/) | [Tutorial](https://yigit-art.github.io/quartile/learn.html) | [Gallery](https://yigit-art.github.io/quartile/gallery.html)
 
 > [!WARNING]
 > Quartile is a young, pre-alpha project. The language will change, and it is not ready for work that matters.
@@ -81,7 +81,7 @@ Osaka          2     45.1    22.55
 - **Programs without an installation.** `quartile build report.qtl` makes one file that runs on a computer without Quartile.
 - **It works with Python.** [`quartile.run(script, orders=df)`](python/README.md) takes pandas and Polars tables and gives
   one back.
-- **Charts, too.** `bars`, `histogram` and `plot` draw in the terminal, or write an SVG image.
+- **Charts, too.** `bars`, `boxes`, `histogram` and `plot` draw in the terminal, or write an SVG image.
 - **Reports to share.** `quartile report file.qtl` makes one HTML page with the tables, charts and text of a script.
 - **Tests are built in.** Write `test` blocks next to your code and run `quartile test`.
 

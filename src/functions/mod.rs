@@ -104,6 +104,21 @@ impl Date {
     }
 }
 
+/// A rounded float as an `int`.
+pub fn whole(a: f64) -> i64 {
+    if a.is_nan() {
+        crate::host::stop(
+            "a calculation without an answer, such as `sqrt(-1.0)`, cannot be rounded to a whole \
+             number\n = help: give a replacement first, such as `round(x ?? 0.0)`",
+        );
+    }
+    // Every `int` is closer to zero than 2 to the power of 63.
+    if a.abs() >= 2f64.powi(63) {
+        crate::host::stop(&format!("{a:e} is too large for a whole number"));
+    }
+    a as i64
+}
+
 /// How a Rust value travels to and from compiled code.
 pub trait Pass {
     type Raw: Word + Copy;

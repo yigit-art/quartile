@@ -21,7 +21,8 @@ impl Aggregator for Ints {
         self.0 += later.0;
     }
     fn finish(self) -> i64 {
-        i64::try_from(self.0).unwrap_or_else(|_| {
+        // The lowest number stands for a missing value.
+        i64::try_from(self.0).ok().filter(|v| *v != i64::MIN).unwrap_or_else(|| {
             crate::host::stop("a `sum` does not fit in a 64-bit int; sum floats instead")
         })
     }

@@ -45,6 +45,8 @@ pub enum ExprKind {
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Bin(Op, Box<Expr>, Box<Expr>),
+    /// `a in [...]` / `a not in [...]`
+    InList(Box<Expr>, Vec<Expr>, bool),
     /// `a ?? b`
     Default(Box<Expr>, Box<Expr>),
     /// `a is missing` / `a is not missing`

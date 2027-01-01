@@ -119,7 +119,8 @@ fn raw<T: DataType>(
     optional: bool,
     rows: usize,
 ) -> Result<(Vec<T::T>, Vec<i16>), ParquetError> {
-    let (mut values, mut levels) = (Vec::with_capacity(rows), Vec::new());
+    // A damaged file can name any number of rows, so there is a limit to what is trusted.
+    let (mut values, mut levels) = (Vec::with_capacity(rows.min(1 << 24)), Vec::new());
     let mut read = 0;
     while read < rows {
         let (n, ..) =
@@ -234,6 +235,12 @@ fn read_column(
             spread(raw(r, optional, rows).map_err(broken)?, base, |v| float(big(v.data(), scale)))
         }
     }?;
+    if values.len() != rows {
+        return Err(format!(
+            "the file is damaged: column `{name}` has {} rows, not {rows}",
+            values.len()
+        ));
+    }
     let missing = values.iter().filter(|v| base.is_missing(**v)).count();
     let only_dates = matches!(kind, Kind::Time(_))
         && values.iter().all(|v| *v == MISSING || v.rem_euclid(DAY) == 0);
@@ -304,7 +311,13 @@ fn outline(path: &Path) -> Result<Outline, String> {
     if let Some((_, n)) = names.iter().enumerate().find(|(i, n)| names[..*i].contains(n)) {
         return Err(format!("the file has two columns named `{n}`"));
     }
-    let rows = metadata.file_metadata().num_rows() as usize;
+    // The counts are written twice, and everything after this trusts them.
+    let groups = metadata.row_groups().iter().map(|g| g.num_rows());
+    let rows = groups.clone().fold(0i64, |all, n| all.saturating_add(n));
+    if groups.into_iter().any(|n| n < 0) || rows != metadata.file_metadata().num_rows() {
+        return Err("the file is damaged: it does not say clearly how many rows it has".into());
+    }
+    let rows = rows as usize;
     Ok(Outline { names, kinds, groups: metadata.num_row_groups(), rows })
 }
 
@@ -387,7 +400,10 @@ impl Writer {
                 Base::Str => (Physical::BYTE_ARRAY, Some(LogicalType::String)),
                 Base::Date => (Physical::INT32, Some(LogicalType::Date)),
             };
-            let repetition = if f.ty.maybe { Repetition::OPTIONAL } else { Repetition::REQUIRED };
+            let repetition = match can_miss(f.ty) {
+                true => Repetition::OPTIONAL,
+                false => Repetition::REQUIRED,
+            };
             let node = Node::primitive_type_builder(&f.name, physical)
                 .with_logical_type(logical)
                 .with_repetition(repetition);
@@ -415,9 +431,7 @@ impl Writer {
             let mut group = self.file.next_row_group()?;
             for (field, values) in table.schema.iter().zip(&table.columns) {
                 let (base, values) = (field.ty.base, &values[rows.clone()]);
-                let levels: Option<Vec<i16>> = field
-                    .ty
-                    .maybe
+                let levels: Option<Vec<i16>> = can_miss(field.ty)
                     .then(|| values.iter().map(|v| !base.is_missing(*v) as i16).collect());
                 let levels = levels.as_deref();
                 let there = values.iter().copied().filter(|v| !base.is_missing(*v));
@@ -463,6 +477,11 @@ pub fn write(table: &Table, path: &Path) -> Result<(), String> {
     out.add(table)?;
     out.finish()?;
     std::fs::rename(&unfinished, path).map_err(|e| e.to_string())
+}
+
+/// A calculation without an answer gives a missing number, whatever the type says.
+fn can_miss(ty: Ty) -> bool {
+    ty.maybe || ty.base == Base::Float
 }
 
 pub fn unfinished(path: &Path) -> PathBuf {

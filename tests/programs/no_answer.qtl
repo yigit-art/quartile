@@ -1,0 +1,7 @@
+# A float calculation can have no answer. What comes after it must not hide that.
+let t = table { x = [4.0, -1.0, 9.0, 16.0] } |> derive y = sqrt(x)
+t |> where y is missing |> show
+t |> drop missing y |> summarize { middle = median(y), low = min(y), high = max(y) } |> show
+t |> summarize { middle = median(y), low = min(y), high = max(y), total = sum(y) } |> show
+t |> window { low = running_min(y), high = moving_max(y, 2) } |> show
+print(sqrt(-1.0) is missing, sqrt(1.0) is not missing)

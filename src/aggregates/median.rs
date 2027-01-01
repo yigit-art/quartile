@@ -21,6 +21,9 @@ impl Aggregator for Median {
         self.0.append(&mut later.0);
     }
     fn finish(mut self) -> f64 {
+        if self.0.iter().any(|v| v.is_nan()) {
+            return f64::NAN;
+        }
         let half = self.0.len() / 2;
         let even = self.0.len().is_multiple_of(2);
         let (below, middle, _) = self.0.select_nth_unstable_by(half, f64::total_cmp);

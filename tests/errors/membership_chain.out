@@ -1,0 +1,6 @@
+error: comparisons cannot be chained
+ --> tests/errors/membership_chain.qtl:1:9
+  |
+1 | print(1 in [1] == true)
+  |         ^^^^^^^^^
+  = help: join the comparisons with `and`
