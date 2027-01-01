@@ -2,7 +2,7 @@
 
 **A compiled language for data that checks your script against your real data before running it.**
 
-English | [Türkçe](README.tr.md) | [Playground](https://yigit-art.github.io/quartile/) | [Tutorial](https://yigit-art.github.io/quartile/learn.html) | [Gallery](https://yigit-art.github.io/quartile/gallery.html)
+English | [Türkçe](README.tr.md) | [中文](README.zh-CN.md) | [Playground](https://yigit-art.github.io/quartile/) | [Tutorial](https://yigit-art.github.io/quartile/learn.html) | [Gallery](https://yigit-art.github.io/quartile/gallery.html)
 
 > [!WARNING]
 > Quartile is a young, pre-alpha project. The language will change, and it is not ready for work that matters.

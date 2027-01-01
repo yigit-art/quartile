@@ -2,7 +2,7 @@
 //! the server whether the file is still the same.
 use crate::files::Format;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, SystemTime};
@@ -63,7 +63,7 @@ pub fn copy(address: &str) -> Result<PathBuf, String> {
         value.unwrap_or_default().to_string()
     };
     let kind = header("content-type").to_lowercase();
-    let about = About {
+    let mut about = About {
         ending: ending(address, &kind).ok_or_else(|| a_page(address))?,
         tag: header("etag"),
         changed: header("last-modified"),
@@ -74,6 +74,13 @@ pub fn copy(address: &str) -> Result<PathBuf, String> {
     let mut file = File::create(&unfinished).map_err(failed)?;
     let saved = io::copy(&mut answer.into_body().into_reader(), &mut file);
     drop(file);
+    // Some servers send a compressed file as it is, and others unpack it on the way.
+    let mut first = [0; 2];
+    let is_gzip = File::open(&unfinished).and_then(|mut f| f.read_exact(&mut first)).is_ok()
+        && first == [0x1f, 0x8b];
+    if is_gzip {
+        about.ending += ".gz";
+    }
     let path = folder.join(format!("{name}.{}", about.ending));
     let saved = saved.and_then(|_| {
         // Without its notes, a copy is not used.
@@ -150,6 +157,7 @@ fn read_about(notes: &Path, address: &str) -> Option<About> {
 fn ending(address: &str, kind: &str) -> Option<String> {
     let path = address.split(['?', '#']).next().unwrap_or_default();
     let name = path.splitn(4, '/').nth(3).unwrap_or_default();
+    let name = name.strip_suffix(".gz").or(name.strip_suffix(".GZ")).unwrap_or(name);
     let named = Path::new(name).extension().map(|e| e.to_string_lossy().to_lowercase());
     let named = named.filter(|e| {
         matches!(e.as_str(), "csv" | "tsv") || Format::of(Path::new(name)) != Format::Csv
@@ -228,6 +236,7 @@ mod tests {
         assert_eq!(of("https://a.org/list?as=json", "application/json").as_deref(), Some("json"));
         assert_eq!(of("https://a.org", "text/csv; charset=utf-8").as_deref(), Some("csv"));
         assert_eq!(of("https://a.org/export.php", "text/plain").as_deref(), Some("csv"));
+        assert_eq!(of("https://a.org/x.tsv.gz", "application/gzip").as_deref(), Some("tsv"));
         assert_eq!(of("https://a.org/x.csv", "text/html"), None);
     }
 }

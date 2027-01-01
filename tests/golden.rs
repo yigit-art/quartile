@@ -208,6 +208,75 @@ fn other_formats_keep_everything() {
 }
 
 #[test]
+fn gzip_text_formats() {
+    use std::io::Read;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gzip");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/people.csv");
+    std::fs::copy(source, dir.join("people.csv")).unwrap();
+    let shown = run(&dir, "load \"people.csv\" |> show", &[], &[]);
+    assert!(shown.1);
+    for ending in ["csv", "TSV", "json", "jsonl", "ndjson"] {
+        let plain = format!("t.{ending}");
+        let save = |file: &str| format!("load \"people.csv\" |> save \"{file}\"");
+        assert_eq!(run(&dir, &save(&plain), &[], &[]), (String::new(), true));
+        let expected = std::fs::read(dir.join(&plain)).unwrap();
+        let gzip = format!("{plain}.gz");
+        for settings in [&[][..], &[("QUARTILE_BATCH", "50")]] {
+            assert_eq!(run(&dir, &save(&gzip), settings, &[]), (String::new(), true));
+            let file = std::fs::File::open(dir.join(&gzip)).unwrap();
+            let mut bytes = Vec::new();
+            flate2::read::MultiGzDecoder::new(file).read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, expected, "{gzip}");
+            assert_eq!(run(&dir, &format!("load \"{gzip}\" |> show"), settings, &[]), shown);
+        }
+    }
+}
+
+fn gzip(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+    encoder.write_all(bytes).unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn gzip_checks_every_member() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gzip-members");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut data = [gzip(b"x\n1\n"), gzip(b"2\n")].concat();
+    let load = |bytes: &[u8]| {
+        std::fs::write(dir.join("parts.csv.GZ"), bytes).unwrap();
+        run(&dir, "print(load \"parts.csv.GZ\" |> compute count())", &[], &[])
+    };
+    assert_eq!(load(&data), ("2\n".into(), true));
+    let crc = data.len() - 8;
+    data[crc] ^= 1;
+    for bad in [&data[..crc], &data, b"plain text"] {
+        let (output, ok) = load(bad);
+        assert!(!ok && output.contains("gzip") && output.contains("parts.csv.GZ"), "{output}");
+    }
+}
+
+#[test]
+fn gzip_failed_save_keeps_existing_file() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gzip-save");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("input.csv"), "x\n1\n").unwrap();
+    let output = dir.join("out.csv.gz");
+    let unfinished = dir.join("out.csv.gz.unfinished");
+    std::fs::write(&output, "original").unwrap();
+    std::fs::write(&unfinished, "in use").unwrap();
+    for settings in [&[][..], &[("QUARTILE_BATCH", "7")]] {
+        let script = r#"load "input.csv" |> save "out.csv.gz""#;
+        let (message, ok) = run(&dir, script, settings, &[]);
+        assert!(!ok && message.contains("cannot save"), "{message}");
+        assert_eq!(std::fs::read(&output).unwrap(), b"original");
+        assert_eq!(std::fs::read(&unfinished).unwrap(), b"in use");
+    }
+}
+
+#[test]
 fn programs_that_need_no_installation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("standalone");
@@ -377,6 +446,7 @@ fn serve(sent: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
                 "/cities.csv" if same => ("304 Not Modified", "text/csv", ""),
                 "/cities.csv" => ("200 OK", "text/csv", "city,people\nLima,10\nOslo,1\n"),
                 "/api?all" => ("200 OK", "application/json", "[{\"city\": \"Lima\"}]"),
+                "/cities.jsonl.gz" => ("200 OK", "application/gzip", ""),
                 "/page.csv" => ("200 OK", "text/html", "<html></html>"),
                 "/short.csv" => ("200 OK", "text/csv", "city\nLi"),
                 "/secret.csv" => ("403 Forbidden", "text/html", ""),
@@ -385,13 +455,18 @@ fn serve(sent: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
             if status == "200 OK" {
                 sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
+            let body = match path {
+                "/cities.jsonl.gz" => gzip(b"{\"city\": \"Quito\"}\n"),
+                _ => body.as_bytes().to_vec(),
+            };
             let length = body.len() + if path == "/short.csv" { 5 } else { 0 };
             write!(
                 stream,
                 "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nETag: \"one\"\r\n\
-                 Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+                 Content-Length: {length}\r\nConnection: close\r\n\r\n"
             )
             .unwrap();
+            stream.write_all(&body).unwrap();
         }
     });
     address
@@ -522,6 +597,8 @@ fn files_come_from_web_addresses() {
     assert_eq!(count(), 1, "a file that did not change is not sent again");
     let (output, fine) = run("run", "load \"HERE/api?all\" |> show");
     assert!(fine && output.contains("Lima"), "{output}");
+    let (output, fine) = run("run", "load \"HERE/cities.jsonl.gz\" |> show");
+    assert!(fine && output.contains("Quito"), "{output}");
 
     for (script, message) in [
         ("load \"HERE/none.csv\" |> show", "there is no file at this address"),
@@ -535,5 +612,5 @@ fn files_come_from_web_addresses() {
         assert!(!fine && output.contains(message), "{message} is not in {output}");
     }
     let left = std::fs::read_dir(dir.join("copies")).unwrap().count();
-    assert_eq!(left, 4, "two copies and their notes");
+    assert_eq!(left, 6, "three copies and their notes");
 }

@@ -47,7 +47,7 @@ select * from orders where price between 4 and 12;
 ```
 
 ```quartile
-orders |> where city == "Lima" or city == "Osaka" |> show
+orders |> where city in ["Lima", "Osaka"] |> show
 orders |> where starts_with(product, "co") |> show
 orders |> where price >= 4 and price <= 12 |> show
 ```

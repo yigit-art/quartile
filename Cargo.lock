@@ -1232,6 +1232,7 @@ dependencies = [
  "cranelift-jit",
  "cranelift-module",
  "cranelift-native",
+ "flate2",
  "parquet",
  "postgres",
  "rusqlite",

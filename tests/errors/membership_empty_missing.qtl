@@ -1,0 +1,3 @@
+load "../data/people.csv"
+    |> where age not in []
+    |> show

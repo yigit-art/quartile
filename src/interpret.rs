@@ -240,6 +240,11 @@ impl Interpreter<'_> {
         Ok(match &e.kind {
             TKind::Const(v) => *v,
             TKind::Local(slot) => self.slots[*slot],
+            TKind::Bind(slot, input, body) => {
+                let v = self.expr(input)?;
+                self.set(*slot, v);
+                self.expr(body)?
+            }
             // SAFETY: the engine passes a value for each capture.
             TKind::Capture(i) => unsafe { *self.row.as_ref().unwrap().captures.add(*i) },
             TKind::Column(source) => self.column(*source),

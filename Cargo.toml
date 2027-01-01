@@ -20,6 +20,7 @@ cranelift = "0.139.1"
 cranelift-jit = "0.139.1"
 cranelift-module = "0.139.1"
 cranelift-native = "0.139.1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 parquet = { version = "60.3", default-features = false, features = ["snap", "flate2-rust_backend", "zstd", "lz4", "brotli"] }
 postgres = "0.19"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "column_decltype"] }

@@ -1,0 +1,6 @@
+error: a date and a text cannot be used together
+ --> tests/errors/membership_date_text.qtl:1:36
+  |
+1 | print(@2026-01-01 in [@2026-01-02, "2026-01-01"])
+  |                                    ^^^^^^^^^^^^
+  = help: write a date as `@2026-12-31`, or turn text into one with `to_date`
