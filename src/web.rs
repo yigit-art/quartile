@@ -29,7 +29,7 @@ struct About {
 /// Gets the file at an address, and returns where its copy is.
 pub fn copy(address: &str) -> Result<PathBuf, String> {
     let folder = folder().ok_or("there is no folder to keep a copy in; set QUARTILE_CACHE")?;
-    fs::create_dir_all(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
+    make(&folder).map_err(|e| format!("cannot make {}: {e}", folder.display()))?;
     let name = format!("{:016x}", number(address));
     let notes = folder.join(format!("{name}.about"));
     let old = read_about(&notes, address)
@@ -41,7 +41,7 @@ pub fn copy(address: &str) -> Result<PathBuf, String> {
         return Ok(path.clone());
     }
 
-    let agent = agent();
+    let agent = agent(address);
     let mut request = agent.get(address);
     if let Some((_, about)) = &old {
         for (header, value) in
@@ -111,11 +111,13 @@ pub fn security() -> Result<rustls::ClientConfig, String> {
     rustls::ClientConfig::with_platform_verifier().map_err(|e| e.to_string())
 }
 
-fn agent() -> Agent {
+/// An address that starts securely may not lead to one that is not.
+fn agent(address: &str) -> Agent {
     provider();
     let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build();
     Config::builder()
         .tls_config(tls)
+        .https_only(address.to_lowercase().starts_with("https:"))
         .user_agent(concat!("quartile/", env!("CARGO_PKG_VERSION")))
         .timeout_resolve(Some(Duration::from_secs(15)))
         .timeout_connect(Some(Duration::from_secs(15)))
@@ -138,6 +140,15 @@ fn folder() -> Option<PathBuf> {
         from("XDG_CACHE_HOME").or_else(|| from("HOME").map(|home| home.join(".cache")))
     };
     Some(all?.join("quartile"))
+}
+
+/// Copies can come from addresses that are secret, so only their owner can open a new folder.
+fn make(folder: &Path) -> io::Result<()> {
+    let mut maker = fs::DirBuilder::new();
+    maker.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut maker, 0o700);
+    maker.create(folder)
 }
 
 /// FNV-1a, which is the same in every version.
@@ -200,6 +211,9 @@ fn explain(address: &str, e: Error) -> String {
             format!("cannot find {host}; check the address and your connection")
         }
         Error::BadUri(_) | Error::Http(_) => "this is not a complete web address".into(),
+        Error::RequireHttpsOnly(_) => {
+            format!("{host} leads from this secure address to one that is not secure")
+        }
         Error::Timeout(_) => format!("{host} does not answer"),
         e => format!("cannot reach {host}: {e}"),
     }

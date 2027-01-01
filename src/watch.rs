@@ -1,7 +1,7 @@
 //! `--watch`: runs a command again whenever the script or its data changes.
 //!
 //! Every run is a process of its own, so that an error, which ends it, does not end the watching.
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime};
@@ -85,7 +85,8 @@ pub fn run(arguments: &[String], script: &str, folder: &Path, also: &[String]) -
     let program = std::env::current_exe().unwrap_or_default();
     loop {
         if std::io::stdout().is_terminal() {
-            quartile::host::print("\x1b[2J\x1b[H");
+            print!("\x1b[2J\x1b[H");
+            let _ = std::io::stdout().flush();
         }
         let watched = Watched::new(&always, folder);
         let start = Instant::now();

@@ -6,15 +6,29 @@ pub use inner::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod inner {
     use crate::cell;
-    use std::io::{Result, Write};
+    use std::borrow::Cow;
+    use std::io::{IsTerminal, Result, Write};
     use std::path::Path;
+    use std::sync::OnceLock;
     use std::time::Instant;
+
+    /// Texts in a file can hold commands for the terminal, which could hide or fake what is shown.
+    /// Where a terminal reads along, they become visible signs.
+    fn harmless(s: &str, terminal: bool) -> Cow<'_, str> {
+        let command = |c: char| c.is_control() && c != '\n' && c != '\t';
+        match terminal && s.contains(command) {
+            true => s.replace(command, "\u{fffd}").into(),
+            false => s.into(),
+        }
+    }
 
     pub fn print(s: &str) {
         if cell::is_on() {
             return cell::print(s);
         }
-        match std::io::stdout().write_all(s.as_bytes()) {
+        static TERMINAL: OnceLock<bool> = OnceLock::new();
+        let terminal = *TERMINAL.get_or_init(|| std::io::stdout().is_terminal());
+        match std::io::stdout().write_all(harmless(s, terminal).as_bytes()) {
             // The reader, such as `head`, has seen enough. The script may
             // still have files to save.
             Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
@@ -28,7 +42,7 @@ mod inner {
         if cell::is_on() {
             return cell::print(s);
         }
-        eprint!("{s}");
+        eprint!("{}", harmless(s, std::io::stderr().is_terminal()));
     }
 
     /// Ends the program because of an error in the data or the script.
@@ -37,7 +51,7 @@ mod inner {
             cell::fail(message);
         }
         let _ = std::io::stdout().flush();
-        eprintln!("error: {message}");
+        eprintln!("error: {}", harmless(message, std::io::stderr().is_terminal()));
         std::process::exit(1)
     }
 
