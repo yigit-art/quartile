@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 399" width="860" height="399" role="img" aria-label="A script is run. Quartile stops before it starts, because some rows have no discount. The script gets a replacement, and a chart appears.">
+<style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace;white-space:pre}@keyframes s0{0.00%{opacity:1}40.00%{opacity:0}100%{opacity:0}}.s0{opacity:0;animation:s0 15.0s step-end infinite}@keyframes s1{0.00%{opacity:0}40.00%{opacity:1}41.07%{opacity:0}100%{opacity:0}}.s1{opacity:0;animation:s1 15.0s step-end infinite}@keyframes s2{0.00%{opacity:0}41.07%{opacity:1}42.13%{opacity:0}100%{opacity:0}}.s2{opacity:0;animation:s2 15.0s step-end infinite}@keyframes s3{0.00%{opacity:0}42.13%{opacity:1}43.20%{opacity:0}100%{opacity:0}}.s3{opacity:0;animation:s3 15.0s step-end infinite}@keyframes s4{0.00%{opacity:0}43.20%{opacity:1}44.27%{opacity:0}100%{opacity:0}}.s4{opacity:0;animation:s4 15.0s step-end infinite}@keyframes s5{0.00%{opacity:0}44.27%{opacity:1}45.33%{opacity:0}100%{opacity:0}}.s5{opacity:0;animation:s5 15.0s step-end infinite}@keyframes s6{0.00%{opacity:0}45.33%{opacity:1}46.40%{opacity:0}100%{opacity:0}}.s6{opacity:0;animation:s6 15.0s step-end infinite}@keyframes s7{0.00%{opacity:0}46.40%{opacity:1}47.47%{opacity:0}100%{opacity:0}}.s7{opacity:0;animation:s7 15.0s step-end infinite}@keyframes s8{0.00%{opacity:0}47.47%{opacity:1}48.53%{opacity:0}100%{opacity:0}}.s8{opacity:0;animation:s8 15.0s step-end infinite}@keyframes s9{0.00%{opacity:0}48.53%{opacity:1}49.60%{opacity:0}100%{opacity:0}}.s9{opacity:0;animation:s9 15.0s step-end infinite}@keyframes s10{0.00%{opacity:0}49.60%{opacity:1}100%{opacity:1}}.s10{opacity:1;animation:s10 15.0s step-end infinite}@keyframes s11{0.00%{opacity:0}40.00%{opacity:1}58.67%{opacity:0}100%{opacity:0}}.s11{opacity:0;animation:s11 15.0s step-end infinite}@keyframes s12{0.00%{opacity:0}8.00%{opacity:1}58.67%{opacity:0}100%{opacity:0}}.s12{opacity:0;animation:s12 15.0s step-end infinite}@keyframes s13{0.00%{opacity:0}60.67%{opacity:1}100%{opacity:1}}.s13{opacity:1;animation:s13 15.0s step-end infinite}@media(prefers-reduced-motion:reduce){g{animation:none!important}}</style>
+<rect width="860" height="399" rx="10" fill="#14181a"/>
+<path d="M10 0H850a10 10 0 0 1 10 10V36H0V10A10 10 0 0 1 10 0ZM0 166H860V190H0Z" fill="#1b2023"/>
+<text x="24" y="28" fill="#98a4a6">report.qtl</text><text x="24" y="183" fill="#98a4a6">terminal</text>
+<text x="24.0" y="58" fill="#58c4bc" textLength="33.6" lengthAdjust="spacingAndGlyphs">load</text>
+<text x="66.0" y="58" fill="#f0a35c" textLength="100.8" lengthAdjust="spacingAndGlyphs">&quot;orders.csv&quot;</text>
+<text x="57.6" y="100" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="100" fill="#58c4bc" textLength="42.0" lengthAdjust="spacingAndGlyphs">group</text>
+<text x="133.2" y="100" fill="#e4e8e8" textLength="235.2" lengthAdjust="spacingAndGlyphs">city { revenue = sum(paid) }</text>
+<text x="57.6" y="121" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="121" fill="#58c4bc" textLength="33.6" lengthAdjust="spacingAndGlyphs">sort</text>
+<text x="124.8" y="121" fill="#e4e8e8" textLength="67.2" lengthAdjust="spacingAndGlyphs">-revenue</text>
+<text x="57.6" y="142" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="142" fill="#58c4bc" textLength="33.6" lengthAdjust="spacingAndGlyphs">bars</text>
+<text x="124.8" y="142" fill="#e4e8e8" textLength="58.8" lengthAdjust="spacingAndGlyphs">revenue</text>
+<text x="192.0" y="142" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">by</text>
+<text x="217.2" y="142" fill="#e4e8e8" textLength="33.6" lengthAdjust="spacingAndGlyphs">city</text>
+<g class="s0">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="92.4" lengthAdjust="spacingAndGlyphs">- discount)</text>
+</g>
+<g class="s1">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="100.8" lengthAdjust="spacingAndGlyphs">- (discount)</text>
+<rect x="410.4" y="64" width="2" height="19" fill="#f0a35c"/>
+</g>
+<g class="s2">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="109.2" lengthAdjust="spacingAndGlyphs">- (discount )</text>
+<rect x="486.0" y="64" width="2" height="19" fill="#f0a35c"/>
+</g>
+<g class="s3">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="92.4" lengthAdjust="spacingAndGlyphs">- (discount</text>
+<text x="486.0" y="79" fill="#e4e8e8" textLength="8.4" lengthAdjust="spacingAndGlyphs">?</text>
+<text x="494.4" y="79" fill="#e4e8e8" textLength="8.4" lengthAdjust="spacingAndGlyphs">)</text>
+<rect x="494.4" y="64" width="2" height="19" fill="#f0a35c"/>
+</g>
+<g class="s4">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="92.4" lengthAdjust="spacingAndGlyphs">- (discount</text>
+<text x="486.0" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">??</text>
+<text x="502.8" y="79" fill="#e4e8e8" textLength="8.4" lengthAdjust="spacingAndGlyphs">)</text>
+<rect x="502.8" y="64" width="2" height="19" fill="#f0a35c"/>
+</g>
+<g class="s5">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="92.4" lengthAdjust="spacingAndGlyphs">- (discount</text>
+<text x="486.0" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">??</text>
+<text x="511.2" y="79" fill="#e4e8e8" textLength="8.4" lengthAdjust="spacingAndGlyphs">)</text>
+<rect x="511.2" y="64" width="2" height="19" fill="#f0a35c"/>
+</g>
+<g class="s6">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="92.4" lengthAdjust="spacingAndGlyphs">- (discount</text>
+<text x="486.0" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">??</text>
+<text x="511.2" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">0</text>
+<text x="519.6" y="79" fill="#e4e8e8" textLength="8.4" lengthAdjust="spacingAndGlyphs">)</text>
+<rect x="519.6" y="64" width="2" height="19" fill="#f0a35c"/>
+</g>
+<g class="s7">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="92.4" lengthAdjust="spacingAndGlyphs">- (discount</text>
+<text x="486.0" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">??</text>
+<text x="511.2" y="79" fill="#bfa2ea" textLength="16.8" lengthAdjust="spacingAndGlyphs">0.</text>
+<text x="528.0" y="79" fill="#e4e8e8" textLength="8.4" lengthAdjust="spacingAndGlyphs">)</text>
+<rect x="528.0" y="64" width="2" height="19" fill="#f0a35c"/>
+</g>
+<g class="s8">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="92.4" lengthAdjust="spacingAndGlyphs">- (discount</text>
+<text x="486.0" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">??</text>
+<text x="511.2" y="79" fill="#bfa2ea" textLength="25.2" lengthAdjust="spacingAndGlyphs">0.0</text>
+<text x="536.4" y="79" fill="#e4e8e8" textLength="8.4" lengthAdjust="spacingAndGlyphs">)</text>
+<rect x="536.4" y="64" width="2" height="19" fill="#f0a35c"/>
+</g>
+<g class="s9">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="92.4" lengthAdjust="spacingAndGlyphs">- (discount</text>
+<text x="486.0" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">??</text>
+<text x="511.2" y="79" fill="#bfa2ea" textLength="25.2" lengthAdjust="spacingAndGlyphs">0.0</text>
+<text x="536.4" y="79" fill="#e4e8e8" textLength="16.8" lengthAdjust="spacingAndGlyphs">))</text>
+<rect x="544.8" y="64" width="2" height="19" fill="#f0a35c"/>
+</g>
+<g class="s10">
+<text x="57.6" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">|&gt;</text>
+<text x="82.8" y="79" fill="#58c4bc" textLength="50.4" lengthAdjust="spacingAndGlyphs">derive</text>
+<text x="141.6" y="79" fill="#e4e8e8" textLength="226.8" lengthAdjust="spacingAndGlyphs">paid = price * quantity * (</text>
+<text x="368.4" y="79" fill="#bfa2ea" textLength="8.4" lengthAdjust="spacingAndGlyphs">1</text>
+<text x="385.2" y="79" fill="#e4e8e8" textLength="92.4" lengthAdjust="spacingAndGlyphs">- (discount</text>
+<text x="486.0" y="79" fill="#58c4bc" textLength="16.8" lengthAdjust="spacingAndGlyphs">??</text>
+<text x="511.2" y="79" fill="#bfa2ea" textLength="25.2" lengthAdjust="spacingAndGlyphs">0.0</text>
+<text x="536.4" y="79" fill="#e4e8e8" textLength="16.8" lengthAdjust="spacingAndGlyphs">))</text>
+<rect x="553.2" y="64" width="2" height="19" fill="#f0a35c"/>
+</g>
+<g class="s11">
+<circle cx="120.6" cy="24" r="4" fill="#f0a35c"/>
+</g>
+<text x="24.0" y="210" fill="#98a4a6" textLength="277.2" lengthAdjust="spacingAndGlyphs">$ quartile run report.qtl --watch</text>
+<g class="s12">
+<text x="24.0" y="231" fill="#ff8f85" textLength="310.8" lengthAdjust="spacingAndGlyphs">error: `discount` may be missing here</text>
+<text x="32.4" y="252" fill="#e4e8e8" textLength="159.6" lengthAdjust="spacingAndGlyphs">--&gt; report.qtl:2:46</text>
+<text x="40.8" y="273" fill="#e4e8e8" textLength="8.4" lengthAdjust="spacingAndGlyphs">|</text>
+<text x="24.0" y="294" fill="#e4e8e8" textLength="487.2" lengthAdjust="spacingAndGlyphs">2 |     |&gt; derive paid = price * quantity * (1 - discount)</text>
+<text x="40.8" y="315" fill="#ff8f85" textLength="462.0" lengthAdjust="spacingAndGlyphs">|                                              ^^^^^^^^</text>
+<text x="40.8" y="336" fill="#98a4a6" textLength="714.0" lengthAdjust="spacingAndGlyphs">= help: 4 of 8 rows have no `discount`; give a replacement with `discount ?? ...`, or</text>
+<text x="108.0" y="357" fill="#98a4a6" textLength="462.0" lengthAdjust="spacingAndGlyphs">remove those rows first with `|&gt; drop missing discount`</text>
+</g>
+<g class="s13">
+<text x="24.0" y="231" fill="#e4e8e8" textLength="126.0" lengthAdjust="spacingAndGlyphs">revenue by city</text>
+<text x="32.4" y="273" fill="#e4e8e8" textLength="58.8" lengthAdjust="spacingAndGlyphs">Nairobi</text>
+<rect x="108.0" y="260" width="420.0" height="16" fill="#58c4bc"/>
+<text x="536.4" y="273" fill="#e4e8e8" textLength="33.6" lengthAdjust="spacingAndGlyphs">83.8</text>
+<text x="24.0" y="294" fill="#e4e8e8" textLength="67.2" lengthAdjust="spacingAndGlyphs">Istanbul</text>
+<rect x="108.0" y="281" width="276.2" height="16" fill="#58c4bc"/>
+<text x="393.6" y="294" fill="#e4e8e8" textLength="16.8" lengthAdjust="spacingAndGlyphs">55</text>
+<text x="57.6" y="315" fill="#e4e8e8" textLength="33.6" lengthAdjust="spacingAndGlyphs">Lima</text>
+<rect x="108.0" y="302" width="228.9" height="16" fill="#58c4bc"/>
+<text x="351.6" y="315" fill="#e4e8e8" textLength="33.6" lengthAdjust="spacingAndGlyphs">45.6</text>
+<text x="49.2" y="336" fill="#e4e8e8" textLength="42.0" lengthAdjust="spacingAndGlyphs">Osaka</text>
+<rect x="108.0" y="323" width="225.8" height="16" fill="#58c4bc"/>
+<text x="343.2" y="336" fill="#e4e8e8" textLength="33.6" lengthAdjust="spacingAndGlyphs">45.1</text>
+</g>
+</svg>

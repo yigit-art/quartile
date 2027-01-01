@@ -7,6 +7,8 @@
 > [!WARNING]
 > Quartile çok yeni bir proje. Dil değişecek; önemli işler için henüz hazır değil.
 
+![Bir betik çalıştırılıyor ve Quartile, bazı satırlarda indirim olmadığı için baştan duruyor. Betik düzeltilince grafik çıkıyor.](docs/demo.svg)
+
 Çoğu veri aracında yanlış yazılmış bir sütun adı uzun bir işin ortasında hata verir, eksik değerler de
 ortalamaları sessizce değiştirir. Quartile önce veriye bakar. CSV dosyandaki sütunlar, türleri ve eksik
 değerleri tür sisteminin parçasıdır:

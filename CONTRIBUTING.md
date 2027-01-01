@@ -69,9 +69,10 @@ cargo fmt && cargo clippy --all-targets
 | `page.rs`, `schema.rs` | `quartile report`; `quartile schema` and `--schema` |
 | `inspect.rs`, `hints.rs` | `quartile inspect`; help for habits from other languages |
 | `web.rs`, `database.rs`, `postgres.rs` | files at web addresses; SQLite, and what databases share; PostgreSQL |
-| `diff.rs` | `quartile diff` |
+| `diff.rs`, `fix.rs`, `watch.rs` | `quartile diff`; `quartile fix`; `--watch` |
 | `host.rs` | the terminal and files, or the web page |
 | `editors/vscode/` | the VS Code extension; `node editors/vscode/test.js` checks it |
+| `docs/demo.py` | draws the animation at the top of the README from what Quartile prints |
 | `python/` | the Python package; `python python/test.py` checks it, and `python/wheels.py` packs it for PyPI |
 | `files.rs`, `csv.rs`, `pq.rs`, `table.rs`, `text.rs` | files, columns, and the text table |
 

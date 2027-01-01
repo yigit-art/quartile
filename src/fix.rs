@@ -219,24 +219,24 @@ fn numbers(texts: &[&str]) -> Result<Reading, String> {
     Ok(Reading { code, fails: fails.map(|(t, _)| t.to_string()).collect(), note, unsure })
 }
 
-/// Where year, month and day are in a date such as 31/12/2026.
+/// What comes first in a date such as 31/12/2026.
 #[derive(Clone, Copy, PartialEq)]
-enum Parts {
-    YearFirst,
-    DayFirst,
-    MonthFirst,
+enum First {
+    Year,
+    Day,
+    Month,
 }
 
-fn parse_date(s: &str, parts: Parts) -> Option<i64> {
+fn parse_date(s: &str, first: First) -> Option<i64> {
     let b = s.as_bytes();
     let between = |i: usize, j: usize| b[i] == b[j] && matches!(b[i], b'/' | b'.' | b'-');
     if b.len() != 10 || !s.is_ascii() {
         return None;
     }
-    let (y, m, d) = match parts {
-        Parts::YearFirst if between(4, 7) => (&s[..4], &s[5..7], &s[8..]),
-        Parts::DayFirst if between(2, 5) => (&s[6..], &s[3..5], &s[..2]),
-        Parts::MonthFirst if between(2, 5) => (&s[6..], &s[..2], &s[3..5]),
+    let (y, m, d) = match first {
+        First::Year if between(4, 7) => (&s[..4], &s[5..7], &s[8..]),
+        First::Day if between(2, 5) => (&s[6..], &s[3..5], &s[..2]),
+        First::Month if between(2, 5) => (&s[6..], &s[..2], &s[3..5]),
         _ => return None,
     };
     date::parse(&format!("{y}-{m}-{d}"))
@@ -244,21 +244,21 @@ fn parse_date(s: &str, parts: Parts) -> Option<i64> {
 
 /// Whether a text is a date, but not in the way that Quartile reads by itself.
 pub fn is_other_date(s: &str) -> bool {
-    let any = [Parts::YearFirst, Parts::DayFirst, Parts::MonthFirst];
+    let any = [First::Year, First::Day, First::Month];
     date::parse(s).is_none() && any.iter().any(|p| parse_date(s, *p).is_some())
 }
 
 fn other_dates(texts: &[&str]) -> Reading {
-    let all = [Parts::YearFirst, Parts::DayFirst, Parts::MonthFirst];
-    let fails = |p: &Parts| texts.iter().filter(|t| parse_date(t, *p).is_none()).count();
+    let all = [First::Year, First::Day, First::Month];
+    let fails = |p: &First| texts.iter().filter(|t| parse_date(t, *p).is_none()).count();
     let best = *all.iter().min_by_key(|p| fails(p)).unwrap();
     let code = match best {
-        Parts::YearFirst => "slice(x, 0, 4) + \"-\" + slice(x, 5, 2) + \"-\" + slice(x, 8, 2)",
-        Parts::DayFirst => "slice(x, 6, 4) + \"-\" + slice(x, 3, 2) + \"-\" + slice(x, 0, 2)",
-        Parts::MonthFirst => "slice(x, 6, 4) + \"-\" + slice(x, 0, 2) + \"-\" + slice(x, 3, 2)",
+        First::Year => "slice(x, 0, 4) + \"-\" + slice(x, 5, 2) + \"-\" + slice(x, 8, 2)",
+        First::Day => "slice(x, 6, 4) + \"-\" + slice(x, 3, 2) + \"-\" + slice(x, 0, 2)",
+        First::Month => "slice(x, 6, 4) + \"-\" + slice(x, 0, 2) + \"-\" + slice(x, 3, 2)",
     };
     let (mut note, mut unsure) = (String::new(), false);
-    if best == Parts::DayFirst && fails(&best) == fails(&Parts::MonthFirst) {
+    if best == First::Day && fails(&best) == fails(&First::Month) {
         unsure = true;
         note = format!(
             "This takes {:?} for day, month, year. If the month is first, swap 3 and 0.",

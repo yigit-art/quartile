@@ -7,6 +7,8 @@ English | [Türkçe](README.tr.md) | [中文](README.zh-CN.md) | [Playground](ht
 > [!WARNING]
 > Quartile is a young, pre-alpha project. The language will change, and it is not ready for work that matters.
 
+![A script is run, and Quartile stops before it starts, because some rows have no discount. The script gets a replacement, and a chart appears.](docs/demo.svg)
+
 In most data tools, a misspelled column fails halfway through a long run, and missing values quietly
 change your averages. Quartile looks at the data first. The columns of your CSV file, their types and
 their missing values are part of the type system:
