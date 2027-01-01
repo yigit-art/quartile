@@ -1512,9 +1512,9 @@ impl Checker<'_> {
         Ok((out, Type::Table(Arc::new(schema))))
     }
 
-    /// Statistics take numbers that are there, and `compare` also a group.
-    fn fits_stat(&self, stat: Stat, is_group: bool, name: &Name, field: &Field) -> Result<()> {
-        let (n, ty, step) = (&name.text, field.ty, stat.name());
+    /// Statistics and charts need present values and discrete group keys.
+    fn require_present(&self, name: &Name, ty: Ty, is_group: bool) -> Result<()> {
+        let n = &name.text;
         if ty.maybe {
             return err_help(
                 name.span,
@@ -1529,6 +1529,13 @@ impl Checker<'_> {
                 format!("make groups first, such as `|> derive large = {n} > 10`"),
             );
         }
+        Ok(())
+    }
+
+    /// Statistics take numbers that are there, and `compare` also a group.
+    fn fits_stat(&self, stat: Stat, is_group: bool, name: &Name, field: &Field) -> Result<()> {
+        let (n, ty, step) = (&name.text, field.ty, stat.name());
+        self.require_present(name, ty, is_group)?;
         if !is_group && matches!(ty.base, Base::Str | Base::Date) {
             return err_help(
                 name.span,
@@ -1544,12 +1551,14 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// Charts take numbers that are there. Bars can have any name, and a plot
-    /// can run over dates.
+    /// Bars can have any name, boxes take a group, and a plot can run over dates.
     fn fits_chart(&self, chart: Chart, is_first: bool, name: &Name) -> Result<()> {
         let ty = self.rows.as_ref().unwrap().cols[self.col(name)?].field.ty;
         if chart == Chart::Bars && !is_first {
             return Ok(());
+        }
+        if chart == Chart::Boxes && !is_first {
+            return self.require_present(name, ty, true);
         }
         let n = &name.text;
         if matches!(ty.base, Base::Str | Base::Bool) || is_first && ty.base == Base::Date {
@@ -1561,14 +1570,7 @@ impl Checker<'_> {
                 ),
             );
         }
-        if ty.maybe {
-            return err_help(
-                name.span,
-                format!("`{n}` may be missing here"),
-                format!("remove those rows first with `|> drop missing {n}`"),
-            );
-        }
-        Ok(())
+        self.require_present(name, ty, false)
     }
 
     /// Checks an expression of a step that does not look at rows.
