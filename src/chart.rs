@@ -1,6 +1,7 @@
-//! The steps `bars`, `histogram` and `plot`. A chart is drawn with characters,
+//! The steps `bars`, `boxes`, `histogram` and `plot`. A chart is drawn with characters,
 //! or written as an SVG image.
 use crate::date;
+use crate::keys::group_ids;
 use crate::table::{Table, value_text};
 use crate::types::*;
 
@@ -8,6 +9,8 @@ use crate::types::*;
 pub enum Chart {
     /// The first column as a bar for each row, named by the second.
     Bars,
+    /// The spread of the first column in each group of the second.
+    Boxes,
     /// How often the values of a column occur.
     Histogram,
     /// The first column over the second, as a line or as dots.
@@ -18,6 +21,7 @@ impl Chart {
     pub fn name(self) -> &'static str {
         match self {
             Chart::Bars => "bars",
+            Chart::Boxes => "boxes",
             Chart::Histogram => "histogram",
             Chart::Plot => "plot",
         }
@@ -30,10 +34,10 @@ impl Chart {
             return Err("has no rows to draw".into());
         }
         let name = |c: usize| table.schema[c].name.as_str();
+        let label =
+            |raw: &i64| value_text(table.schema[1].ty.base, *raw).replace(['\n', '\r', '\t'], " ");
         Ok(match self {
             Chart::Bars => {
-                let base = table.schema[1].ty.base;
-                let label = |raw: &i64| value_text(base, *raw).replace(['\n', '\r', '\t'], " ");
                 let bars: Vec<Bar> = table.columns[1]
                     .iter()
                     .zip(&y)
@@ -43,6 +47,11 @@ impl Chart {
                 let title = format!("{} by {}", name(0), name(1));
                 let more = y.len() - bars.len();
                 if svg { bars_svg(&title, &bars, more) } else { bars_text(&title, &bars, more) }
+            }
+            Chart::Boxes => {
+                let title = format!("{} by {}", name(0), name(1));
+                let boxes = Boxes::new(table, y, label)?;
+                if svg { boxes.svg(&title) } else { boxes.text(&title) }
             }
             Chart::Histogram => {
                 let bins = Bins::new(&y, table.schema[0].ty.base == Base::Int);
@@ -173,6 +182,208 @@ fn bars_text(title: &str, bars: &[Bar], more: usize) -> String {
         out += &format!("… {more} more rows\n");
     }
     out
+}
+
+/// Quartiles and the outermost observations within the two fences.
+struct Spread {
+    label: String,
+    low: f64,
+    q1: f64,
+    median: f64,
+    q3: f64,
+    high: f64,
+    outliers: Vec<f64>,
+}
+
+impl Spread {
+    fn new(label: String, mut values: Vec<f64>) -> Spread {
+        values.sort_unstable_by(f64::total_cmp);
+        // Linear interpolation, as in pandas. A single value is all three quartiles.
+        let quantile = |q: f64| {
+            let at = q * (values.len() - 1) as f64;
+            let (a, b) = (values[at.floor() as usize], values[at.ceil() as usize]);
+            let t = at.fract();
+            if t < 0.5 { a + (b - a) * t } else { b - (b - a) * (1.0 - t) }
+        };
+        let [q1, median, q3] = [0.25, 0.5, 0.75].map(quantile);
+        let reach = 1.5 * (q3 - q1);
+        let start = values.partition_point(|v| *v < q1 - reach);
+        let end = values.partition_point(|v| *v <= q3 + reach);
+        let (low, high) = (values[start], values[end - 1]);
+        let outliers = [&values[..start], &values[end..]].concat();
+        Spread { label, low, q1, median, q3, high, outliers }
+    }
+}
+
+struct Boxes {
+    groups: Vec<Spread>,
+    more: usize,
+    low: f64,
+    high: f64,
+}
+
+impl Boxes {
+    fn new(
+        table: &Table,
+        values: Vec<f64>,
+        label: impl Fn(&i64) -> String,
+    ) -> Result<Boxes, String> {
+        let (ids, first) = group_ids(&table.columns[1..], table.rows);
+        let shown = first.len().min(MOST_BARS);
+        let mut rows = vec![Vec::new(); shown];
+        let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+        // Later rows may still belong to one of the first groups.
+        for (id, v) in ids.into_iter().zip(values) {
+            if let Some(group) = rows.get_mut(id as usize) {
+                if !v.is_finite() {
+                    return Err("needs finite numbers".into());
+                }
+                group.push(v);
+                low = low.min(v);
+                high = high.max(v);
+            }
+        }
+        if !(high - low).is_finite() {
+            return Err("has too wide a range to draw".into());
+        }
+        let groups = first
+            .iter()
+            .zip(rows)
+            .map(|(&row, values)| Spread::new(label(&table.columns[1][row as usize]), values))
+            .collect();
+        Ok(Boxes { groups, more: first.len() - shown, low, high })
+    }
+
+    /// One scale for all groups, including their outliers.
+    fn position(&self, v: f64) -> f64 {
+        if self.low == self.high { 0.5 } else { (v - self.low) / (self.high - self.low) }
+    }
+
+    /// Interpolated quartiles can need more decimal places than axis labels.
+    fn number(v: f64) -> String {
+        if v.fract() == 0.0 && v.abs() < 1e15 {
+            short(v)
+        } else if (1e-3..1e15).contains(&v.abs()) {
+            v.to_string()
+        } else {
+            format!("{v:e}")
+        }
+    }
+
+    fn text(&self, title: &str) -> String {
+        const WIDE: usize = 51;
+        let labels: Vec<String> = self.groups.iter().map(|g| cut(&g.label, 24)).collect();
+        let pad = labels.iter().map(|s| width(s)).max().unwrap();
+        let at = |v: f64| 1 + (self.position(v) * (WIDE - 3) as f64).round() as usize;
+        let mut out = format!("{title}\n\n");
+        if self.low != self.high {
+            let (low, high) = (Self::number(self.low), Self::number(self.high));
+            let space = (WIDE - 2).saturating_sub(width(&low) + width(&high));
+            out += &format!("{}{low}{}{high}   median\n", " ".repeat(pad + 3), " ".repeat(space));
+        }
+        for (g, label) in self.groups.iter().zip(labels) {
+            let [a, q1, median, q3, b] = [g.low, g.q1, g.median, g.q3, g.high].map(at);
+            let mut row = [' '; WIDE];
+            row[a..=b].fill('─');
+            row[a] = '├';
+            row[b] = '┤';
+            row[q1..=q3].fill('━');
+            row[q1] = '[';
+            row[q3] = ']';
+            row[median] = '┃';
+            // Leave one cell outside each whisker, even when rounding puts a dot on it.
+            for &v in &g.outliers {
+                let i = if v < g.low { at(v).min(a - 1) } else { at(v).max(b + 1) };
+                row[i] = '•';
+            }
+            let line: String = row.iter().collect();
+            out += &format!("{label:>pad$}  {line}  {}\n", Self::number(g.median));
+        }
+        if self.more > 0 {
+            let noun = if self.more == 1 { "group" } else { "groups" };
+            out += &format!("… {} more {noun}\n", self.more);
+        }
+        out
+    }
+
+    fn svg(&self, title: &str) -> String {
+        const ROW: f64 = 32.0;
+        let mut svg = Svg::new(
+            title,
+            100.0 + ROW * self.groups.len() as f64 + if self.more > 0 { 20.0 } else { 0.0 },
+        );
+        let labels: Vec<String> = self.groups.iter().map(|g| cut(&g.label, 20)).collect();
+        let mut marks = Vec::new();
+        if (self.high - self.low).is_normal() {
+            marks.extend(ticks(self.low, self.high, 6.0).into_iter().map(|v| (v, short(v))));
+        }
+        // Very close values can have the same rounded tick labels.
+        if marks.is_empty() || marks.windows(2).any(|w| w[0].1 == w[1].1) {
+            marks = vec![(self.low, Self::number(self.low))];
+            if self.high != self.low {
+                marks.push((self.high, Self::number(self.high)));
+            }
+        }
+        let gap = marks.iter().map(|(_, text)| drawn(text)).fold(0.0, f64::max) + 16.0;
+        let left =
+            (36.0 + 12.0 * labels.iter().map(|l| width(l)).max().unwrap() as f64).max(gap / 2.0);
+        let right = WIDTH - (gap / 2.0).max(32.0);
+        let bottom = svg.top + ROW * self.groups.len() as f64;
+        let x = |v: f64| left + self.position(v) * (right - left);
+        let mut next = 0.0;
+        for (t, text) in marks {
+            if x(t) >= next {
+                svg.line(x(t), svg.top, x(t), bottom, GRID);
+                svg.text(x(t), bottom + 18.0, "middle", "", &text);
+                next = x(t) + gap;
+            }
+        }
+        svg.line(left, bottom, right, bottom, AXIS);
+        for (i, (g, label)) in self.groups.iter().zip(labels).enumerate() {
+            let y = svg.top + ROW * (i as f64 + 0.5);
+            svg.text(left - 12.0, y + 4.0, "end", "", &label);
+            let [a, q1, median, q3, b] = [g.low, g.q1, g.median, g.q3, g.high].map(x);
+            svg.line(a, y, b, y, INK);
+            for end in [a, b] {
+                svg.line(end, y - 5.0, end, y + 5.0, INK);
+            }
+            let [l, q, m, r, h] = [g.low, g.q1, g.median, g.q3, g.high].map(Self::number);
+            let about = format!("{}: low {l}, Q1 {q}, median {m}, Q3 {r}, high {h}", g.label);
+            // A single value has a zero-width box. Keep the median and its hover target.
+            svg.body += &format!(
+                "<rect x=\"{q1:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"18\" fill=\"{MARK}\"/>\n\
+                 <path d=\"M{median:.1} {:.1}v22\" stroke=\"{INK}\" stroke-width=\"2\"/>\n\
+                 <rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"24\" fill=\"transparent\"><title>{}</title></rect>\n",
+                y - 9.0,
+                q3 - q1,
+                y - 11.0,
+                a.min(q1) - 4.0,
+                y - 12.0,
+                b.max(q3) - a.min(q1) + 8.0,
+                escape(&about)
+            );
+            // Outliers are sorted. Dots in the same pixel would cover one another.
+            let mut last = None;
+            for &v in &g.outliers {
+                let pixel = x(v) as i64;
+                if last != Some(pixel) {
+                    svg.dot(x(v), y, &format!("{}: {}", g.label, Self::number(v)));
+                    last = Some(pixel);
+                }
+            }
+        }
+        if self.more > 0 {
+            let rest = if self.more == 1 { "group is" } else { "groups are" };
+            svg.text(
+                left,
+                bottom + 40.0,
+                "start",
+                "",
+                &format!("{} more {rest} not shown", self.more),
+            );
+        }
+        svg.done()
+    }
 }
 
 /// Equal parts of the range of a column, with round borders.

@@ -23,6 +23,7 @@ const STEPS: &[&str] = &[
     "regress",
     "compare",
     "bars",
+    "boxes",
     "histogram",
     "plot",
     "group",
@@ -428,9 +429,10 @@ impl Parser {
                 }
                 StepKind::Stat(stat, names)
             }
-            "bars" | "histogram" | "plot" => {
+            "bars" | "boxes" | "histogram" | "plot" => {
                 let chart = match verb.as_str() {
                     "bars" => Chart::Bars,
+                    "boxes" => Chart::Boxes,
                     "histogram" => Chart::Histogram,
                     _ => Chart::Plot,
                 };
