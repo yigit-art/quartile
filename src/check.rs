@@ -804,7 +804,7 @@ impl Checker<'_> {
         for (column, values) in &d.values {
             self.values.insert((id, *column), values.clone());
         }
-        let columns = vec![Arc::new(Vec::new()); d.schema.len()];
+        let columns = d.schema.iter().map(|_| Arc::default()).collect();
         Ok(Table { schema: Arc::new(d.schema.clone()), columns, rows: 0, large: None })
     }
 

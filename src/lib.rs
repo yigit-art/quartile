@@ -127,8 +127,12 @@ pub fn inspect(file: &Path) -> bool {
     true
 }
 
+/// Something went wrong, and the error is already printed.
+#[derive(Debug)]
+pub struct Failed;
+
 /// Runs a script and makes an HTML page of what it shows. The page is `None` if
-/// the script shows nothing, and the error is already printed if it fails.
+/// the script shows nothing.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn report(
     file: &str,
@@ -136,10 +140,10 @@ pub fn report(
     dir: &Path,
     options: Options,
     with_script: bool,
-) -> Result<Option<String>, ()> {
+) -> Result<Option<String>, Failed> {
     page::start();
     if !run(file, src, dir, options) {
-        return Err(());
+        return Err(Failed);
     }
     let name = Path::new(file).file_stem().unwrap_or_default().to_string_lossy();
     Ok(page::finish(&name, with_script.then_some(src), &date::today()))
