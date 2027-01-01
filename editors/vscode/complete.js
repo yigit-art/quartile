@@ -4,7 +4,7 @@
  * @param {string} output
  * @param {string} before the line up to the cursor
  * @param {string} after the rest of the line
- * @returns {{start: number, end: number, items: {name: string, kind: string, insert: string, call: boolean, filter: string, detail: string, about: string}[]}}
+ * @returns {{start: number, end: number, items: {name: string, kind: string, insert: string, call: boolean, more: boolean, filter: string, detail: string, about: string}[]}}
  *   Each item replaces the line from `start` to `end`, counted in UTF-16 units.
  */
 function suggestions(output, before, after) {
@@ -19,6 +19,8 @@ function suggestions(output, before, after) {
     items: items.map((item) => ({
       ...item,
       call: item.insert.endsWith("("),
+      // Most steps go on with a column, which can be suggested right away.
+      more: item.kind === "step" && item.detail.startsWith(`${item.name} `) && !after.startsWith(" "),
       // Suggestions are compared with what is already there, quote included.
       filter: quote === "`" ? `\`${item.name}` : item.name,
     })),

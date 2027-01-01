@@ -66,6 +66,10 @@ function suggest(document, position, cancel) {
         const out = new vscode.CompletionItem({ label: item.name, description: item.detail }, KINDS[item.kind]());
         out.documentation = item.about;
         out.insertText = item.call ? new vscode.SnippetString(`${item.insert}$0)`) : item.insert;
+        if (item.more) {
+          out.insertText = `${item.insert} `;
+          out.command = { command: "editor.action.triggerSuggest", title: "Suggest columns" };
+        }
         out.filterText = item.filter;
         // Columns come before functions, in the order of the table.
         out.sortText = String(i).padStart(6, "0");
