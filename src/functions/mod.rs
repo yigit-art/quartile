@@ -81,6 +81,7 @@ signatures! {
     StrToInt: (a: &'static str = STR) -> i64 = INT;
     Str2ToBool: (a: &'static str = STR, b: &'static str = STR) -> bool = BOOL;
     Str3ToStr: (a: &'static str = STR, b: &'static str = STR, c: &'static str = STR) -> String = STR;
+    StrIntToStr: (a: &'static str = STR, b: i64 = INT) -> String = STR;
     StrInt2ToStr: (a: &'static str = STR, b: i64 = INT, c: i64 = INT) -> String = STR;
     StrToMaybeInt: (a: &'static str = STR) -> Option<i64> = Ty { base: Base::Int, maybe: true };
     StrToMaybeFloat: (a: &'static str = STR) -> Option<f64> = Ty { base: Base::Float, maybe: true };
