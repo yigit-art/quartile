@@ -407,10 +407,14 @@ fn two_files_are_compared() {
         ("turned.csv", "id,city,price,fax\n3,Osaka,6,a3\n2,Lima,5,a2\n1,Lima,4,a1\n"),
         ("twice.csv", "city\nLima\nLima\n"),
         ("once.csv", "city\nLima\n"),
+        ("gap.json", "[{\"id\": 1, \"a\": null}, {\"id\": 2, \"a\": \"x\"}]"),
+        ("empty.json", "[{\"id\": 1, \"a\": \"\"}, {\"id\": 2, \"a\": \"x\"}]"),
     ];
     for (name, text) in files {
         std::fs::write(dir.join(name), text).unwrap();
     }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    std::fs::copy(root.join("tests/data/shop.sqlite"), dir.join("shop.sqlite")).unwrap();
     let diff = |args: &[&str]| {
         let mut quartile = Command::new(env!("CARGO_BIN_EXE_quartile"));
         let out = quartile.current_dir(&dir).arg("diff").args(args).output().unwrap();
@@ -451,6 +455,9 @@ Removed:
         (&["old.csv", "new.csv", "--by", "city"], "Lima is in several rows of old.csv", 2),
         (&["old.csv", "new.csv", "--by", "idd"], "did you mean `id`?", 2),
         (&["old.csv", "no.csv"], "there is no file", 2),
+        (&["gap.json", "empty.json"], "missing  \"\"\n", 1),
+        (&["shop.sqlite", "shop.sqlite", "stock"], "Nothing is different.", 0),
+        (&["shop.sqlite", "once.csv", "City names"], "1 removed, 1 the same", 1),
     ] {
         let (output, got) = diff(args);
         assert!(output.contains(message) && got == code, "{args:?}: {output}");

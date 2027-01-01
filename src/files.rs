@@ -81,6 +81,13 @@ pub fn tables(_: &Path) -> Vec<String> {
     Vec::new()
 }
 
+/// Whether a file can hold several tables.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn has_parts(file: &Path) -> bool {
+    is_server(&file.to_string_lossy())
+        || matches!(Format::of(file), Format::Excel | Format::Database)
+}
+
 /// The part of a file with this name.
 pub fn part(file: &Path, name: Option<&str>) -> Part {
     match name {

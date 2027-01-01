@@ -70,6 +70,7 @@ pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
 fn explain(e: rusqlite::Error) -> String {
     match e.sqlite_error_code() {
         Some(ErrorCode::NotADatabase) => "this is not an SQLite database".into(),
+        Some(ErrorCode::DatabaseCorrupt) => "the database is damaged or not complete".into(),
         Some(ErrorCode::DatabaseBusy) => "another program is changing the database".into(),
         _ => match e {
             rusqlite::Error::SqlInputError { msg, .. } => msg,

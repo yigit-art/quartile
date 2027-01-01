@@ -159,10 +159,12 @@ fn indented(text: &str) -> String {
     text.lines().map(|l| format!("  {l}\n")).collect()
 }
 
-/// Rounded numbers could look the same.
+/// Nothing that could look the same: numbers are not rounded.
 fn exact(base: Base, raw: i64) -> String {
     match base {
         Base::Float => value_text(base, raw),
+        // Not the same as a missing one, and easy to overlook.
+        Base::Str if raw != MISSING && text::get(raw).is_empty() => "\"\"".into(),
         _ => cell(base, raw),
     }
 }

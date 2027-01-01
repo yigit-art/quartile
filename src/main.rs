@@ -21,7 +21,7 @@ Quartile, a compiled language for data
   quartile schema FILE          write down what its data files look like, for `--schema`
   quartile inspect FILE [NAME]  show what is in a file and what looks wrong with it; NAME is a
                                 sheet of an Excel file or a table of a database
-  quartile diff OLD NEW         show which rows, columns and values changed between two files;
+  quartile diff OLD NEW [NAME]  show which rows, columns and values changed between two files;
                                 ends with 1 if something did, and with 2 if it cannot tell
   quartile functions            list the built-in functions, aggregates and window functions
   quartile new NAME             make a folder with an example to start from
@@ -183,11 +183,13 @@ fn main() -> ExitCode {
                 false => ExitCode::FAILURE,
             }
         }
-        ["diff", old, new] => match quartile::diff(old, new, by) {
-            Ok(true) => ExitCode::SUCCESS,
-            Ok(false) => ExitCode::FAILURE,
-            Err(_) => ExitCode::from(2),
-        },
+        ["diff", old, new, ref part @ ..] if part.len() < 2 => {
+            match quartile::diff(old, new, part.first().copied(), by) {
+                Ok(true) => ExitCode::SUCCESS,
+                Ok(false) => ExitCode::FAILURE,
+                Err(_) => ExitCode::from(2),
+            }
+        }
         ["functions"] => {
             list();
             ExitCode::SUCCESS

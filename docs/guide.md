@@ -375,7 +375,8 @@ The added and removed rows follow. Rows belong together if they have the same va
 such columns together. Quartile looks for them and says what it took; `--by id` or `--by city,day` names others. Without any,
 whole rows are compared. Their order does not matter.
 
-Both files can be of any format, also a different one, and at a web address. The program ends with 0 if nothing is
+Both files can be of any format, also a different one, and at a web address. For a sheet or a table of a database, add its
+name: `quartile diff old.xlsx new.xlsx March`. The program ends with 0 if nothing is
 different, with 1 if something is, and with 2 if it cannot tell, so a script or CI can use the answer.
 
 ## From Python and other programs

@@ -138,10 +138,20 @@ pub fn inspect(file: &Path, name: Option<&str>) -> bool {
     true
 }
 
-/// Prints what changed from one file to another. Returns whether they are the same.
+/// Prints what changed from one file to another. `name` is that of a sheet or a table, in each
+/// file that can have several. Returns whether they are the same.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn diff(old: &str, new: &str, by: Option<&str>) -> std::result::Result<bool, Failed> {
-    let read = |file: &str| match files::read(Path::new(file), &ast::Part::Only) {
+pub fn diff(
+    old: &str,
+    new: &str,
+    name: Option<&str>,
+    by: Option<&str>,
+) -> std::result::Result<bool, Failed> {
+    let part = |file: &str| match files::has_parts(Path::new(file)) {
+        true => files::part(Path::new(file), name),
+        false => ast::Part::Only,
+    };
+    let read = |file: &str| match files::read(Path::new(file), &part(file)) {
         Ok(table) => Ok(large::whole(&Arc::new(table))),
         Err(e) => Err(format!("cannot read {file}: {e}")),
     };

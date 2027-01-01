@@ -139,12 +139,14 @@ fn connect(address: &str) -> Result<Client, String> {
     };
     client.map_err(|e| {
         let message = explain(e);
+        if message.contains("password missing") {
+            return "the server asks for a password; set the environment variable PGPASSWORD"
+                .into();
+        }
         let add = if message.contains("does not support TLS") {
             "; if nobody else can listen on the way to it, add ?sslmode=disable to the address"
         } else if message.contains("certificate") {
             "; PGSSLROOTCERT can name a file with the certificate that the server's comes from"
-        } else if message.contains("password missing") {
-            "; set the environment variable PGPASSWORD"
         } else {
             ""
         };

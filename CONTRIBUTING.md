@@ -42,7 +42,7 @@ Other small things:
 - a translation of the README
 
 Larger things, best discussed in an issue first: times of day, more kinds of charts,
-reading from databases, extensions for other editors, faster CSV reading.
+extensions for other editors, faster CSV reading.
 
 ## Working on the code
 
@@ -67,6 +67,8 @@ cargo fmt && cargo clippy --all-targets
 | `complete.rs` | suggestions for editors |
 | `page.rs`, `schema.rs` | `quartile report`; `quartile schema` and `--schema` |
 | `inspect.rs`, `hints.rs` | `quartile inspect`; help for habits from other languages |
+| `web.rs`, `database.rs`, `postgres.rs` | files at web addresses; SQLite, and what databases share; PostgreSQL |
+| `diff.rs` | `quartile diff` |
 | `host.rs` | the terminal and files, or the web page |
 | `editors/vscode/` | the VS Code extension; `node editors/vscode/test.js` checks it |
 | `python/` | the Python package; `python python/test.py` checks it |
