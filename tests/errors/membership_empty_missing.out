@@ -1,0 +1,6 @@
+error: `age` may be missing here
+ --> tests/errors/membership_empty_missing.qtl:2:14
+  |
+2 |     |> where age not in []
+  |              ^^^
+  = help: 1 of 5 rows have no `age`; give a replacement with `age ?? ...`, or remove those rows first with `|> drop missing age`

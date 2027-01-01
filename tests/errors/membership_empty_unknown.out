@@ -1,0 +1,5 @@
+error: there is no variable `unknown_name`
+ --> tests/errors/membership_empty_unknown.qtl:1:7
+  |
+1 | print(unknown_name in [])
+  |       ^^^^^^^^^^^^

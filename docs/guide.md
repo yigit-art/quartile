@@ -24,6 +24,12 @@ A date plus or minus a whole number is a date that many days away, and a date mi
 days between them. `weekday(day)` and `month_start(day)` help with grouping, and `to_date` reads a text.
 A column of a file holds dates when every value looks like `2026-12-31`.
 
+Use `in` and `not in` to compare a value with a list, for example
+`city in ["Lima", "Osaka"]` or `day not in [@2026-01-01, @2026-12-31]`.
+As with `==`, the types must agree (whole numbers can be compared with floats), and missing values
+must be handled first. An empty list never matches: `x in []` is false and `x not in []` is true.
+The value on the left is evaluated once.
+
 ## Missing values
 
 A type with `?`, such as `int?`, may be missing. It cannot be used until you say what missing means:
@@ -75,6 +81,10 @@ such as `007`, stay text. A column name that is not a plain word goes in backquo
 | `.json`, `.jsonl`, `.ndjson` | a list of objects, or one object on each line |
 | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods` | the first sheet, or `load "sales.xlsx" sheet "March"` |
 | `.sqlite`, `.sqlite3`, `.db`, `.db3` | see [Databases](#databases); they can be read, but not written |
+
+In the installed version, add `.gz` to `.csv`, `.tsv`, `.json`, `.jsonl` or `.ndjson` for gzip compression.
+For example, `load "sales.csv.gz" |> save "sales.jsonl.gz"` reads compressed CSV and writes
+compressed JSON Lines. The whole input must fit in memory after decompression.
 
 In a JSON file, an object inside an object becomes columns with a dot: `` `place.city` ``. Lists stay as text. A file
 with one object that holds a single list of objects, such as `{"count": 2, "items": [...]}`, is read as that list. In
@@ -309,7 +319,7 @@ To check a script where the database cannot be reached, for example in CI, use a
 
 ## Files larger than memory
 
-There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more is not kept in memory: checking the script reads it
+There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more, unless it is compressed with gzip, is not kept in memory: checking the script reads it
 once for its columns, and every pipeline that starts from it reads it again, in batches, taking only the
 columns it uses. A Parquet file is read one row group at a time. `where`, `derive`, `group`, `summarize`, `compute`, `take`, and a final `show` or `save` need no more
 memory for a longer file. The other steps, such as `sort` and `window`, and the aggregates `median` and `distinct`, keep the rows and columns that reach them, so put `where`
