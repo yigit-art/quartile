@@ -10,7 +10,7 @@ fn first_square_above(limit: int) -> int {
     }
     0
 }
-fn sign(x: float) -> str {
+fn sign_label(x: float) -> str {
     if x < 0 { return "minus" }
     else if x > 0 { return "plus" }
     "zero"
@@ -19,7 +19,8 @@ fn hello(name: str) { print("hello", name) }
 fn half(x: int?) -> float? { if x is missing { missing } else { (x ?? 0) / 2 } }
 
 print(fib(20), even(10), odd(10), first_square_above(50))
-print(sign(-2), sign(0), sign(0.1))
+print(sign_label(-2), sign_label(0), sign_label(0.1))
+print(sign(-2.5), sign(-0.0), sign(0.0), sign(0.1))
 hello("café")
 print(half(3), half(missing), half(missing) ?? 9)
 print(7 // 2, -7 // 2, 7 // -2, -7 // -2)
