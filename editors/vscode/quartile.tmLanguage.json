@@ -12,7 +12,7 @@
     { "match": "\\b\\d[\\d_]*(\\.\\d[\\d_]*)?([eE][+-]?\\d+)?\\b", "name": "constant.numeric.quartile" },
     { "match": "\\b(true|false|missing)\\b", "name": "constant.language.quartile" },
     {
-      "match": "(\\|>)\\s*(where|derive|select|drop|rename|sort|distinct|take|correlate|regress|compare|bars|histogram|plot|group|summarize|compute|window|pivot|unpivot|join|left_join|show|save)\\b(?:\\s+(missing)\\b)?",
+      "match": "(\\|>)\\s*(where|derive|select|drop|rename|sort|distinct|take|correlate|regress|compare|bars|boxes|histogram|plot|group|summarize|compute|window|pivot|unpivot|join|left_join|show|save)\\b(?:\\s+(missing)\\b)?",
       "captures": {
         "1": { "name": "keyword.operator.pipe.quartile" },
         "2": { "name": "keyword.control.step.quartile" },

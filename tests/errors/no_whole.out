@@ -1,0 +1,3 @@
+2
+error: a calculation without an answer, such as `sqrt(-1.0)`, cannot be rounded to a whole number
+ = help: give a replacement first, such as `round(x ?? 0.0)`

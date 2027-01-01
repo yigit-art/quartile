@@ -120,7 +120,8 @@ fn int_op(op: Op, x: i64, y: i64, line: usize) -> i64 {
         Op::IntDiv => x.checked_div(y).map(|q| q - (x % y != 0 && (x < 0) != (y < 0)) as i64),
         _ => x.checked_rem(y).map(|r| if r != 0 && (r < 0) != (y < 0) { r + y } else { r }),
     };
-    v.unwrap_or_else(|| fail(OVERFLOW, line))
+    // The lowest number stands for a missing value.
+    v.filter(|v| *v != MISSING).unwrap_or_else(|| fail(OVERFLOW, line))
 }
 
 fn float_op(op: Op, x: f64, y: f64, line: usize) -> f64 {
@@ -313,7 +314,7 @@ impl Interpreter<'_> {
             }
             TKind::IsMissing(a, not) => {
                 let v = self.expr(a)?;
-                let maybe = matches!(a.ty, Type::Value(t) if t.maybe);
+                let maybe = matches!(a.ty, Type::Value(t) if t.maybe || t.base == Base::Float);
                 ((maybe && base(a).is_missing(v)) != *not) as i64
             }
             TKind::Call(id, args) => {
