@@ -1,0 +1,1 @@
+print("Lima" in ["Osaka", 1])

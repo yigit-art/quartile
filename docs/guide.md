@@ -24,6 +24,12 @@ A date plus or minus a whole number is a date that many days away, and a date mi
 days between them. `weekday(day)` and `month_start(day)` help with grouping, and `to_date` reads a text.
 A column of a file holds dates when every value looks like `2026-12-31`.
 
+Use `in` and `not in` to compare a value with a list, for example
+`city in ["Lima", "Osaka"]` or `day not in [@2026-01-01, @2026-12-31]`.
+As with `==`, the types must agree (whole numbers can be compared with floats), and missing values
+must be handled first. An empty list never matches: `x in []` is false and `x not in []` is true.
+The value on the left is evaluated once.
+
 ## Missing values
 
 A type with `?`, such as `int?`, may be missing. It cannot be used until you say what missing means:

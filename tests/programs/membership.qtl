@@ -1,0 +1,29 @@
+# Membership in scalar expressions and table filters.
+fn observed(x: int) -> int {
+    print("called", x)
+    x
+}
+let orders = table {
+    city = ["Lima", "Osaka", "Paris", "Lima"],
+    qty = [1, 2, 3, -1],
+    day = [@2026-01-01, @2026-01-02, @2026-01-03, @2026-01-04]
+}
+orders |> where city in ["Lima", "Osaka"] |> select city, qty |> show
+orders |> where city not in ["Lima", "Osaka"] |> select city |> show
+orders |> where qty in [-1, 2] |> select qty |> show
+orders |> where day in [@2026-01-02, @2026-01-04] |> select day |> show
+orders |> where qty + 1 in [0, 3] |> select qty |> show
+print(2 in [1, 2.0], 2.0 in [2, 3], 3 not in [1, 2])
+print(not 2 in [2], 2 in [2] and false, false or 2 not in [1])
+print(1 in [], 1 not in [], true in [false, true])
+print(observed(2) in [1, 2, 3])
+print(observed(4) not in [1, 2, 3])
+print(observed(9) in [])
+print(2 in [2, observed(9)])
+table { age = [missing, 1, 2] } |> where (age ?? 0) in [0, 2] |> show
+let offset = 1
+orders |> where qty + offset in [
+    0,
+    3,
+] and city not in ["Paris"] |> select qty |> show
+print(2 in [1, if true { 2 } else { 3 }])
