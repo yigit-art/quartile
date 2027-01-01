@@ -1471,7 +1471,8 @@ impl Checker<'_> {
                         let e = value(col.field.ty, TKind::Column(col.source), line);
                         col.field.ty = col.field.ty.sure();
                         col.field.seen = None;
-                        if matches!(e.ty, Type::Value(t) if t.maybe) {
+                        // A float can also be missing because a calculation has no answer.
+                        if matches!(e.ty, Type::Value(t) if t.maybe || t.base == Base::Float) {
                             let source = col.source;
                             self.rows.as_mut().unwrap().read(source);
                             let cond = value(BOOL, TKind::IsMissing(Box::new(e), true), line);

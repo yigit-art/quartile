@@ -243,6 +243,21 @@ fn fixed() -> MemFlagsData {
     MemFlagsData::trusted().with_readonly(true).with_can_move(true)
 }
 
+/// Whether a result can be the lowest number of 64 bits, which stands for a missing value and so is
+/// out of range. `a` and `b` themselves are never that low.
+fn can_be_lowest(op: Op, a: &TExpr, b: &TExpr) -> bool {
+    let known = |e: &TExpr| if let TKind::Const(v) = e.kind { Some(v) } else { None };
+    let (x, y) = (known(a), known(b));
+    match op {
+        Op::Add => x.or(y).is_none_or(|v| v < 0),
+        Op::Sub => x.is_none_or(|v| v < 0) && y.is_none_or(|v| v > 0),
+        _ => {
+            let halves = |v: i64| v.unsigned_abs().is_power_of_two() && v.unsigned_abs() > 1;
+            x.or(y).is_none_or(halves)
+        }
+    }
+}
+
 /// Whether an expression of a row takes a few instructions and cannot fail, so
 /// that it may run when its value is not needed.
 fn is_simple(e: &TExpr) -> bool {
@@ -485,7 +500,16 @@ impl Gen<'_, '_> {
                     )?,
                     Base::Float => self.float_op(*op, x, y, b, e.line),
                     _ if matches!(op, Op::IntDiv | Op::Rem) => self.int_div(*op, x, y, b, e.line),
-                    _ => self.int_op(*op, x, y, e.line),
+                    _ => {
+                        let v = self.int_op(*op, x, y, e.line);
+                        if can_be_lowest(*op, a, b) {
+                            // Only the lowest number cannot get lower. This is the fastest test.
+                            let one = self.int(1);
+                            let (_, lowest) = self.b.ins().ssub_overflow(v, one);
+                            self.fail_if(lowest, runtime::OVERFLOW, e.line);
+                        }
+                        v
+                    }
                 }
             }
             TKind::MoveDate(op, a, b) => {
@@ -559,7 +583,9 @@ impl Gen<'_, '_> {
                 }
             }
             TKind::IsMissing(a, not) => {
-                let known = !Self::ty_of(a).maybe;
+                // A float can also be missing because a calculation has no answer.
+                let ty = Self::ty_of(a);
+                let known = !ty.maybe && ty.base != Base::Float;
                 let v = self.value(a);
                 if known {
                     return Some(self.int(*not as i64));

@@ -1,4 +1,4 @@
-use super::{Code, Function};
+use super::{Code, Function, whole};
 
 pub const FUNCTIONS: &[Function] = &[
     Function {
@@ -6,7 +6,7 @@ pub const FUNCTIONS: &[Function] = &[
         about: "Rounds to the nearest whole number.",
         example: "round(2.5)",
         gives: "3",
-        code: Code::FloatToInt(|a| a.round() as i64),
+        code: Code::FloatToInt(|a| whole(a.round())),
     },
     Function {
         name: "round",
