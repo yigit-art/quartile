@@ -1,0 +1,7 @@
+error: there is no column or variable `prices`
+ --> tests/errors/lib/parts.qtl:6:23
+  |
+6 |     return t |> where prices > 1
+  |                       ^^^^^^
+  = help: did you mean `price`?
+  = note: line 3 calls `wrong` with a table of price: int

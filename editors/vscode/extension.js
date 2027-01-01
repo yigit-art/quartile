@@ -34,7 +34,7 @@ function check(document) {
     if (checks.get(uri.fsPath) !== job) return;
     checks.delete(uri.fsPath);
     if (error?.code === "ENOENT") return void notFound();
-    const found = error && parseError(stderr);
+    const found = error && parseError(stderr, uri.fsPath);
     if (!found) return void problems.delete(uri);
     // Columns count characters, but VS Code counts UTF-16 units.
     const text = found.line < document.lineCount ? document.lineAt(found.line).text : "";

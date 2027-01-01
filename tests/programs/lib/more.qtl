@@ -1,0 +1,10 @@
+# Both files know each other.
+import net from "prices.qtl"
+
+fn rounded(x: float) -> float {
+    return round(x * 100.0) / 100.0
+}
+
+fn gross(price: float) -> float {
+    return price / net(1.0, 0.2)
+}

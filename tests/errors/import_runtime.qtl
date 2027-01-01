@@ -1,0 +1,3 @@
+import half from "lib/parts.qtl"
+
+print(half(0))

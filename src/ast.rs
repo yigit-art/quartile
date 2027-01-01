@@ -155,8 +155,21 @@ impl Func {
     }
 }
 
+/// `import net, tax from "prices.qtl"`
+#[derive(Debug)]
+pub struct Import {
+    pub names: Vec<Name>,
+    pub file: String,
+    pub span: Span,
+    /// Which file it is, once the files are read.
+    pub from: usize,
+}
+
 #[derive(Debug, Default)]
 pub struct Program {
+    pub imports: Vec<Import>,
+    /// Where the texts of the files start that it imports from. Every file has its own names.
+    pub starts: Vec<usize>,
     pub funcs: Vec<Func>,
     pub main: Block,
     pub tests: Vec<(String, Block)>,

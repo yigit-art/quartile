@@ -2,6 +2,7 @@
 //! totals. Every row stays, and rows count in the order of the table.
 use crate::engine::{aggregate_column, check_size};
 use crate::host::stop;
+use crate::import;
 use crate::ir::AggCall;
 use crate::keys::{NONE, group_ids, scatter};
 use crate::parallel::{self, Cells};
@@ -177,8 +178,9 @@ pub fn run(
                 let n = n.map_or(1, &capture);
                 if n < 1 {
                     stop(&format!(
-                        "`{}` on line {line} needs a number of rows from 1 up, but got {n}",
-                        window.name
+                        "`{}` on {} needs a number of rows from 1 up, but got {n}",
+                        window.name,
+                        import::at(line)
                     ));
                 }
                 let input = input.map(|i| (&table.columns[i], table.schema[i].ty.base));
@@ -401,5 +403,5 @@ fn mean(sum: f64, n: usize) -> i64 {
 }
 
 fn too_large(window: &Window, line: usize) -> ! {
-    stop(&format!("a `{}` on line {line} does not fit in a 64-bit int", window.name))
+    stop(&format!("a `{}` on {} does not fit in a 64-bit int", window.name, import::at(line)))
 }

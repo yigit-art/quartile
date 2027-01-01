@@ -228,6 +228,23 @@ print(orders |> income)
 every table you give it, so an error shows both the line in the function and the place where it was used. A
 function can take more than one table, but it cannot call itself, and it cannot be used inside `where` or `derive`.
 
+### From another file
+
+Functions that more than one script needs go in a file of their own:
+
+```
+import tax, best from "helpers.qtl"
+```
+
+Only functions are taken from the file. The rest of it does not run, so it can have its own tests and examples. Its
+other functions stay private: two files can each have a function with the same name, and an error says which file it
+means. The path starts at the file with the `import`. Data is always looked for next to the script that runs, also by
+a `load` inside an imported function. `quartile build` puts the imported files into the program. Web addresses are refused,
+because a script should not run code that can change without you.
+
+The words `import`, `match`, `type`, `struct`, `enum` and `const` cannot name functions or variables, so that later versions
+can use them. Columns can have these names.
+
 ## Charts
 
 `bars`, `boxes`, `histogram` and `plot` draw in the terminal as the last step of a pipeline.
@@ -508,8 +525,8 @@ Files are looked for next to the notebook. After moving the program of Quartile,
 quartile build report.qtl --out report
 ```
 
-makes one file, about 15 MB, that runs on a computer with the same system and without Quartile. It holds the script
-and the compiler. Data files are not inside: the program looks for them next to itself, and checks them when it
+makes one file, about 28 MB, that runs on a computer with the same system and without Quartile. It holds the script,
+the files it imports from and the compiler. Data files are not inside: the program looks for them next to itself, and checks them when it
 starts. `--folder DIR` lets it look somewhere else. `--let` and `--result` work as above.
 
 For another system, download Quartile for that system, and pass its program:

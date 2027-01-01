@@ -6,6 +6,7 @@
 use crate::ast::Program;
 use crate::check::{self, Given};
 use crate::files;
+use crate::import;
 use crate::json::quote;
 use crate::large;
 use crate::lexer::{Tok, lex};
@@ -162,6 +163,22 @@ pub fn complete(src: &str, dir: &Path, given: &[Given]) -> String {
 
 type Offers = (Vec<Offer>, Vec<Arc<Table>>);
 
+/// The functions that take a table, so that they work as a step.
+fn own_steps(toks: &[&Tok]) -> Vec<String> {
+    let name = |w: &[&Tok]| match w {
+        [
+            Tok::Ident(f),
+            Tok::Ident(name),
+            Tok::Sym("("),
+            Tok::Ident(_),
+            Tok::Sym(":"),
+            Tok::Ident(t),
+        ] if f == "fn" && t == "table" => Some(name.clone()),
+        _ => None,
+    };
+    toks.windows(6).filter_map(name).collect()
+}
+
 /// `before` ends where a new word starts.
 fn in_code(before: &str, dir: &Path, given: &[Given]) -> Offers {
     let none = (Vec::new(), Vec::new());
@@ -169,21 +186,21 @@ fn in_code(before: &str, dir: &Path, given: &[Given]) -> Offers {
     let toks: Vec<&Tok> = toks.iter().map(|t| &t.0).filter(|t| **t != Tok::Eof).collect();
     let last = toks.iter().rev().find(|t| ***t != Tok::Newline);
     if last == Some(&&Tok::Sym("|>")) {
-        let own = toks.windows(6).filter_map(|w| match w {
-            [
-                Tok::Ident(f),
-                Tok::Ident(name),
-                Tok::Sym("("),
-                Tok::Ident(_),
-                Tok::Sym(":"),
-                Tok::Ident(t),
-            ] if f == "fn" && t == "table" => {
-                Some(Offer::new("step", name, "a function of this script", ""))
-            }
-            _ => None,
-        });
         let steps = STEPS.iter().map(|(name, form, about)| Offer::new("step", name, form, about));
-        return (steps.chain(own).collect(), Vec::new());
+        let own = own_steps(&toks);
+        let own = own.iter().map(|name| Offer::new("step", name, "a function of this script", ""));
+        let mut all: Vec<Offer> = steps.chain(own).collect();
+        for import in parser::imports(before) {
+            let text = crate::host::read_file(&dir.join(&import.file)).unwrap_or_default();
+            let Ok(toks) = lex(&String::from_utf8_lossy(&text)) else { continue };
+            let toks: Vec<&Tok> = toks.iter().map(|t| &t.0).collect();
+            for name in own_steps(&toks) {
+                if import.names.iter().any(|n| n.text == name) {
+                    all.push(Offer::new("step", &name, &format!("from {}", import.file), ""));
+                }
+            }
+        }
+        return (all, Vec::new());
     }
     let mut open = Vec::new();
     for t in &toks {
@@ -227,7 +244,11 @@ fn in_code(before: &str, dir: &Path, given: &[Given]) -> Offers {
 }
 
 fn offers(program: &Program, script: &str, dir: &Path, given: &[Given]) -> Offers {
-    let (mut offers, tables) = check::offers(program, script, dir, given);
+    let (mut offers, tables) = match parser::parse(script).map(|p| import::join(p, "", script, dir))
+    {
+        Ok(Ok(whole)) => check::offers(&whole.program, &whole.src, dir, given),
+        _ => check::offers(program, script, dir, given),
+    };
     for o in offers.iter_mut().filter(|o| o.about.is_empty()) {
         let Some((table, column)) = o.origin else { continue };
         let table = &tables[table];
@@ -256,6 +277,9 @@ fn in_text(before: &str, dir: &Path, given: &[Given]) -> Vec<Offer> {
     let n = toks.len();
     if n >= 1 && word(n - 1, "load") {
         return data_files(dir);
+    }
+    if n >= 3 && word(n - 1, "from") {
+        return files_ending(dir, &["qtl"], "a script");
     }
     if n >= 3
         && word(n - 3, "load")
@@ -299,6 +323,10 @@ fn data_files(dir: &Path) -> Vec<Offer> {
         "csv", "tsv", "parquet", "pq", "json", "jsonl", "ndjson", "xlsx", "xlsm", "xlsb", "xls",
         "ods", "sqlite", "sqlite3", "db", "db3",
     ];
+    files_ending(dir, ENDINGS, "a data file")
+}
+
+fn files_ending(dir: &Path, endings: &[&str], what: &str) -> Vec<Offer> {
     let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
     let mut out = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else { return out };
@@ -320,8 +348,8 @@ fn data_files(dir: &Path) -> Vec<Offer> {
             let gzip = files::gzip_name(Path::new(&name)).ok().flatten();
             let plain = gzip.unwrap_or(Path::new(&name));
             let ending = plain.extension().unwrap_or_default().to_string_lossy();
-            if ENDINGS.contains(&ending.to_lowercase().as_str()) {
-                out.push(Offer::new("file", &quote(&name), "a data file", ""));
+            if endings.contains(&ending.to_lowercase().as_str()) {
+                out.push(Offer::new("file", &quote(&name), what, ""));
             }
         }
     }

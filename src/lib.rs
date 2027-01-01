@@ -28,6 +28,7 @@ mod fix;
 pub mod functions;
 mod hints;
 pub mod host;
+pub mod import;
 mod inspect;
 mod interpret;
 mod json;
@@ -150,6 +151,8 @@ pub fn inspect(file: &Path, name: Option<&str>) -> bool {
 #[derive(Default)]
 pub struct Uses {
     pub loads: Vec<String>,
+    /// The files that functions come from.
+    pub imports: Vec<String>,
     /// From `save`, and from charts.
     pub saves: Vec<String>,
 }
@@ -163,6 +166,7 @@ pub fn files_in(src: &str) -> Uses {
         for pair in lexer::lex(line).unwrap_or_default().windows(2) {
             let (Tok::Ident(word), Tok::Str(file)) = (&pair[0].0, &pair[1].0) else { continue };
             match word.as_str() {
+                "from" => uses.imports.push(file.clone()),
                 "load" if !is_address(file) => uses.loads.push(file.clone()),
                 "save" | "to" => uses.saves.push(file.clone()),
                 _ => {}
@@ -260,10 +264,12 @@ pub fn report(
 /// Checks a script with its data, and describes the files it loads. The error
 /// is already printed if there is none.
 pub fn describe(file: &str, src: &str, dir: &Path) -> Option<String> {
-    match parser::parse(src).and_then(|p| check::check(&p, src, dir, None, true)) {
+    let checked = import::read(file, src, dir)
+        .and_then(|w| check::check(&w.program, &w.src, dir, None, true).map_err(|e| w.explain(&e)));
+    match checked {
         Ok(m) => Some(schema::write(&m.loads, &m.tables, &m.values)),
         Err(e) => {
-            host::note(&e.render(file, src));
+            host::note(&e);
             None
         }
     }
@@ -288,13 +294,14 @@ pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
         }
     };
     let clock = host::Clock::start();
-    let module = match parser::parse(src).and_then(|mut p| {
-        extend(&mut p, &options);
-        check::check(&p, src, dir, described.as_deref(), options.mode == Mode::Run)
+    let module = match import::read(file, src, dir).and_then(|mut w| {
+        extend(&mut w.program, &options);
+        check::check(&w.program, &w.src, dir, described.as_deref(), options.mode == Mode::Run)
+            .map_err(|e| w.explain(&e))
     }) {
         Ok(m) => m,
         Err(e) => {
-            host::note(&e.render(file, src));
+            host::note(&e);
             return false;
         }
     };

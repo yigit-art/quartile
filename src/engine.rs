@@ -4,6 +4,7 @@ use crate::ast::JoinKind;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::cell;
 use crate::host::{self, Clock, stop};
+use crate::import;
 use crate::interpret;
 use crate::ir::*;
 use crate::keys::{self, NONE, group_ids};
@@ -76,7 +77,11 @@ impl Engine {
         let mut kernels = self.kernels.iter().flat_map(|k| &k[plan]);
         let capture = |i: usize| unsafe { *captures.add(i) };
         if self.trace {
-            host::note(&format!("pipeline on line {}: {} rows\n", plan_ref.line, table.rows));
+            host::note(&format!(
+                "pipeline on {}: {} rows\n",
+                import::at(plan_ref.line),
+                table.rows
+            ));
         }
         let mut done = 0;
         if table.large.is_some() {
@@ -177,7 +182,9 @@ impl Engine {
                     notes.push(format!("{}: used {before} rows", stat.name()));
                     match stat.run(&table, schema.clone()) {
                         Ok(t) => Arc::new(t),
-                        Err(e) => stop(&format!("`{}` on line {} {e}", stat.name(), plan_ref.line)),
+                        Err(e) => {
+                            stop(&format!("`{}` on {} {e}", stat.name(), import::at(plan_ref.line)))
+                        }
                     }
                 }
                 PlanStep::Compute(agg) => {
@@ -211,7 +218,7 @@ impl Engine {
                     }
                     let on_page = file.is_none() && page::is_on();
                     let drawn = chart.draw(&table, file.is_some() || on_page).unwrap_or_else(|e| {
-                        stop(&format!("`{}` on line {} {e}", chart.name(), plan_ref.line))
+                        stop(&format!("`{}` on {} {e}", chart.name(), import::at(plan_ref.line)))
                     });
                     match file {
                         None if on_page => page::chart(&drawn),
@@ -486,7 +493,7 @@ fn aggregate(table: &Table, agg: &AggCall, ids: &[u32], n: usize, line: usize) -
 }
 
 pub fn stop_at_no_rows(agg: &AggCall, line: usize) -> ! {
-    stop(&format!("`{}` on line {line} got no rows, so it has no result", agg.name))
+    stop(&format!("`{}` on {} got no rows, so it has no result", agg.name, import::at(line)))
 }
 
 pub fn aggregate_column(

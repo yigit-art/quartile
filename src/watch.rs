@@ -34,8 +34,28 @@ impl Watched {
             file.canonicalize().or(std::path::absolute(&file)).unwrap_or(file)
         };
         let saves: Vec<PathBuf> = uses.saves.iter().map(place).collect();
+        let mut imports: Vec<PathBuf> = uses.imports.iter().map(place).collect();
+        let mut i = 0;
+        while let Some(file) = imports.get(i) {
+            let src = std::fs::read_to_string(file).unwrap_or_default();
+            let beside = file.parent().unwrap_or(Path::new("")).to_path_buf();
+            for more in quartile::files_in(&src).imports {
+                let more = beside.join(more);
+                let more = more.canonicalize().unwrap_or(more);
+                if !imports.contains(&more) {
+                    imports.push(more);
+                }
+            }
+            i += 1;
+        }
         let data = uses.loads.iter().map(place).filter(|f| !saves.contains(f));
-        let files = always.iter().cloned().chain(data).map(|f| (f.clone(), stamp(&f))).collect();
+        let files = always
+            .iter()
+            .cloned()
+            .chain(imports)
+            .chain(data)
+            .map(|f| (f.clone(), stamp(&f)))
+            .collect();
         Watched { files, saves: !uses.saves.is_empty() }
     }
 

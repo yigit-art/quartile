@@ -1,0 +1,13 @@
+import net, dear from "lib/prices.qtl"
+import gross from "lib/more.qtl"
+
+# Every file has its own names.
+fn rounded(x: int) -> int {
+    return x - x % 10
+}
+
+print(net(12.0, 0.2), gross(5.0), rounded(47))
+table { item = ["pen", "desk"], price = [1.2, 240.0] }
+    |> dear(2.0)
+    |> derive before_tax = net(price, 0.2)
+    |> show

@@ -183,7 +183,10 @@ pub fn unexpected(before: Option<&str>, found: &str) -> Option<&'static str> {
                 return Some("a variable starts with `let`, or `let mut` if it changes");
             }
             ("import" | "from" | "use", _) => {
-                return Some("there is nothing to import; every function is already there");
+                return Some(
+                    "the built-in functions are always there; for your own in another file, write \
+                     `import net from \"prices.qtl\"`",
+                );
             }
             ("+" | "-" | "*" | "/", "=") => return Some("write it out, such as `x = x + 1`"),
             ("*", "*") => return Some("use `pow(x, 2.0)`"),

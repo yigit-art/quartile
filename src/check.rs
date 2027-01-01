@@ -49,7 +49,9 @@ struct Rows {
 struct Checker<'a> {
     src: &'a str,
     dir: PathBuf,
-    sigs: HashMap<String, usize>,
+    /// The functions by file and name.
+    sigs: HashMap<(usize, String), usize>,
+    starts: &'a [usize],
     funcs: &'a [Func],
     /// For each function: whether it prints, and which functions it calls.
     prints: Vec<bool>,
@@ -170,9 +172,17 @@ pub fn offers(
     (c.offers.unwrap(), c.tables)
 }
 
+/// Which file a place is in, if they start at `starts` after the script.
+fn file_at(starts: &[usize], span: Span) -> usize {
+    starts.partition_point(|s| *s <= span.start)
+}
+
 impl<'a> Checker<'a> {
     fn new(program: &'a Program, src: &'a str, dir: &Path) -> Result<Checker<'a>> {
         let mut sigs = HashMap::new();
+        let mut found = Vec::new();
+        let two =
+            |name: &Name| err(name.span, format!("there are two functions named `{}`", name.text));
         for (i, f) in program.funcs.iter().enumerate() {
             if functions::all().any(|b| b.name == f.name.text) || f.name.text == "print" {
                 return err(
@@ -180,11 +190,30 @@ impl<'a> Checker<'a> {
                     format!("`{}` is already a built-in function", f.name.text),
                 );
             }
-            if sigs.insert(f.name.text.clone(), i).is_some() {
-                return err(
-                    f.name.span,
-                    format!("there are two functions named `{}`", f.name.text),
-                );
+            if sigs
+                .insert((file_at(&program.starts, f.name.span), f.name.text.clone()), i)
+                .is_some()
+            {
+                return two(&f.name);
+            }
+        }
+        for (import, name) in
+            program.imports.iter().flat_map(|i| i.names.iter().map(move |n| (i, n)))
+        {
+            let Some(&id) = sigs.get(&(import.from, name.text.clone())) else {
+                let all = sigs.keys().filter(|k| k.0 == import.from).map(|k| k.1.as_str());
+                let message =
+                    format!("there is no function `{}` in \"{}\"", name.text, import.file);
+                return match closest(&name.text, all) {
+                    Some(near) => err_help(name.span, message, format!("did you mean `{near}`?")),
+                    None => err(name.span, message),
+                };
+            };
+            found.push(((file_at(&program.starts, name.span), name), id));
+        }
+        for ((file, name), id) in found {
+            if sigs.insert((file, name.text.clone()), id).is_some_and(|old| old != id) {
+                return two(name);
             }
         }
         let n = program.funcs.len();
@@ -192,6 +221,7 @@ impl<'a> Checker<'a> {
             src,
             dir: dir.to_path_buf(),
             sigs,
+            starts: &program.starts,
             funcs: &program.funcs,
             prints: vec![false; n],
             calls: vec![Vec::new(); n],
@@ -453,8 +483,8 @@ impl Checker<'_> {
             let with = if tables.is_empty() { "" } else { " with " };
             let list: Vec<String> =
                 tables.iter().map(|t| format!("a table of {}", columns(t))).collect();
-            let line = self.line(span);
-            e.notes.push(format!("line {line} calls `{name}`{with}{}", list.join(" and ")));
+            let line = crate::import::at(self.line(span));
+            e.notes.push(format!("{line} calls `{name}`{with}{}", list.join(" and ")));
             e
         })?;
         self.done.push(checked);
@@ -1236,7 +1266,9 @@ impl Checker<'_> {
     }
 
     fn function_offers(&self) -> Vec<Offer> {
-        let own = self.funcs.iter().filter(|f| !self.in_kernel() || !f.on_tables()).map(|f| {
+        let in_reach = |f: &&Func| self.sigs.contains_key(&(0, f.name.text.clone()));
+        let fits = |f: &&Func| !self.in_kernel() || !f.on_tables();
+        let own = self.funcs.iter().filter(in_reach).filter(fits).map(|f| {
             let params: Vec<&str> = f.params.iter().map(|p| p.0.text.as_str()).collect();
             let form = format!("{}({})", f.name.text, params.join(", "));
             Offer::new("function", &f.name.text, &form, "")
@@ -1346,7 +1378,8 @@ impl Checker<'_> {
             }
             return Ok(TExpr { ty: Type::Unit, kind: TKind::Print(out), line });
         }
-        if let Some(&id) = self.sigs.get(&name.text) {
+        let file = file_at(self.starts, name.span);
+        if let Some(&id) = self.sigs.get(&(file, name.text.clone())) {
             let f = &self.funcs[id];
             if args.len() != f.params.len() {
                 return err(
@@ -1426,8 +1459,9 @@ impl Checker<'_> {
                     ),
                 );
             }
-            let names =
-                functions::all().map(|f| f.name).chain(self.sigs.keys().map(String::as_str));
+            let names = functions::all()
+                .map(|f| f.name)
+                .chain(self.sigs.keys().filter(|k| k.0 == file).map(|k| k.1.as_str()));
             return match (closest(&name.text, names), hints::function(&name.text)) {
                 (_, Some(hint)) => err_help(name.span, message, hint),
                 (Some(s), None) => err_help(name.span, message, format!("did you mean `{s}`?")),

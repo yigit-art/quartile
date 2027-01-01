@@ -35,12 +35,13 @@ const same = (what, got, want) => {
 const data = readdirSync(join(root, "tests/data")).map((f) => [`../data/${f}`, readFileSync(join(root, "tests/data", f))]);
 data.push(["../../examples/orders.csv", readFileSync(join(root, "examples/orders.csv"))]);
 for (const dir of ["programs", "errors"]) {
+  const lib = readdirSync(join(root, "tests", dir, "lib")).map((f) => [`lib/${f}`, readFileSync(join(root, "tests", dir, "lib", f))]);
   for (const file of readdirSync(join(root, "tests", dir)).filter((f) => f.endsWith(".qtl"))) {
     const path = `tests/${dir}/${file}`;
     const script = readFileSync(join(root, path), "utf8");
     // The page cannot open databases.
     if (/\.sqlite"|"postgres/.test(script)) continue;
-    const { output } = await run({ script, files: data, tests: file === "tests.qtl" });
+    const { output } = await run({ script, files: [...data, ...lib], tests: file === "tests.qtl" });
     const want = readFileSync(join(root, path.replace(".qtl", ".out")), "utf8").replaceAll(path, "main.qtl").replaceAll(`tests/${dir}/`, "");
     same(path, output.replaceAll("\\", "/"), want);
   }

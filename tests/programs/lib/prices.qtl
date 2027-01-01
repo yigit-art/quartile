@@ -1,0 +1,11 @@
+import rounded from "more.qtl"
+
+fn net(price: float, tax: float) -> float {
+    return rounded(price / (1.0 + tax))
+}
+
+fn dear(t: table, least: float) -> table {
+    return t |> where price > least
+}
+
+print("only the functions of this file are used")

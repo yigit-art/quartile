@@ -63,13 +63,56 @@ pub fn parse(src: &str) -> Result<Program> {
 
 /// `known` are functions that are written somewhere else.
 pub fn parse_with(src: &str, known: &[String]) -> Result<Program> {
-    let toks = lex(src)?;
+    parse_tokens(lex(src)?, known)
+}
+
+/// Parses a file whose text starts at `start` of a longer one.
+pub fn parse_at(src: &str, start: usize) -> Result<Program> {
+    let moved = |s: Span| Span { start: s.start + start, end: s.end + start };
+    let toks = lex(src).map_err(|e| Error { span: moved(e.span), ..e })?;
+    parse_tokens(toks.into_iter().map(|(t, s)| (t, moved(s))).collect(), &[])
+}
+
+/// The imports at the start of a text that is not finished yet.
+pub fn imports(src: &str) -> Vec<Import> {
+    let Ok(toks) = lex(src) else { return Vec::new() };
+    let mut p = Parser { toks, pos: 0, funcs: Vec::new(), depth: 0, height: 0 };
+    let mut out = Vec::new();
+    while p.pos < p.toks.len() {
+        if p.word("import") {
+            out.extend(p.import());
+        } else {
+            p.pos += 1;
+        }
+    }
+    out
+}
+
+/// The names in `import a, b from "file"`, at the start of a line.
+fn imported(toks: &[(Tok, Span)]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut inside = false;
+    for (i, (tok, _)) in toks.iter().enumerate() {
+        match tok {
+            Tok::Ident(s) if s == "import" => {
+                inside = i == 0 || toks[i - 1].0 == Tok::Newline;
+            }
+            Tok::Ident(s) if s == "from" => inside = false,
+            Tok::Ident(s) if inside => out.push(s.clone()),
+            Tok::Sym(",") | Tok::Newline => {}
+            _ => inside = false,
+        }
+    }
+    out
+}
+
+fn parse_tokens(toks: Vec<(Tok, Span)>, known: &[String]) -> Result<Program> {
     let named = |pair: &[(Tok, Span)]| match (&pair[0].0, &pair[1].0) {
         (Tok::Ident(f), Tok::Ident(name)) if f == "fn" => Some(name.clone()),
         _ => None,
     };
     let own = toks.windows(2).filter_map(named);
-    let funcs = own.chain(known.iter().cloned()).collect();
+    let funcs = own.chain(imported(&toks)).chain(known.iter().cloned()).collect();
     let mut p = Parser { toks, pos: 0, funcs, depth: 0, height: 0 };
     let mut program = Program::default();
     loop {
@@ -79,6 +122,8 @@ pub fn parse_with(src: &str, known: &[String]) -> Result<Program> {
         }
         if p.word("fn") {
             program.funcs.push(p.func()?);
+        } else if p.word("import") {
+            program.imports.push(p.import()?);
         } else if p.word("test") {
             let name = p.string("a test name in quotes")?;
             program.tests.push((name, p.block()?));
@@ -312,6 +357,26 @@ impl Parser {
         if self.word("table") { Ok(Shape::Table) } else { Ok(Shape::Value(self.ty()?)) }
     }
 
+    /// After the word `import`.
+    fn import(&mut self) -> Result<Import> {
+        const FORM: &str = "name the functions and their file, such as `import net from \"prices.qtl\"`; \
+                            the built-in ones are always there";
+        let start = self.prev_span();
+        if matches!(self.peek(), Tok::Str(_)) {
+            return err_help(self.span(), "the names of the functions are missing", FORM);
+        }
+        let names = self.list(|p| p.name("the name of a function"))?;
+        if !self.word("from") {
+            return err_help(
+                self.span(),
+                format!("expected `from`, found {}", describe(self.peek())),
+                FORM,
+            );
+        }
+        let file = self.string("the name of a file in quotes")?;
+        Ok(Import { names, file, span: start.to(self.prev_span()), from: 0 })
+    }
+
     /// After the word `fn`.
     fn func(&mut self) -> Result<Func> {
         let start = self.toks[self.pos - 1].1;
@@ -379,6 +444,8 @@ impl Parser {
             StmtKind::Return(if bare { None } else { Some(self.expr()?) })
         } else if self.word("assert") {
             StmtKind::Assert(self.expr()?)
+        } else if self.is_word("import") {
+            return err(start, "an `import` can only be at the top level");
         } else if self.is_word("fn") || self.is_word("test") {
             return err(start, "functions and tests can only be defined at the top level");
         } else {

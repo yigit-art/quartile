@@ -1,0 +1,6 @@
+error: expected `from`, found `as`
+ --> tests/errors/import_as.qtl:1:15
+  |
+1 | import pandas as pd
+  |               ^^
+  = help: name the functions and their file, such as `import net from "prices.qtl"`; the built-in ones are always there

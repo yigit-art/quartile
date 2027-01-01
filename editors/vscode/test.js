@@ -13,9 +13,10 @@ let count = 0;
 for (const file of readdirSync(path.join(root, "tests/errors")).filter((f) => f.endsWith(".out"))) {
   const output = read("tests/errors", file);
   const lines = read("tests/errors", file.replace(".out", ".qtl")).split("\n");
-  const found = parseError(output);
+  const script = `tests/errors/${file.replace(".out", ".qtl")}`;
+  const found = parseError(output, script);
   assert(found && found.message && found.line < lines.length, file);
-  if (output.includes("-->")) {
+  if (output.includes(`--> ${script}:`)) {
     const shown = output.split("\n").find((l) => /^\d+ \| /.test(l)).replace(/^\d+ \| /, "");
     assert.equal(lines[found.line], shown, file);
     assert(found.length >= 1 && found.column + found.length <= [...shown].length + 1, file);
@@ -23,6 +24,9 @@ for (const file of readdirSync(path.join(root, "tests/errors")).filter((f) => f.
   count++;
 }
 assert(count > 20);
+const other = "error: no\n --> /a/lib.qtl:3:2\n  |\n3 | x\n  | ^\n";
+assert.equal(parseError(other, "/a/main.qtl").message, "no\n(in /a/lib.qtl, line 3)");
+assert.equal(parseError(other, "/a/lib.qtl").line, 2);
 assert.equal(parseError("main.qtl is fine\n"), null);
 
 // Suggestions replace the word that is being written.

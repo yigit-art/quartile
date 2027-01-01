@@ -1,5 +1,7 @@
 //! Programs that run without Quartile being installed: a copy of this program
 //! with a script at its end. When it starts, it finds the script and runs it.
+use quartile::import;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -14,6 +16,7 @@ const ABOUT: &[u8] = crate::PROGRAM_HELP.as_bytes();
 pub struct Script {
     pub name: String,
     pub text: String,
+    pub files: HashMap<PathBuf, String>,
     /// The size of the program without the script.
     size: u64,
 }
@@ -37,7 +40,15 @@ pub fn script_in(program: &Path) -> Option<Script> {
         file.read_exact(&mut bytes).ok()?;
         String::from_utf8(bytes).ok()
     };
-    Some(Script { text: read(text)?, name: read(name)?, size })
+    let (all, name) = (read(text)?, read(name)?);
+    // The script, and then the name and text of each file that it imports from. No text has a 0.
+    let mut parts = all.split('\0').map(str::to_string);
+    let text = parts.next()?;
+    let mut files = HashMap::new();
+    while let (Some(name), Some(text)) = (parts.next(), parts.next()) {
+        files.insert(PathBuf::from(name), text);
+    }
+    Some(Script { name, text, files, size })
 }
 
 /// Writes a program that runs a script. `base` is the copy of Quartile to use,
@@ -53,14 +64,22 @@ pub fn build(script: &Path, base: Option<&Path>, out: Option<&Path>) -> Result<P
     if !program.windows(ABOUT.len()).any(|w| w == ABOUT) {
         return Err(format!("{} is not a copy of Quartile 0.6 or newer", base.display()));
     }
-    let text = std::fs::read(script).map_err(|e| unreadable(script, e))?;
+    let mut text = std::fs::read_to_string(script).map_err(|e| unreadable(script, e))?;
     let name = script.file_name().unwrap_or_default().to_string_lossy();
+    let folder = script.parent().unwrap_or(Path::new(""));
+    let whole = import::read(&script.display().to_string(), &text, folder)?;
+    for (name, more) in whole.others() {
+        text += &format!("\0{name}\0{more}");
+    }
+    if text.split('\0').count() != 1 + 2 * whole.others().len() {
+        return Err("a script in a program cannot have a 0 byte in its text".into());
+    }
     let for_windows = program.starts_with(b"MZ");
     let mut out = out.map_or_else(|| PathBuf::from(script.file_stem().unwrap()), Path::to_path_buf);
     if for_windows && out.extension().is_none_or(|e| !e.eq_ignore_ascii_case("exe")) {
         out.as_mut_os_string().push(".exe");
     }
-    program.extend_from_slice(&text);
+    program.extend_from_slice(text.as_bytes());
     program.extend_from_slice(name.as_bytes());
     program.extend_from_slice(&(text.len() as u64).to_le_bytes());
     program.extend_from_slice(&(name.len() as u64).to_le_bytes());

@@ -1,0 +1,6 @@
+error: there is no function `haf` in "lib/parts.qtl"
+ --> tests/errors/import_unknown.qtl:1:8
+  |
+1 | import haf from "lib/parts.qtl"
+  |        ^^^
+  = help: did you mean `half`?

@@ -169,6 +169,7 @@ fn start() -> ExitCode {
             return ExitCode::from(!["help", "--help", "-h"].contains(&rest[0]) as u8 * 2);
         }
         let dir = folder.as_deref().map(Path::new).or(program.parent()).unwrap_or(Path::new(""));
+        let _ = quartile::import::INSIDE.set(own.files);
         let ok = quartile::run(&own.name, &own.text, dir, options(Mode::Run));
         return if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
@@ -200,7 +201,12 @@ fn start() -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
-                    eprintln!("error: {e}");
+                    eprint!(
+                        "{}{}",
+                        if e.starts_with("error") { "" } else { "error: " },
+                        e.trim_end()
+                    );
+                    eprintln!();
                     ExitCode::FAILURE
                 }
             }

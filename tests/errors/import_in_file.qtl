@@ -1,0 +1,3 @@
+import wrong from "lib/parts.qtl"
+
+table { price = [1, 2] } |> wrong |> show

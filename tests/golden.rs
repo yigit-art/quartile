@@ -449,6 +449,14 @@ fn programs_that_need_no_installation() {
     assert_eq!(std::fs::metadata(&first).unwrap().len(), std::fs::metadata(&second).unwrap().len());
     let (text, fine) = output(quartile, &["build", "orders.qtl", "--base", "orders.csv"]);
     assert!(!fine && text.contains("is not a copy of Quartile"), "{text}");
+    // Functions from other files go along.
+    std::fs::write(dir.join("parts.qtl"), "fn twice(x: int) -> int { x * 2 }").unwrap();
+    std::fs::write(dir.join("main.qtl"), "import twice from \"parts.qtl\"\nprint(twice(4))")
+        .unwrap();
+    let made = output(quartile, &["build", "main.qtl", "--out", "again"]);
+    assert!(made.1, "{}", made.0);
+    std::fs::remove_file(dir.join("parts.qtl")).unwrap();
+    assert_eq!(output(&second, &[]), ("8\n".into(), true));
 }
 
 #[test]

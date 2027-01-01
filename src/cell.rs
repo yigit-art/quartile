@@ -77,7 +77,9 @@ pub fn table(table: &Table) {
 pub fn chart(chart: Chart, table: &Table, line: usize) {
     let draw = |svg| {
         let drawn = chart.draw(table, svg);
-        drawn.unwrap_or_else(|e| fail(&format!("`{}` on line {line} {e}", chart.name())))
+        drawn.unwrap_or_else(|e| {
+            fail(&format!("`{}` on {} {e}", chart.name(), crate::import::at(line)))
+        })
     };
     send(Event::Chart { text: draw(false), svg: draw(true) });
 }

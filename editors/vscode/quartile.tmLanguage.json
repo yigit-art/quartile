@@ -24,7 +24,7 @@
       "captures": { "1": { "name": "storage.type.function.quartile" }, "2": { "name": "entity.name.function.quartile" } }
     },
     { "match": "\\b(let|mut)\\b", "name": "storage.type.quartile" },
-    { "match": "\\b(if|else|while|for|in|return|break|continue|load|sheet|query|table|test|assert)\\b", "name": "keyword.control.quartile" },
+    { "match": "\\b(if|else|while|for|in|return|break|continue|import|from|load|sheet|query|table|test|assert)\\b", "name": "keyword.control.quartile" },
     { "match": "\\b(and|or|not|is)\\b", "name": "keyword.operator.word.quartile" },
     { "match": "(?<=[:>])\\s*(int|float|bool|str|date|datetime|table)\\b", "name": "support.type.quartile" },
     { "match": "[\\p{L}_][\\p{L}\\p{N}_]*(?=\\()", "name": "entity.name.function.call.quartile" },

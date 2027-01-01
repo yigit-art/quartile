@@ -7,8 +7,9 @@ use crate::complete;
 use crate::diag::{Error, Span};
 use crate::engine::Engine;
 use crate::ir::Type;
+use crate::json::quote;
 use crate::table::{Table, cell as cell_text};
-use crate::{aggregates, codegen, functions, parser, web, window};
+use crate::{aggregates, codegen, functions, import, parser, web, window};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -85,6 +86,10 @@ impl Running {
     fn place(&self, message: String) -> String {
         let Some((before, after)) = message.split_once("on line ") else { return message };
         let digits = after.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        // This one is in a file that functions come from.
+        if after[digits..].starts_with(" of ") {
+            return message;
+        }
         let Ok(line) = after[..digits].parse::<usize>() else { return message };
         let Some(mut line) = line.checked_sub(self.own + 1) else { return message };
         for (name, lines) in &self.others {
@@ -202,8 +207,13 @@ fn run(
 ) -> Result<After, String> {
     let own = parser::parse_with(src, &names(&funcs)).map_err(|e| e.render("cell", src))?;
     let text = |f: &crate::ast::Func| (f.name.text.clone(), src[f.span.start..f.span.end].into());
-    let new: Vec<(String, String)> = own.funcs.iter().map(text).collect();
-    funcs.retain(|f| own.funcs.iter().all(|n| n.name.text != f.0));
+    let mut new: Vec<(String, String)> = own.funcs.iter().map(text).collect();
+    // The file is read again for every cell, so a change in it counts right away.
+    for (import, name) in own.imports.iter().flat_map(|i| i.names.iter().map(move |n| (i, n))) {
+        let text = format!("import {} from {}", name.text, quote(&import.file));
+        new.push((name.text.clone(), text));
+    }
+    funcs.retain(|f| new.iter().all(|n| n.0 != f.0));
     // The cell comes first, so that its lines keep their numbers.
     let mut all = format!("{src}\n");
     for f in &funcs {
@@ -211,7 +221,9 @@ fn run(
     }
     let explain = |e: Error| explain(e, src, &all, &funcs);
     let program: Program = parser::parse(&all).map_err(explain)?;
-    let module = check::cell(&program, &all, dir, &vars).map_err(explain)?;
+    let whole = import::join(program, "cell", &all, dir)?;
+    let module = check::cell(&whole.program, &whole.src, dir, &vars)
+        .map_err(|e| if whole.is_own(&e) { explain(e) } else { whole.explain(&e) })?;
     let (kept, tests) = (module.kept.clone(), module.tests.len());
     let code = codegen::compile(&module, true);
     let mut engine = Engine {
@@ -241,7 +253,7 @@ fn run(
     let vars = vars.collect();
     for i in 0..tests {
         (code.tests[i])(&mut engine);
-        let name = &program.tests[i].0;
+        let name = &whole.program.tests[i].0;
         match engine.failed_assert.take() {
             None => cell::print(&format!("ok    {name}\n")),
             Some(line) => {
@@ -324,6 +336,20 @@ mod tests {
         assert!(out[5].contains("Oslo") && !out[5].contains("Lima"), "{}", out[5]);
         assert_eq!([first(6), first(7), first(8), first(9)], ["60", "Ada", "Ada", "7"]);
         assert_eq!([first(10), first(11)], ["6", "ok    doubling"]);
+    }
+
+    #[test]
+    fn functions_come_from_files() {
+        let out = cells(&[
+            "import half, wrong from \"../errors/lib/parts.qtl\"\nhalf(7)",
+            "half(30)",
+            "\nhalf(0)",
+            "table { price = [1, 2] } |> wrong",
+            "fn half(x: int) -> int { x }\nhalf(0)",
+        ]);
+        assert_eq!([out[0].trim(), out[1].trim(), out[4].trim()], ["2", "10", "0"]);
+        assert!(out[2].contains("on line 2 of ") && out[2].contains("parts.qtl"), "{}", out[2]);
+        assert!(out[3].contains("parts.qtl:6:23"), "{}", out[3]);
     }
 
     #[test]

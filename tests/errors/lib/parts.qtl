@@ -1,0 +1,7 @@
+fn half(n: int) -> int {
+    return 100 % n
+}
+
+fn wrong(t: table) -> table {
+    return t |> where prices > 1
+}

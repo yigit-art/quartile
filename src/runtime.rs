@@ -1,6 +1,7 @@
 //! What compiled code calls back into.
 use crate::engine::Engine;
 use crate::host::{self, stop};
+use crate::import;
 use crate::page;
 use crate::table::value_text;
 use crate::text;
@@ -29,7 +30,7 @@ pub extern "C" fn fail(what: i64, line: i64) {
         TOO_DEEP => "check that the function stops calling itself at some point, or use a loop",
         _ => "use floats for very large numbers",
     };
-    stop(&format!("{message} on line {line}\n = help: {help}"))
+    stop(&format!("{message} on {}\n = help: {help}", import::at(line as usize)))
 }
 
 pub extern "C" fn print(base: i64, raw: i64, last: i64) {
