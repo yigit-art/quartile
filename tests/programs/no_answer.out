@@ -1,0 +1,20 @@
+   x        y
+─────────────
+-1.0  missing
+
+middle  low  high
+─────────────────
+   3.0  2.0   4.0
+
+ middle      low     high    total
+──────────────────────────────────
+missing  missing  missing  missing
+
+   x        y      low     high
+───────────────────────────────
+ 4.0      2.0      2.0  missing
+-1.0  missing  missing  missing
+ 9.0      3.0  missing  missing
+16.0      4.0  missing      4.0
+
+true true

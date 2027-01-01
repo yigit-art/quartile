@@ -18,7 +18,8 @@ impl Beats for i64 {
 }
 impl Beats for f64 {
     fn beats(self, other: f64) -> bool {
-        self > other
+        // One value without an answer leaves the whole result without one.
+        self > other || self.is_nan()
     }
 }
 impl Beats for Date {

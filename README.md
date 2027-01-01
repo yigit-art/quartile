@@ -84,7 +84,7 @@ Osaka          2     45.1    22.55
 - **Notebooks.** `quartile jupyter` adds it to Jupyter, with [tables, charts and suggestions](docs/guide.md#notebooks).
 - **It works with Python.** [`quartile.run(script, orders=df)`](python/README.md) takes pandas and Polars tables and gives
   one back.
-- **Charts, too.** `bars`, `histogram` and `plot` draw in the terminal, or write an SVG image.
+- **Charts, too.** `bars`, `boxes`, `histogram` and `plot` draw in the terminal, or write an SVG image.
 - **Reports to share.** `quartile report file.qtl` makes one HTML page with the tables, charts and text of a script.
 - **Tests are built in.** Write `test` blocks next to your code and run `quartile test`.
 

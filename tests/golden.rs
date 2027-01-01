@@ -208,6 +208,31 @@ fn other_formats_keep_everything() {
 }
 
 #[test]
+fn boxes_keep_later_rows_of_the_first_forty_groups() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("boxes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut csv = String::from("city,price\nA&B,100\n");
+    for i in 1..=41 {
+        csv += &format!("city{i},{i}\n");
+    }
+    csv += "A&B,5\nA&B,1\nA&B,4\nA&B,2\nA&B,3\ncity1,1.25\n";
+    std::fs::write(dir.join("orders.csv"), csv).unwrap();
+    let script = r#"let orders = load "orders.csv"
+orders |> boxes price by city
+orders |> boxes price by city to "price.svg""#;
+    let (output, ok) = run(&dir, script, &[], &[]);
+    assert!(ok, "{output}");
+    assert!(output.contains("… 2 more groups"));
+    assert!(output.contains("city39") && !output.contains("city40"));
+    let svg = std::fs::read_to_string(dir.join("price.svg")).unwrap();
+    assert_eq!(svg.matches(": low ").count(), 40);
+    assert!(svg.contains("A&amp;B: low 1, Q1 2.25, median 3.5, Q3 4.75, high 5"));
+    assert!(svg.contains("<title>A&amp;B: 100</title>"));
+    assert!(svg.contains("city1: low 1, Q1 1.0625, median 1.125, Q3 1.1875, high 1.25"));
+    assert!(svg.contains("2 more groups are not shown"));
+}
+
+#[test]
 fn gzip_text_formats() {
     use std::io::Read;
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gzip");
