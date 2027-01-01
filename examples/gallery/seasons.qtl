@@ -1,0 +1,27 @@
+# The planet breathes: carbon dioxide falls in the northern summer, when plants grow.
+let co2 = load "data/co2.csv"
+
+print("# Carbon dioxide on Mauna Loa, Hawaii")
+print("Parts per million, every month since 1958.")
+co2 |> plot co2 by month
+
+print("## One year, without the trend")
+# The middle of the twelve months is between two of them, so this takes the average of both.
+let seasons = co2
+    |> window { to_here = moving_mean(co2, 12) }
+    |> window { half_later = next(to_here, 6), just_before = next(to_here, 5) }
+    |> drop missing half_later, just_before
+    |> derive season = co2 - (half_later + just_before) / 2
+seasons
+    |> derive number = month(month)
+    |> group number { season = mean(season) }
+    |> sort number
+    |> plot season by number
+
+print("## How fast does it grow?")
+co2
+    |> window { in_a_year = change(co2, 12) }
+    |> drop missing in_a_year
+    |> derive decade = year(month) // 10 * 10
+    |> group decade { per_year = mean(in_a_year) }
+    |> bars per_year by decade

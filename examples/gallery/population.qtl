@@ -1,0 +1,36 @@
+# Where do people live, and where does the number grow fastest?
+let people = load "data/population.csv"
+
+print("# People on Earth, 1964 to 2024")
+
+print("## Millions in each part of the world")
+people
+    |> derive millions = people / 1000000
+    |> group region, year { millions = sum(millions) }
+    |> derive millions = round(millions)
+    |> pivot region by year { sum(millions) }
+    |> sort -`2024`
+    |> show
+
+print("## Grown the most")
+print("Countries with a million people in 1964 that have grown the most since then:")
+let longer = people
+    |> window country { before = first(people) }
+    |> where year == 2024 and before > 1000000
+    |> derive times = people / before
+longer
+    |> sort -times
+    |> rename now = people
+    |> select country, region, before, now, times
+    |> take 10
+    |> show
+
+print("## And where are there fewer people than ten years ago?")
+people
+    |> sort year
+    |> window country { change = change(people), before = previous(people) }
+    |> drop missing change, before
+    |> where year == 2024 and change < -500000
+    |> derive percent = change / before * 100
+    |> sort percent
+    |> bars percent by country

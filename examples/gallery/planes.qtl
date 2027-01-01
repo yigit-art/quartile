@@ -1,0 +1,47 @@
+# Cleaning names: three spellings of one maker, and how old the planes are.
+let planes = load "data/planes.csv"
+let airlines = load "data/airlines.csv"
+
+fn tidy(maker: str) -> str {
+    if starts_with(maker, "AIRBUS") {
+        "Airbus"
+    } else if starts_with(maker, "MCDONNELL DOUGLAS") {
+        "McDonnell Douglas"
+    } else {
+        slice(maker, 0, 1) + lower(slice(replace(maker, " INC", ""), 1, 100))
+    }
+}
+
+test "spellings become one name" {
+    assert tidy("AIRBUS INDUSTRIE") == tidy("AIRBUS")
+    assert tidy("BOMBARDIER INC") == "Bombardier"
+}
+
+print("# The planes that left New York in one week")
+
+print("## As the register writes it")
+planes |> group maker { planes = count() } |> sort -planes |> show
+
+print("## Tidied up")
+let tidied = planes |> derive maker = tidy(maker)
+tidied |> group maker { planes = count(), seats = median(seats) } |> sort -planes |> show
+
+print("## How old were they in 2013?")
+tidied
+    |> drop missing built
+    |> derive age = 2013 - built
+    |> histogram age
+
+print("## Who flew the oldest ones?")
+load "data/flights.csv"
+    |> drop missing plane
+    |> join tidied on plane
+    |> drop missing built
+    |> join airlines on carrier
+    |> rename airline = name
+    |> group airline, plane { built = first(built) }
+    |> derive age = 2013 - built
+    |> group airline { planes = count(), age = mean(age) }
+    |> where planes >= 10
+    |> sort -age
+    |> bars age by airline

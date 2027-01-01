@@ -65,7 +65,7 @@ quartile run main.qtl
   olmadan da denetlenir.
 - **Testler dilin içinde.** `test` blokları yaz, `quartile test` ile çalıştır.
 
-Başlamak için tarayıcıda çalışan [on kısa ders](https://yigit-art.github.io/quartile/learn.html) var (İngilizce).
+Başlamak için tarayıcıda çalışan [on kısa ders](https://yigit-art.github.io/quartile/learn.html) var (İngilizce). Gerçek verilerle yapılmış [altı örnek analiz](https://yigit-art.github.io/quartile/gallery.html) de var.
 Dilin tamamı [rehberde](docs/guide.md), hız ölçümleri [İngilizce README'de](README.md#speed), katkı için
 yapılacaklar [CONTRIBUTING.md](CONTRIBUTING.md) dosyasında.
 

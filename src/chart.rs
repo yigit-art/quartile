@@ -68,7 +68,8 @@ fn numbers(table: &Table, c: usize) -> Vec<f64> {
     table.columns[c].iter().map(read).collect()
 }
 
-/// A number for people: few decimals, and commas between the thousands.
+/// A number for people: few decimals, and commas between the thousands. Four
+/// digits are easy to read without, and may be a year.
 fn short(v: f64) -> String {
     if v != 0.0 && !(1e-3..1e15).contains(&v.abs()) {
         return format!("{v:.2e}");
@@ -78,7 +79,7 @@ fn short(v: f64) -> String {
     let (whole, part) = text.split_once('.').unwrap();
     let mut out = String::new();
     for (i, d) in whole.chars().enumerate() {
-        if i > 0 && (whole.len() - i).is_multiple_of(3) {
+        if i > 0 && whole.len() > 4 && (whole.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(d);

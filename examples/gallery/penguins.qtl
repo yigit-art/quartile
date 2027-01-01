@@ -1,0 +1,26 @@
+# Can you tell a penguin's weight from its flippers?
+let penguins = load "data/penguins.csv"
+    |> drop missing flipper_length_mm, body_mass_g, sex
+    |> rename flipper = flipper_length_mm, mass = body_mass_g
+
+print("# Penguins of the Palmer Archipelago")
+print("There are", penguins |> compute count(), "penguins whose flippers and weight are known.")
+
+print("## The three species")
+penguins
+    |> group species { penguins = count(), flipper_mm = mean(flipper), mass_g = mean(mass) }
+    |> sort -mass_g
+    |> show
+
+print("## Longer flippers, heavier penguin")
+penguins |> plot mass by flipper
+
+print("## Is that only because some species are larger?")
+print("One more millimeter of flipper goes with this many grams, if species and sex stay the same:")
+penguins
+    |> derive is_gentoo = species == "Gentoo", is_chinstrap = species == "Chinstrap", is_male = sex == "male"
+    |> regress mass on flipper, is_gentoo, is_chinstrap, is_male
+    |> show
+
+print("## Males and females of one species")
+penguins |> where species == "Adelie" |> compare mass by sex |> show

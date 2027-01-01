@@ -1088,14 +1088,15 @@ impl Checker<'_> {
             let rows = self.rows.as_mut().unwrap();
             let col = rows.cols.iter().find(|c| c.field.name == name);
             match (col, &var) {
-                (Some(_), Some(_)) => {
+                // A table is never a value, so then the column is meant.
+                (Some(_), Some(Var { ty: Type::Value(_), .. })) => {
                     return err_help(
                         span,
                         format!("`{name}` is both a column and a variable"),
                         "rename the variable so that it is clear which one you mean",
                     );
                 }
-                (Some(c), None) => {
+                (Some(c), _) => {
                     let (ty, source) = (c.field.ty, c.source);
                     rows.read(source);
                     return Ok(value(ty, TKind::Column(source), line));

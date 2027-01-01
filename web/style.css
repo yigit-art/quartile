@@ -83,3 +83,6 @@ footer { padding: .6rem 1rem .8rem; color: var(--soft); font-size: .82rem; }
   .work { grid-template-rows: auto auto; }
   .learn .editor { height: 34vh; min-height: 13rem; }
 }
+.gallery ul { list-style: none; margin: 0; padding: .6rem 1rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 1rem; }
+.gallery li { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .9rem 1rem; color: var(--soft); }
+.gallery li a { font-weight: 600; font-size: 1.05rem; }

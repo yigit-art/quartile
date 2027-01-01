@@ -197,6 +197,14 @@ impl Parser {
             Tok::Ident(_) | Tok::Quoted(_) => {
                 err_help(self.span(), "expected a comma between the names", "write `a, b, c`")
             }
+            Tok::Sym("=") => err_help(
+                self.span(),
+                "only names of columns can be here",
+                format!(
+                    "calculate it one step earlier: `|> derive {} = ...`",
+                    names.last().unwrap().text
+                ),
+            ),
             _ => Ok(names),
         }
     }

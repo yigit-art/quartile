@@ -198,6 +198,24 @@ fn tables_come_in_and_out_by_option() {
     assert!(!fine && output.contains("there is no file at"), "{output}");
 }
 
+#[test]
+fn the_gallery_works() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/gallery");
+    let (_, quartile) = workshop("gallery");
+    let mut count = 0;
+    for entry in std::fs::read_dir(&folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "qtl") {
+            for command in ["test", "run"] {
+                let (output, fine) = quartile(&[command, path.to_str().unwrap()]);
+                assert!(fine, "{}: {output}", path.display());
+            }
+            count += 1;
+        }
+    }
+    assert!(count >= 6);
+}
+
 /// A folder of its own with files from `examples`, and a way to run Quartile in it.
 fn workshop(name: &str) -> (std::path::PathBuf, impl Fn(&[&str]) -> (String, bool)) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);

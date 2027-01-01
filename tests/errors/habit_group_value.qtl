@@ -1,0 +1,1 @@
+load "t.csv" |> group big = age > 30 { n = count() } |> show

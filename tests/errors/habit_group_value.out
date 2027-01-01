@@ -1,0 +1,6 @@
+error: only names of columns can be here
+ --> tests/errors/habit_group_value.qtl:1:27
+  |
+1 | load "t.csv" |> group big = age > 30 { n = count() } |> show
+  |                           ^
+  = help: calculate it one step earlier: `|> derive big = ...`

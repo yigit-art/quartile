@@ -1,0 +1,30 @@
+# How much warmer is it, and how does that go together with carbon dioxide?
+let temperature = load "data/temperature.csv"
+
+print("# A warmer planet")
+print("Degrees Celsius above the average of 1951 to 1980, for land and sea.")
+temperature |> plot warmer by year
+
+print("## Decade by decade")
+temperature
+    |> where year < 2020
+    |> derive decade = year // 10 * 10
+    |> group decade { warmer = mean(warmer) }
+    |> window { than_before = change(warmer) }
+    |> drop missing than_before
+    |> derive warmer = round(warmer, 2), than_before = round(than_before, 2)
+    |> show
+
+print("## The warmest years")
+temperature |> window { place = rank(-warmer) } |> where place <= 10 |> sort place |> show
+
+print("## Together with carbon dioxide")
+# The first year of the measurements starts in March, and the last one is not over.
+let yearly = load "data/co2.csv"
+    |> derive year = year(month)
+    |> group year { months = count(), co2 = mean(co2) }
+    |> where months == 12
+let both = temperature |> join yearly on year
+both |> plot warmer by co2
+both |> correlate warmer, co2 |> show
+print("Two things that grow together need not cause each other. That carbon dioxide warms the air is known from physics.")

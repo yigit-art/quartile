@@ -111,7 +111,7 @@ A pipeline passes a table through steps. It gives a new table and never changes 
 | `save "out.csv"` | or `.tsv`, `.parquet`, `.json`, `.jsonl`, `.xlsx` |
 
 Expressions can use columns, variables and your own functions. If a column and a variable have the same
-name, the compiler asks you to rename the variable.
+name, the compiler asks you to rename the variable. The name of a table is no problem.
 
 `quartile functions` lists every built-in function, aggregate and window function with an example.
 
