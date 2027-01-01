@@ -92,6 +92,15 @@ signatures! {
     DateToDate: (a: Date = DATE) -> Date = DATE;
     DateToStr: (a: Date = DATE) -> String = STR;
     StrToMaybeDate: (a: &'static str = STR) -> Option<Date> = Ty { base: Base::Date, maybe: true };
+    DateIntToDate: (a: Date = DATE, b: i64 = INT) -> Date = DATE;
+    TimeToInt: (a: Time = TIME) -> i64 = INT;
+    TimeToDate: (a: Time = TIME) -> Date = DATE;
+    TimeToTime: (a: Time = TIME) -> Time = TIME;
+    TimeToStr: (a: Time = TIME) -> String = STR;
+    TimeIntToTime: (a: Time = TIME, b: i64 = INT) -> Time = TIME;
+    TimeFloatToTime: (a: Time = TIME, b: f64 = FLOAT) -> Time = TIME;
+    Time2ToFloat: (a: Time = TIME, b: Time = TIME) -> f64 = FLOAT;
+    StrToMaybeTime: (a: &'static str = STR) -> Option<Time> = Ty { base: Base::Time, maybe: true };
     BoolToStr: (a: bool = BOOL) -> String = STR;
 }
 
@@ -102,6 +111,34 @@ impl Date {
     pub fn parts(&self) -> (i64, i64, i64) {
         date::parts(self.0)
     }
+}
+
+/// A date with a time, in microseconds.
+pub struct Time(pub i64);
+
+impl Time {
+    pub fn date(&self) -> Date {
+        Date(self.0.div_euclid(date::DAY))
+    }
+
+    /// The microseconds since midnight.
+    pub fn clock(&self) -> i64 {
+        self.0.rem_euclid(date::DAY)
+    }
+
+    /// The time some units of this many microseconds later.
+    pub fn later(&self, units: f64, micros: f64) -> Time {
+        let moved = units * micros;
+        // A float turns into the nearest `i64`, so this cannot leave its range unseen.
+        let to = self.0.checked_add(moved.round() as i64);
+        Time(
+            to.filter(|t| moved.is_finite() && date::is_time(*t)).unwrap_or_else(|| no_such_date()),
+        )
+    }
+}
+
+pub fn no_such_date() -> ! {
+    crate::host::stop("a date left the years 1 to 9999")
 }
 
 /// How a Rust value travels to and from compiled code.
@@ -155,6 +192,8 @@ pass!(f64, f64, |r| r, |v| v);
 pass!(i64, i64, |r| r, |v| v);
 pass!(Date, i64, Date, |v| v.0);
 pass!(Option<Date>, i64, |r| (r != MISSING).then_some(Date(r)), |v| v.map_or(MISSING, |d| d.0));
+pass!(Time, i64, Time, |v| v.0);
+pass!(Option<Time>, i64, |r| (r != MISSING).then_some(Time(r)), |v| v.map_or(MISSING, |t| t.0));
 pass!(bool, i64, |r| r != 0, |v| v as i64);
 pass!(&'static str, i64, text::get, text::intern, true);
 pass!(String, i64, |r| text::get(r).into(), |v| text::intern(&v));

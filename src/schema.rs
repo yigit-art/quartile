@@ -65,7 +65,7 @@ pub fn write(
             if let Some(values) = values.get(&(load.table, c)) {
                 let literal = |v: &i64| match field.ty.base {
                     Base::Str => quote(text::get(*v)),
-                    Base::Date => format!("@{}", value_text(Base::Date, *v)),
+                    base @ (Base::Date | Base::Time) => format!("@{}", value_text(base, *v)),
                     base => value_text(base, *v),
                 };
                 let values: Vec<String> = values.iter().map(literal).collect();
@@ -133,6 +133,7 @@ fn column(line: &[(Tok, Span)], span: Span, file: &mut Described) -> Result<()> 
         "bool" => Base::Bool,
         "str" => Base::Str,
         "date" => Base::Date,
+        "datetime" => Base::Time,
         _ => {
             return err_help(
                 *of,
@@ -158,6 +159,7 @@ fn column(line: &[(Tok, Span)], span: Span, file: &mut Described) -> Result<()> 
             for item in list.split(|t| t.0 == Tok::Sym(",")) {
                 let value = match (item, base) {
                     ([(Tok::Int(v), _)], Base::Int) | ([(Tok::Date(v), _)], Base::Date) => *v,
+                    ([(Tok::Time(v), _)], Base::Time) => *v,
                     ([(Tok::Sym("-"), _), (Tok::Int(v), _)], Base::Int) => -v,
                     ([(Tok::Str(s), _)], Base::Str) => text::intern(s),
                     _ => {
@@ -189,7 +191,7 @@ pub fn differences(files: &[Described], file: &str, part: &Part, have: &Schema) 
             let near = near.map_or(String::new(), |s| format!(", but there is `{s}`"));
             return Some(format!("there is no column `{n}`{near}"));
         };
-        if h.ty.base != f.ty.base && (h.ty.base, f.ty.base) != (Base::Int, Base::Float) {
+        if !h.ty.base.fits(f.ty.base) {
             return Some(format!("`{n}` should be {}, but it is {}", f.ty, h.ty));
         }
         (h.ty.maybe && !f.ty.maybe).then(|| match h.seen {

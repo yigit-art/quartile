@@ -1,4 +1,4 @@
-use super::{Aggregate, Date, Kind, Raw, Running, Text};
+use super::{Aggregate, Date, Kind, Raw, Running, Text, Time};
 use crate::keys::group_ids;
 use crate::types::INT;
 use std::marker::PhantomData;
@@ -9,7 +9,7 @@ pub const AGGREGATES: &[Aggregate] = &[Aggregate {
     about: "How many different values there are.",
     example: &[1.0, 2.0, 1.0],
     gives: "2",
-    kinds: &[kind::<i64>(), kind::<f64>(), kind::<Text>(), kind::<Date>()],
+    kinds: &[kind::<i64>(), kind::<f64>(), kind::<Text>(), kind::<Date>(), kind::<Time>()],
 }];
 
 const fn kind<T: Raw>() -> Kind {

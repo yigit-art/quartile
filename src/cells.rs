@@ -14,6 +14,7 @@ pub enum Cell {
     Float(f64),
     Bool(bool),
     Date(i64),
+    Time(i64),
     /// The number of a text.
     Text(i64),
 }
@@ -30,6 +31,7 @@ impl Cell {
             Cell::Float(_) => Base::Float,
             Cell::Bool(_) => Base::Bool,
             Cell::Date(_) => Base::Date,
+            Cell::Time(_) => Base::Time,
             Cell::Text(_) => Base::Str,
         })
     }
@@ -39,13 +41,16 @@ impl Cell {
         match (self, base) {
             (Cell::Missing, _) => base.missing(),
             (Cell::Text(id), Base::Date) => date::parse(text::get(id)).unwrap(),
+            (Cell::Text(id), Base::Time) => date::parse_time(text::get(id)).unwrap(),
             (Cell::Text(id), _) => id,
             (Cell::Int(v), Base::Float) => float(v as f64),
             (Cell::Int(v), Base::Str) => text::intern(&v.to_string()),
             (Cell::Float(v), Base::Str) => text::intern(&float_text(v)),
             (Cell::Bool(v), Base::Str) => text::intern(&v.to_string()),
+            (Cell::Date(v), Base::Time) => v * date::DAY,
+            (Cell::Time(v), Base::Str) => text::intern(&date::time_text(v)),
             (Cell::Date(v), Base::Str) => text::intern(&date::text(v)),
-            (Cell::Int(v) | Cell::Date(v), _) => v,
+            (Cell::Int(v) | Cell::Date(v) | Cell::Time(v), _) => v,
             (Cell::Float(v), _) => float(v),
             (Cell::Bool(v), _) => v as i64,
         }
@@ -60,8 +65,13 @@ fn common(cells: &[Cell]) -> Base {
         Cell::Text(id) => date::parse(text::get(*id)).is_some(),
         c => matches!(c, Cell::Missing | Cell::Date(_)),
     };
+    let is_time = |c: &Cell| match c {
+        Cell::Text(id) => date::parse_time(text::get(*id)).is_some(),
+        c => matches!(c, Cell::Missing | Cell::Date(_) | Cell::Time(_)),
+    };
     match base {
         Some(Base::Str) if cells.iter().all(is_date) => Base::Date,
+        Some(Base::Str) if cells.iter().all(is_time) => Base::Time,
         base => base.unwrap_or(Base::Str),
     }
 }

@@ -1,0 +1,6 @@
+error: `change` does not work on datetime
+ --> tests/errors/change_of_time.qtl:2:26
+  |
+2 | t |> window { x = change(at) } |> show
+  |                          ^^
+  = help: subtract the time before, such as `hours_between(before, started)` after `before = previous(started)`

@@ -1,11 +1,11 @@
-use super::{Aggregate, Aggregator, Date, Raw, Text, kind};
+use super::{Aggregate, Aggregator, Date, Raw, Text, Time, kind};
 
 pub const AGGREGATES: &[Aggregate] = &[Aggregate {
     name: "first",
     about: "The first value in row order.",
     example: &[2.0, 1.0, 6.0],
     gives: "2.0",
-    kinds: &[kind::<First<i64>>(), kind::<First<f64>>(), kind::<First<Text>>(), kind::<First<Date>>()],
+    kinds: &[kind::<First<i64>>(), kind::<First<f64>>(), kind::<First<Text>>(), kind::<First<Date>>(), kind::<First<Time>>()],
 }];
 
 #[derive(Clone)]

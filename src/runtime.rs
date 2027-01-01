@@ -25,7 +25,8 @@ pub extern "C" fn fail(what: i64, line: i64) {
 }
 
 pub extern "C" fn print(base: i64, raw: i64, last: i64) {
-    let base = [Base::Int, Base::Float, Base::Bool, Base::Str, Base::Date][base as usize];
+    let base =
+        [Base::Int, Base::Float, Base::Bool, Base::Str, Base::Date, Base::Time][base as usize];
     let text = value_text(base, raw) + if last != 0 { "\n" } else { " " };
     if !page::print(&text) {
         host::print(&text);

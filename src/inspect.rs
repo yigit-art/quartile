@@ -248,8 +248,11 @@ fn texts(
     // Codes such as 007 are text on purpose.
     let codes = counts.iter().any(|c| crate::csv::is_code(text::get(c.0)));
     type Test<'a> = (&'a str, &'a dyn Fn(&str) -> bool);
-    let kinds: [Test; 2] =
-        [("numbers", &|s| !codes && is_number(s)), ("dates", &|s| date::parse(s).is_some())];
+    let kinds: [Test; 3] = [
+        ("numbers", &|s| !codes && is_number(s)),
+        ("dates", &|s| date::parse(s).is_some()),
+        ("dates with a time", &|s| s.len() > 10 && date::parse_time(s).is_some()),
+    ];
     let mut explained = false;
     for (what, test) in kinds {
         let (good, bad, example) = split(test);

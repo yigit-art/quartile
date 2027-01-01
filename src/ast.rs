@@ -39,6 +39,7 @@ pub enum ExprKind {
     Float(f64),
     Str(String),
     Date(i64),
+    Time(i64),
     Bool(bool),
     Missing,
     Name(String),

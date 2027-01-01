@@ -267,7 +267,9 @@ fn fixed() -> MemFlagsData {
 fn is_simple(e: &TExpr) -> bool {
     match &e.kind {
         TKind::Const(_) | TKind::Capture(_) | TKind::Column(_) | TKind::Local(_) => true,
-        TKind::Not(a) | TKind::ToFloat(a) | TKind::IsMissing(a, _) => is_simple(a),
+        TKind::Not(a) | TKind::ToFloat(a) | TKind::ToTime(a) | TKind::IsMissing(a, _) => {
+            is_simple(a)
+        }
         TKind::Neg(a) => Gen::ty_of(e).base == Base::Float && is_simple(a),
         TKind::Arith(Op::Add | Op::Sub | Op::Mul, a, b) => {
             Gen::ty_of(e).base == Base::Float && is_simple(a) && is_simple(b)
@@ -508,6 +510,16 @@ impl Gen<'_, '_> {
                 let v = self.value(a);
                 self.b.ins().bxor_imm_s(v, 1)
             }
+            TKind::ToTime(a) => {
+                let v = self.value(a);
+                let time = self.b.ins().imul_imm_s(v, date::DAY);
+                if Self::ty_of(a).maybe {
+                    let missing = self.is_missing(v);
+                    self.b.ins().select(missing, v, time)
+                } else {
+                    time
+                }
+            }
             TKind::ToFloat(a) => {
                 let v = self.value(a);
                 let f = self.b.ins().fcvt_from_sint(types::F64, v);
@@ -535,8 +547,12 @@ impl Gen<'_, '_> {
             TKind::MoveDate(op, a, b) => {
                 let (x, y) = (self.value(a), self.value(b));
                 let v = self.int_op(*op, x, y, e.line);
-                let from_first = self.b.ins().iadd_imm_s(v, -date::FIRST);
-                let length = date::LAST - date::FIRST;
+                let (first, last) = match Self::ty_of(e).base {
+                    Base::Time => (date::FIRST * date::DAY, (date::LAST + 1) * date::DAY - 1),
+                    _ => (date::FIRST, date::LAST),
+                };
+                let from_first = self.b.ins().iadd_imm_s(v, -first);
+                let length = last - first;
                 let bad = self.b.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, from_first, length);
                 self.fail_if(bad, runtime::NO_SUCH_DATE, e.line);
                 v

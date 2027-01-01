@@ -86,19 +86,6 @@ struct Part {
     only_dates: bool,
 }
 
-const DAY: i64 = 86_400_000_000;
-
-pub fn time_text(micros: i64) -> String {
-    let (day, rest) = (micros.div_euclid(DAY), micros.rem_euclid(DAY));
-    let seconds = rest / 1_000_000;
-    let clock = format!("{:02}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
-    let part = match rest % 1_000_000 {
-        0 => String::new(),
-        micros => format!(".{micros:06}").trim_end_matches('0').to_string(),
-    };
-    format!("{} {clock}{part}", date::text(day))
-}
-
 impl Part {
     fn finish(self, kind: Kind, base: Base) -> Vec<i64> {
         if !matches!(kind, Kind::Time(_)) {
@@ -106,8 +93,8 @@ impl Part {
         }
         let convert = |v: i64| match (v, base) {
             (MISSING, _) => MISSING,
-            (_, Base::Date) => v.div_euclid(DAY),
-            _ => text::intern(&time_text(v)),
+            (_, Base::Date) => v.div_euclid(date::DAY),
+            _ => v,
         };
         self.values.into_iter().map(convert).collect()
     }
@@ -182,9 +169,8 @@ fn read_column(
                 1_000_000 => Some(v),
                 _ => Some(v.div_euclid(1000)),
             };
-            let fits = |v: &i64| (date::FIRST..=date::LAST).contains(&v.div_euclid(DAY));
             micros
-                .filter(fits)
+                .filter(|v| date::is_time(*v))
                 .ok_or_else(|| format!("column `{name}` holds a time outside the years 1 to 9999"))
         }
         _ => whole(v),
@@ -236,7 +222,7 @@ fn read_column(
     }?;
     let missing = values.iter().filter(|v| base.is_missing(**v)).count();
     let only_dates = matches!(kind, Kind::Time(_))
-        && values.iter().all(|v| *v == MISSING || v.rem_euclid(DAY) == 0);
+        && values.iter().all(|v| *v == MISSING || v.rem_euclid(date::DAY) == 0);
     Ok(Part { values, missing, only_dates })
 }
 
@@ -254,7 +240,8 @@ fn base_of(kind: Kind, only_dates: bool) -> Base {
         Kind::Float | Kind::Decimal(_) => Base::Float,
         Kind::Date => Base::Date,
         Kind::Time(_) if only_dates => Base::Date,
-        Kind::Time(_) | Kind::Text => Base::Str,
+        Kind::Time(_) => Base::Time,
+        Kind::Text => Base::Str,
     }
 }
 
@@ -386,6 +373,10 @@ impl Writer {
                 Base::Bool => (Physical::BOOLEAN, None),
                 Base::Str => (Physical::BYTE_ARRAY, Some(LogicalType::String)),
                 Base::Date => (Physical::INT32, Some(LogicalType::Date)),
+                // There is no time zone.
+                Base::Time => {
+                    (Physical::INT64, Some(LogicalType::timestamp(false, TimeUnit::MICROS)))
+                }
             };
             let repetition = if f.ty.maybe { Repetition::OPTIONAL } else { Repetition::REQUIRED };
             let node = Node::primitive_type_builder(&f.name, physical)
@@ -423,7 +414,7 @@ impl Writer {
                 let there = values.iter().copied().filter(|v| !base.is_missing(*v));
                 let mut column = group.next_column()?.unwrap();
                 match base {
-                    Base::Int => {
+                    Base::Int | Base::Time => {
                         let v: Vec<i64> = there.collect();
                         column.typed::<Int64Type>().write_batch(&v, levels, None)?
                     }

@@ -70,6 +70,23 @@ orders |> derive paid = price * quantity |> where paid > 30 |> show
 
 `/` always gives a number with decimals, so `3 / 2` is 1.5; `3 // 2` is 1, as in many databases.
 
+## Dates and times
+
+Every database has its own words for these. In PostgreSQL:
+
+```postgresql
+select * from visits where came >= '2026-03-01' and extract(hour from came) < 12;
+select date_trunc('hour', came) as hour, count(*) as n from visits group by 1;
+select came + interval '1 month' as next from visits;
+```
+
+```quartile
+let visits = table { came = [@2026-03-01 08:15, @2026-03-01 17:40] }
+visits |> where came >= @2026-03-01 and hour(came) < 12 |> show
+visits |> derive hour = hour_start(came) |> group hour { n = count() } |> show
+visits |> derive next = add_months(came, 1) |> show
+```
+
 ## Missing values
 
 ```sql

@@ -51,8 +51,8 @@ impl Chart {
             }
             Chart::Plot => {
                 let x = numbers(table, 1);
-                let is_date = table.schema[1].ty.base == Base::Date;
-                let points = Points::new(x.into_iter().zip(y).collect(), is_date);
+                let base = table.schema[1].ty.base;
+                let points = Points::new(x.into_iter().zip(y).collect(), base);
                 let title = format!("{} by {}", name(0), name(1));
                 if svg { points.svg(&title, name(1)) } else { points.text(&title) }
             }
@@ -63,8 +63,13 @@ impl Chart {
 const MOST_BARS: usize = 40;
 
 fn numbers(table: &Table, c: usize) -> Vec<f64> {
-    let is_float = table.schema[c].ty.base == Base::Float;
-    let read = |raw: &i64| if is_float { f64::from_bits(*raw as u64) } else { *raw as f64 };
+    let base = table.schema[c].ty.base;
+    let read = |raw: &i64| match base {
+        Base::Float => f64::from_bits(*raw as u64),
+        // In days, like dates.
+        Base::Time => *raw as f64 / date::DAY as f64,
+        _ => *raw as f64,
+    };
     table.columns[c].iter().map(read).collect()
 }
 
@@ -110,6 +115,16 @@ fn ticks(low: f64, high: f64, parts: f64) -> Vec<f64> {
 /// Starts of days, months or years between two dates.
 fn date_ticks(low: f64, high: f64, parts: f64) -> Vec<f64> {
     let days = (high - low) / parts;
+    if days < 0.9 {
+        const MINUTES: [i64; 12] = [1, 2, 5, 10, 15, 30, 60, 120, 180, 360, 720, 1440];
+        let seconds = days * 86_400.0;
+        let all = [1, 2, 5, 10, 15, 30].into_iter().chain(MINUTES.map(|m| m * 60));
+        let step = all.into_iter().find(|s| *s as f64 >= seconds * 0.99).unwrap_or(86_400) as f64;
+        let (first, last) = (low * 86_400.0 / step, high * 86_400.0 / step);
+        let (first, last) = ((first - 1e-6).ceil() as i64, (last + 1e-6).floor() as i64);
+        return (first..=last).map(|i| i as f64 * step / 86_400.0).collect();
+    }
+    let low = low.ceil();
     if days < 20.0 {
         let step = [1.0, 2.0, 7.0, 14.0].into_iter().find(|s| *s >= days).unwrap_or(14.0);
         return (0..).map(|i| low + i as f64 * step).take_while(|d| *d <= high).collect();
@@ -256,7 +271,7 @@ impl Bins {
 
 struct Points {
     points: Vec<(f64, f64)>,
-    is_date: bool,
+    base: Base,
     /// Whether to connect the points.
     line: bool,
     x: (f64, f64),
@@ -264,9 +279,10 @@ struct Points {
 }
 
 impl Points {
-    fn new(mut points: Vec<(f64, f64)>, is_date: bool) -> Points {
+    fn new(mut points: Vec<(f64, f64)>, base: Base) -> Points {
         let rising = |p: &[(f64, f64)]| p.windows(2).all(|w| w[0].0 < w[1].0);
         // Groups by day come in any order, but time has one.
+        let is_date = matches!(base, Base::Date | Base::Time);
         if is_date {
             points.sort_by(|a, b| a.0.total_cmp(&b.0));
         }
@@ -281,15 +297,39 @@ impl Points {
         // Round borders leave some room above and below.
         let step = round_step(high - low, 5.0);
         let y = ((low / step).floor() * step, (high / step).ceil() * step);
-        Points { points, is_date, line, x, y }
+        Points { points, base, line, x, y }
     }
 
     fn x_text(&self, v: f64) -> String {
-        if self.is_date { date::text(v as i64) } else { short(v) }
+        match self.base {
+            Base::Date => date::text(v as i64),
+            Base::Time => date::time_text((v * 86_400.0).round() as i64 * 1_000_000),
+            _ => short(v),
+        }
+    }
+
+    /// Below the chart there is no room for what all names share.
+    fn x_names(&self, parts: f64) -> Vec<(f64, String)> {
+        let ticks = self.x_ticks(parts);
+        let mut names: Vec<String> = ticks.iter().map(|t| self.x_text(*t)).collect();
+        if self.base == Base::Time {
+            if names.iter().all(|n| n.ends_with(" 00:00:00")) {
+                names.iter_mut().for_each(|n| n.truncate(10));
+            } else if names.iter().all(|n| n.ends_with(":00")) {
+                names.iter_mut().for_each(|n| *n = n[5..16].into());
+            } else {
+                names.iter_mut().for_each(|n| *n = n[11..].into());
+            }
+        }
+        ticks.into_iter().zip(names).collect()
+    }
+
+    fn is_date(&self) -> bool {
+        matches!(self.base, Base::Date | Base::Time)
     }
 
     fn x_ticks(&self, parts: f64) -> Vec<f64> {
-        let find = if self.is_date { date_ticks } else { ticks };
+        let find = if self.is_date() { date_ticks } else { ticks };
         find(self.x.0, self.x.1, parts)
     }
 
@@ -339,8 +379,8 @@ impl Points {
         }
         let mut axis: Vec<char> = vec!['─'; WIDE];
         let mut below = String::new();
-        for t in self.x_ticks(5.0) {
-            let (i, name) = (at(t, self.x, WIDE - 1), self.x_text(t));
+        for (t, name) in self.x_names(5.0) {
+            let i = at(t, self.x, WIDE - 1);
             let start = (i + 1).saturating_sub(width(&name) / 2);
             if below.is_empty() || start > width(&below) + 1 {
                 axis[i] = '┬';
@@ -363,8 +403,8 @@ impl Points {
         let y = |v: f64| bottom - (v - self.y.0) / (self.y.1 - self.y.0) * (bottom - top);
         svg.y_axis(left, &y_ticks, y);
         svg.line(left, bottom, right, bottom, AXIS);
-        for t in self.x_ticks(if self.is_date { 6.0 } else { 8.0 }) {
-            svg.text(x(t), bottom + 18.0, "middle", "", &self.x_text(t));
+        for (t, name) in self.x_names(if self.is_date() { 6.0 } else { 8.0 }) {
+            svg.text(x(t), bottom + 18.0, "middle", "", &name);
         }
         svg.text((left + right) / 2.0, bottom + 42.0, "middle", "", x_name);
         let hover = |p: &(f64, f64)| format!("{}: {}", self.x_text(p.0), short(p.1));

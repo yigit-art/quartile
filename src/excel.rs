@@ -3,7 +3,6 @@ use crate::ast::Part;
 use crate::cells::{self, Cell};
 use crate::date;
 use crate::diag::closest;
-use crate::pq::time_text;
 use crate::table::{Table, value_text};
 use crate::types::*;
 use calamine::{Data, Reader as _};
@@ -79,7 +78,7 @@ fn cell_of(cell: &Data) -> Cell {
             let seconds = (hour as i64 * 60 + minute as i64) * 60 + second as i64;
             match seconds * 1000 + milli as i64 {
                 0 => Cell::Date(date),
-                millis => Cell::text(&time_text(date * 86_400_000_000 + millis * 1000)),
+                millis => Cell::Time(date * date::DAY + millis * 1000),
             }
         }
         // A time without a day, or a length of time: only its clock is left.
@@ -107,9 +106,12 @@ impl Writer {
             sheet
                 .write_string_with_format(0, column(c)?, &field.name, &bold)
                 .map_err(|e| e.to_string())?;
-            if field.ty.base == Base::Date {
-                sheet.set_column_width(column(c)?, 11).map_err(|e| e.to_string())?;
-            }
+            let wide = match field.ty.base {
+                Base::Date => 11,
+                Base::Time => 19,
+                _ => continue,
+            };
+            sheet.set_column_width(column(c)?, wide).map_err(|e| e.to_string())?;
         }
         Ok(Writer { book, rows: 0 })
     }
@@ -120,12 +122,13 @@ impl Writer {
                 "an Excel sheet has room for {MOST_ROWS} rows; save it as `.parquet` or `.csv`"
             ));
         }
-        let day = Format::new().set_num_format("yyyy-mm-dd");
+        let formats = ["yyyy-mm-dd", "yyyy-mm-dd hh:mm:ss"];
+        let formats = formats.map(|f| Format::new().set_num_format(f));
         let sheet = self.book.worksheet_from_index(0).map_err(|e| e.to_string())?;
         for (c, values) in table.columns.iter().enumerate() {
             let base = table.schema[c].ty.base;
             for (r, raw) in values.iter().enumerate().filter(|(_, raw)| !base.is_missing(**raw)) {
-                write_cell(sheet, (self.rows + r + 1) as u32, column(c)?, base, *raw, &day)
+                write_cell(sheet, (self.rows + r + 1) as u32, column(c)?, base, *raw, &formats)
                     .map_err(|e| e.to_string())?;
             }
         }
@@ -149,7 +152,7 @@ fn write_cell(
     column: u16,
     base: Base,
     raw: i64,
-    day: &Format,
+    [day, time]: &[Format; 2],
 ) -> Result<(), rust_xlsxwriter::XlsxError> {
     /// 1900-03-01, the first day that Excel counts right.
     const FIRST: i64 = -25_508;
@@ -161,6 +164,11 @@ fn write_cell(
         Base::Bool => sheet.write_boolean(row, column, raw != 0)?,
         Base::Date if raw >= FIRST => {
             sheet.write_number_with_format(row, column, (raw + 25_569) as f64, day)?
+        }
+        // Excel keeps milliseconds.
+        Base::Time if raw >= FIRST * date::DAY => {
+            let days = raw as f64 / date::DAY as f64 + 25_569.0;
+            sheet.write_number_with_format(row, column, days, time)?
         }
         _ => sheet.write_string(row, column, value_text(base, raw))?,
     };

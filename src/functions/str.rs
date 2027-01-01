@@ -35,5 +35,10 @@ pub const FUNCTIONS: &[Function] = &[
         example: "str(@2026-12-31)",
         gives: "2026-12-31",
         code: Code::DateToStr(|d| crate::date::text(d.0)),
-    },
-];
+    },Function {
+    name: "str",
+    about: "Writes a value as text.",
+    example: "str(@2026-12-31 14:30)",
+    gives: "2026-12-31 14:30:00",
+    code: Code::TimeToStr(|t| crate::date::time_text(t.0)),
+},];

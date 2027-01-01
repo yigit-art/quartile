@@ -88,6 +88,7 @@ fn defined(name: &str) -> Option<Base> {
     Some(match () {
         _ if has(&["bool"]) => Base::Bool,
         _ if name == "date" => Base::Date,
+        _ if has(&["datetime", "timestamp"]) => Base::Time,
         _ if has(&["int"]) => Base::Int,
         _ if has(&["char", "text", "clob"]) => Base::Str,
         _ if has(&["real", "floa", "doub", "dec", "numeric"]) => Base::Float,

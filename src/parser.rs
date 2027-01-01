@@ -82,6 +82,7 @@ fn describe(tok: &Tok) -> String {
         Tok::Float(v) => format!("`{v}`"),
         Tok::Str(_) => "text".into(),
         Tok::Date(v) => format!("`@{}`", crate::date::text(*v)),
+        Tok::Time(v) => format!("`@{}`", crate::date::time_text(*v)),
         Tok::Ident(s) | Tok::Quoted(s) => format!("`{s}`"),
         Tok::Sym(s) => format!("`{s}`"),
         Tok::Newline => "the end of the line".into(),
@@ -244,6 +245,7 @@ impl Parser {
             "bool" => BOOL,
             "str" => STR,
             "date" => DATE,
+            "datetime" => TIME,
             other => {
                 return err_help(
                     span,
@@ -719,6 +721,10 @@ impl Parser {
             Tok::Date(v) => {
                 self.pos += 1;
                 ExprKind::Date(v)
+            }
+            Tok::Time(v) => {
+                self.pos += 1;
+                ExprKind::Time(v)
             }
             Tok::Sym("(") => {
                 self.pos += 1;

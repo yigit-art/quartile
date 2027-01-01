@@ -1,0 +1,32 @@
+# Dates with a time.
+let at = @2026-12-31 14:30
+print(at, @2026-12-31T14:30:05.25, @2026-12-31 00:00)
+print(at + 1, at - 365, at - @2026-12-31, @2027-01-01 - at)
+print(at > @2026-12-31, at < @2027-01-01, @2026-12-31 == @2026-12-31 00:00, at in [@2026-12-31 14:30:00])
+print(hour(at), minute(at), second(@2026-12-31 14:30:59.9), year(at), weekday(at))
+print(to_date(at), hour_start(@2026-12-31 14:59), month_start(at))
+print(add_hours(at, 12), add_minutes(at, -31), add_seconds(at, 0.5), add_hours(@2026-12-31, 1))
+print(add_months(@2026-01-31, 1), add_months(@2024-02-29 10:00, 12), add_months(@2026-03-15, -15))
+print(hours_between(at, @2027-01-01), minutes_between(at, at + 1), seconds_between(at, @2026-12-31 14:29))
+print(to_datetime("2026-12-31T14:30:00+03:00") ?? at, to_datetime("2026-12-31") ?? at, to_datetime("noon") is missing)
+print("at " + str(at))
+
+fn late(t: datetime) -> bool { hour(t) >= 18 }
+print(late(@2026-12-31), late(@2026-12-31 18:00))
+let open = if late(at) { at } else { @2026-12-31 }
+print(open)
+
+let visits = table {
+    door = ["a", "a", "b", "b", "a"]
+    came = [@2026-03-01 08:15, @2026-03-01 23:59:59, @2026-03-02, missing, @2026-03-01 08:45:10]
+}
+visits |> show
+let known = visits |> drop missing came |> sort came
+known |> derive hour = hour_start(came) |> group hour { n = count() } |> sort hour |> show
+known |> group door { first = min(came), last = max(came), one = first(came), all = distinct(came) } |> sort door |> show
+known |> window door { before = previous(came), place = rank(-hour(came)) } |> derive hours = if before is missing { missing } else { hours_between(before ?? came, came) } |> show
+known |> where came >= @2026-03-02 |> show
+visits |> derive day = to_date(came ?? @1970-01-01) |> select day, came |> show
+visits |> derive came = came ?? @2026-01-01 |> sort -came |> take 2 |> show
+known |> derive n = 1, day = to_date(came) |> pivot day by door { count() } |> show
+known |> derive n = hour(came) |> plot n by came

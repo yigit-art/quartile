@@ -368,7 +368,7 @@ pub fn rows(table: &Table, in_list: bool, first: bool) -> String {
                     continue;
                 }
                 match base {
-                    Base::Str | Base::Date => out += &quote(&value_text(base, raw)),
+                    Base::Str | Base::Date | Base::Time => out += &quote(&value_text(base, raw)),
                     Base::Float => {
                         let v = f64::from_bits(raw as u64);
                         // JSON has no way to write infinity.

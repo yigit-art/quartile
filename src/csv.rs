@@ -166,8 +166,9 @@ impl Part {
 /// The types to try for a value that does not fit the type so far.
 fn wider(base: Option<Base>) -> &'static [Base] {
     match base {
-        None => &[Base::Int, Base::Float, Base::Date, Base::Bool, Base::Str],
+        None => &[Base::Int, Base::Float, Base::Date, Base::Time, Base::Bool, Base::Str],
         Some(Base::Int) => &[Base::Float, Base::Str],
+        Some(Base::Date) => &[Base::Time, Base::Str],
         Some(_) => &[Base::Str],
     }
 }
@@ -178,6 +179,7 @@ fn convert(base: Base, cell: &Cell, ids: &mut Reader) -> Option<i64> {
         Base::Int => to_int(s),
         Base::Float => to_float(s).map(|v| v.to_bits() as i64),
         Base::Date => date::parse(s),
+        Base::Time => date::parse_time(s),
         Base::Bool => match s {
             "true" | "True" | "TRUE" => Some(1),
             "false" | "False" | "FALSE" => Some(0),
@@ -191,9 +193,7 @@ fn convert(base: Base, cell: &Cell, ids: &mut Reader) -> Option<i64> {
 pub fn common(a: Option<Base>, b: Option<Base>) -> Option<Base> {
     match (a, b) {
         (None, x) | (x, None) => x,
-        (Some(a), Some(b)) if a == b => Some(a),
-        (Some(Base::Int | Base::Float), Some(Base::Int | Base::Float)) => Some(Base::Float),
-        _ => Some(Base::Str),
+        (Some(a), Some(b)) => Some(a.common(b).unwrap_or(Base::Str)),
     }
 }
 

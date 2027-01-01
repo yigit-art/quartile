@@ -1,11 +1,11 @@
-use super::{Aggregate, Aggregator, Date, Raw, Text, kind};
+use super::{Aggregate, Aggregator, Date, Raw, Text, Time, kind};
 
 pub const AGGREGATES: &[Aggregate] = &[Aggregate {
     name: "max",
     about: "The largest value; for text, by alphabetical order.",
     example: &[2.0, 1.0, 6.0],
     gives: "6.0",
-    kinds: &[kind::<Best<i64>>(), kind::<Best<f64>>(), kind::<Best<Text>>(), kind::<Best<Date>>()],
+    kinds: &[kind::<Best<i64>>(), kind::<Best<f64>>(), kind::<Best<Text>>(), kind::<Best<Date>>(), kind::<Best<Time>>()],
 }];
 
 trait Beats: Raw + Send {
@@ -23,6 +23,11 @@ impl Beats for f64 {
 }
 impl Beats for Date {
     fn beats(self, other: Date) -> bool {
+        self > other
+    }
+}
+impl Beats for Time {
+    fn beats(self, other: Time) -> bool {
         self > other
     }
 }

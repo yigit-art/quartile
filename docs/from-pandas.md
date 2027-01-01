@@ -93,6 +93,24 @@ fn total(price: float, quantity: int) -> float {
 orders |> derive total = total(price, quantity) |> show
 ```
 
+## Dates and times
+
+```python
+visits["came"] = pd.to_datetime(visits["came"])
+visits["hour"] = visits["came"].dt.hour
+visits["day"] = visits["came"].dt.date
+visits["next"] = visits["came"] + pd.DateOffset(months=1)
+(visits["left"] - visits["came"]).dt.total_seconds() / 60
+```
+
+A file with such a column gives times without asking. Here they are written down:
+
+```quartile
+let visits = table { came = [@2026-03-01 08:15, @2026-03-01 17:40], left = [@2026-03-01 09:00, @2026-03-01 18:05] }
+visits |> derive hour = hour(came), day = to_date(came), next = add_months(came, 1) |> show
+visits |> derive minutes = minutes_between(came, left) |> show
+```
+
 ## Missing values
 
 ```python

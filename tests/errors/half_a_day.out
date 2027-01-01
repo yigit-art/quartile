@@ -1,0 +1,6 @@
+error: only whole days can be added to a date
+ --> tests/errors/half_a_day.qtl:1:27
+  |
+1 | print(@2026-12-31 14:30 + 0.5)
+  |                           ^^^
+  = help: use `add_hours`, `add_minutes` or `add_seconds` for less than a day

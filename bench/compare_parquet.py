@@ -52,15 +52,11 @@ def table(rng, n):
 
 def expected(t):
     """What Quartile makes of each column."""
-    def text(v):
-        out = v.strftime("%Y-%m-%d %H:%M:%S")
-        return out + f".{v.microsecond:06}".rstrip("0") if v.microsecond else out
-
     out = {}
     for name in t.column_names:
         values = t[name].to_pylist()
         if name in ("ms", "ns"):
-            values = [v and text(v) for v in t[name].cast(pa.timestamp("us")).to_pylist()]
+            values = t[name].cast(pa.timestamp("us")).to_pylist()
         elif name == "midnight":
             values = [v and v.date() for v in values]
         elif name in ("small", "wide"):

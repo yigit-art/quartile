@@ -1,0 +1,6 @@
+error: this is not a date with a time
+ --> tests/errors/not_a_time.qtl:1:7
+  |
+1 | print(@2026-12-31 25:00)
+  |       ^^^^^^^^^^^^^^^^^
+  = help: write the time in hours and minutes, such as `@2026-12-31 14:30`, or with seconds

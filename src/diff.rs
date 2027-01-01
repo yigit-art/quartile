@@ -2,6 +2,7 @@
 //!
 //! Rows belong together if they have the same key, which is one column or
 //! several. Without a key, whole rows are counted.
+use crate::date;
 use crate::diag::closest;
 use crate::inspect::grouped;
 use crate::table::{Column, Table, cell, grid, value_text};
@@ -179,19 +180,16 @@ fn some(table: &Table, rows: &[usize]) -> String {
     grid(&lines, &table.schema.iter().map(left).collect::<Vec<_>>())
 }
 
-/// Brings two columns to one type: numbers to `float`, anything else to text.
+/// Brings two columns to one type: numbers to `float`, dates to `datetime`, anything else to text.
 fn alike(name: &str, old: (Base, &Column), new: (Base, &Column)) -> Both {
-    let base = match (old.0, new.0) {
-        (a, b) if a == b => a,
-        (Base::Int | Base::Float, Base::Int | Base::Float) => Base::Float,
-        _ => Base::Str,
-    };
+    let base = old.0.common(new.0).unwrap_or(Base::Str);
     let to = |(from, values): (Base, &Column)| {
         let value = |v: &i64| match base {
             _ if from.is_missing(*v) => base.missing(),
             Base::Float if from == Base::Int => (*v as f64).to_bits() as i64,
             // There are two zeros.
             Base::Float => (f64::from_bits(*v as u64) + 0.0).to_bits() as i64,
+            Base::Time if from == Base::Date => *v * date::DAY,
             Base::Str if from != Base::Str => text::intern(&value_text(from, *v)),
             _ => *v,
         };

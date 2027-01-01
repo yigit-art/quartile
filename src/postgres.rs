@@ -62,7 +62,6 @@ pub fn read(address: &str, part: &Part) -> Result<Table, String> {
             for part in parts {
                 for (column, new) in made.iter_mut().zip(part?) {
                     column.values.extend(new.values);
-                    column.times.extend(new.times);
                 }
             }
         }
@@ -225,14 +224,12 @@ enum Kind {
 struct Column {
     kind: Kind,
     values: Vec<i64>,
-    /// Times, until it is clear whether all of them are midnight.
-    times: Vec<Option<String>>,
     texts: Reader,
 }
 
 impl Column {
     fn new(kind: Kind) -> Column {
-        Column { kind, values: Vec::new(), times: Vec::new(), texts: Reader::default() }
+        Column { kind, values: Vec::new(), texts: Reader::default() }
     }
 
     /// Adds a value in PostgreSQL's text form.
@@ -247,10 +244,7 @@ impl Column {
             Kind::Date => date::parse(value).unwrap_or(MISSING),
             Kind::Text if here && value.contains('\\') => self.texts.intern(&plain(value)),
             Kind::Text if here => self.texts.intern(value),
-            Kind::Time => {
-                let time = here.then(|| value.strip_suffix("+00").unwrap_or(value).to_string());
-                return self.times.push(time);
-            }
+            Kind::Time => date::parse_time(value).unwrap_or(MISSING),
             Kind::Bool | Kind::Text => MISSING,
         });
     }
@@ -263,17 +257,15 @@ impl Column {
             Kind::Date => Base::Date,
             Kind::Text => Base::Str,
             Kind::Time => {
-                let day = |t: &String| t.strip_suffix(" 00:00:00").and_then(date::parse);
-                let (base, times) = (Base::Date, self.times.iter());
-                let days = times.map(|t| t.as_ref().map_or(Some(MISSING), day)).collect();
-                if let Some(days) = days {
-                    return (base, days);
+                let there = |v: &&i64| **v != MISSING;
+                match self.values.iter().filter(there).all(|v| v.rem_euclid(date::DAY) == 0) {
+                    true => {
+                        let day = |v| if v == MISSING { v } else { v / date::DAY };
+                        self.values = self.values.into_iter().map(day).collect();
+                        Base::Date
+                    }
+                    false => Base::Time,
                 }
-                for time in &self.times {
-                    let id = time.as_ref().map_or(MISSING, |t| self.texts.intern(t));
-                    self.values.push(id);
-                }
-                Base::Str
             }
         };
         (base, self.values)

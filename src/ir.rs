@@ -54,6 +54,8 @@ pub enum TKind {
     /// A date moved by a number of days.
     MoveDate(Op, Box<TExpr>, Box<TExpr>),
     ToFloat(Box<TExpr>),
+    /// Midnight of a date.
+    ToTime(Box<TExpr>),
     Default(Box<TExpr>, Box<TExpr>),
     IsMissing(Box<TExpr>, bool),
     Call(usize, Vec<TExpr>),

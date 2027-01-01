@@ -262,9 +262,17 @@ impl Interpreter<'_> {
                 let missing = matches!(a.ty, Type::Value(t) if t.maybe) && v == MISSING;
                 raw(if missing { f64::NAN } else { v as f64 })
             }
+            TKind::ToTime(a) => {
+                let v = self.expr(a)?;
+                if v == MISSING { v } else { v * date::DAY }
+            }
             TKind::MoveDate(op, a, b) => {
                 let v = int_op(*op, self.expr(a)?, self.expr(b)?, e.line);
-                if !(date::FIRST..=date::LAST).contains(&v) {
+                let fits = match base(e) {
+                    Base::Time => date::is_time(v),
+                    _ => (date::FIRST..=date::LAST).contains(&v),
+                };
+                if !fits {
                     fail(NO_SUCH_DATE, e.line);
                 }
                 v

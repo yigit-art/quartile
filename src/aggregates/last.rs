@@ -1,11 +1,11 @@
-use super::{Aggregate, Aggregator, Date, Raw, Text, kind};
+use super::{Aggregate, Aggregator, Date, Raw, Text, Time, kind};
 
 pub const AGGREGATES: &[Aggregate] = &[Aggregate {
     name: "last",
     about: "The last value in row order.",
     example: &[2.0, 1.0, 6.0],
     gives: "6.0",
-    kinds: &[kind::<Last<i64>>(), kind::<Last<f64>>(), kind::<Last<Text>>(), kind::<Last<Date>>()],
+    kinds: &[kind::<Last<i64>>(), kind::<Last<f64>>(), kind::<Last<Text>>(), kind::<Last<Date>>(), kind::<Last<Time>>()],
 }];
 
 #[derive(Clone)]

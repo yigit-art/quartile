@@ -13,6 +13,7 @@ and before `|>`.
 | `bool` | `true`, `false` | combined with `and`, `or`, `not` |
 | `str` | `"text"` | joined with `+` |
 | `date` | `@2026-12-31` | a day, without a time |
+| `datetime` | `@2026-12-31 14:30` | a day with a time, down to a microsecond; seconds can follow |
 
 An `int` becomes a `float` where one is needed. Nothing else converts by itself; use `str`, `round`,
 `to_int` and `to_float`.
@@ -22,7 +23,26 @@ divisor. A whole number that outgrows 64 bits, or a division by zero, stops the 
 
 A date plus or minus a whole number is a date that many days away, and a date minus a date is the number of
 days between them. `weekday(day)` and `month_start(day)` help with grouping, and `to_date` reads a text.
-A column of a file holds dates when every value looks like `2026-12-31`.
+A column of a file holds dates when every value looks like `2026-12-31`. `add_months(day, 1)` keeps the day of the month, or takes
+the last one of a shorter month: one month after January 31 is February 28.
+
+Columns with values such as `2026-12-31 14:30`, `2026-12-31T14:30:05.25` or `2026-12-31T14:30:00+03:00` hold times, of the type
+`datetime`:
+
+```
+load "visits.csv"
+    |> where came >= @2026-03-01 and hour(came) < 12
+    |> derive day = to_date(came), waited = minutes_between(came, left)
+    |> group day { visits = count(), waited = mean(waited) }
+    |> show
+```
+
+- A date fits wherever a time does, and means its midnight.
+- `to_date`, `hour_start` and `month_start` make groups by day, hour and month. `hour`, `minute`, `second`, `weekday`, `day`, `month`
+  and `year` give parts of a time.
+- `add_hours`, `add_minutes`, `add_seconds` and `add_months` move a time, and a whole number that is added moves it by days.
+  `hours_between`, `minutes_between` and `seconds_between` measure; one time minus another is the number of days, such as `0.5`.
+- A time has no time zone. Where a file gives one, such as `Z` or `+03:00`, the time is turned into UTC, and the zone is not kept.
 
 Use `in` and `not in` to compare a value with a list, for example
 `city in ["Lima", "Osaka"]` or `day not in [@2026-01-01, @2026-12-31]`.
@@ -90,7 +110,7 @@ In a JSON file, an object inside an object becomes columns with a dot: `` `place
 with one object that holds a single list of objects, such as `{"count": 2, "items": [...]}`, is read as that list. In
 an Excel sheet, the first row that has values holds the names.
 
-Parquet files bring their own types. Dates with a time become a `date` if the time is always midnight, and text
+Parquet files bring their own types. Dates with a time become a `date` if the time is always midnight, and a `datetime`
 otherwise. Lists, groups and times of day cannot be read yet.
 
 A pipeline passes a table through steps. It gives a new table and never changes the old one.
@@ -312,7 +332,7 @@ encrypted, and the server has to show a certificate that your system trusts, or 
 For a server without encryption in a network that you trust, add `?sslmode=disable` to the address.
 
 SQLite does not hold columns to their types, so they get the type that fits every value, as in a CSV file. PostgreSQL brings its types:
-`numeric` becomes `float`, times become text in UTC, or a `date` if all of them are midnight, and types such as `uuid`, `json`
+`numeric` becomes `float`, times become `datetime` in UTC, or a `date` if all of them are midnight, and types such as `uuid`, `json`
 and arrays become text. Columns with binary data cannot be loaded.
 
 To check a script where the database cannot be reached, for example in CI, use a [schema file](#checking-without-the-data).

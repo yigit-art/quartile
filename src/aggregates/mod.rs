@@ -124,6 +124,19 @@ impl Raw for Date {
         self.0
     }
 }
+/// A date with a time, in microseconds since 1970-01-01.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Time(pub i64);
+
+impl Raw for Time {
+    const TY: Ty = TIME;
+    fn read(raw: i64) -> Time {
+        Time(raw)
+    }
+    fn write(self) -> i64 {
+        self.0
+    }
+}
 impl Raw for Option<f64> {
     const TY: Ty = Ty { base: Base::Float, maybe: true };
     fn read(raw: i64) -> Option<f64> {

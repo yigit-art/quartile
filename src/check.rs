@@ -3,6 +3,7 @@ use crate::aggregates::{self, Kind};
 use crate::ast::*;
 use crate::chart::Chart;
 use crate::complete::{MARKER, Offer};
+use crate::date;
 use crate::diag::{Result, Span, closest, err, err_help, line_of};
 use crate::files::{self, Format};
 use crate::functions;
@@ -698,6 +699,14 @@ impl Checker<'_> {
             let ty = Ty { maybe: have.maybe, ..FLOAT };
             return Ok(value(ty, TKind::ToFloat(Box::new(e)), line));
         }
+        if have.base == Base::Date && want.base == Base::Time {
+            let ty = Ty { maybe: have.maybe, ..TIME };
+            let kind = match e.kind {
+                TKind::Const(v) if v != MISSING => TKind::Const(v * date::DAY),
+                _ => TKind::ToTime(Box::new(e)),
+            };
+            return Ok(value(ty, kind, line));
+        }
         err(span, format!("{what} must be {want}, but this is {have}"))
     }
 
@@ -730,6 +739,7 @@ impl Checker<'_> {
             ExprKind::Int(v) => value(INT, TKind::Const(*v), line),
             ExprKind::Float(v) => value(FLOAT, TKind::Const(v.to_bits() as i64), line),
             ExprKind::Date(v) => value(DATE, TKind::Const(*v), line),
+            ExprKind::Time(v) => value(TIME, TKind::Const(*v), line),
             ExprKind::Bool(v) => value(BOOL, TKind::Const(*v as i64), line),
             ExprKind::Str(s) => value(STR, TKind::Const(text::intern(s)), line),
             ExprKind::Missing => TExpr { ty: Type::Missing, kind: TKind::Const(0), line },
@@ -961,15 +971,18 @@ impl Checker<'_> {
                     ExprKind::Bool(_) => BOOL,
                     ExprKind::Str(_) => STR,
                     ExprKind::Date(_) => DATE,
+                    ExprKind::Time(_) => TIME,
                     _ => return err(c.span, "a table can only contain plain values"),
                 };
                 ty = Some(match ty {
                     None => t,
-                    Some(o) if o == t => t,
-                    Some(o) if [o, t].iter().all(|t| [INT, FLOAT].contains(t)) => FLOAT,
-                    Some(o) => {
-                        return err(c.span, format!("`{}` holds {o}, but this is {t}", name.text));
-                    }
+                    Some(o) => match o.base.common(t.base) {
+                        Some(base) => Ty { base, maybe: false },
+                        None => {
+                            let message = format!("`{}` holds {o}, but this is {t}", name.text);
+                            return err(c.span, message);
+                        }
+                    },
                 });
             }
             let ty = Ty { maybe, ..ty.unwrap_or(STR) };
@@ -1001,10 +1014,8 @@ impl Checker<'_> {
     fn unify(&self, a: TExpr, b: TExpr, sa: Span, sb: Span) -> Result<(TExpr, TExpr, Ty)> {
         let ty = match (&a.ty, &b.ty) {
             (Type::Value(x), Type::Value(y)) => {
-                let base = match (x.base, y.base) {
-                    (p, q) if p == q => p,
-                    (Base::Int, Base::Float) | (Base::Float, Base::Int) => Base::Float,
-                    _ => return err(sb, format!("this is {y}, but the other side is {x}")),
+                let Some(base) = x.base.common(y.base) else {
+                    return err(sb, format!("this is {y}, but the other side is {x}"));
                 };
                 Ty { base, maybe: x.maybe || y.maybe }
             }
@@ -1115,6 +1126,37 @@ impl Checker<'_> {
                 let kind = TKind::Arith(op, Box::new(left), Box::new(right));
                 return Ok(value(INT, kind, line));
             }
+            (Some(Base::Time), Some(Base::Int)) if matches!(op, Op::Add | Op::Sub) => {
+                let day = Box::new(value(INT, TKind::Const(date::DAY), line));
+                let days = value(INT, TKind::Arith(Op::Mul, Box::new(right), day), line);
+                let kind = TKind::MoveDate(op, Box::new(left), Box::new(days));
+                return Ok(value(TIME, kind, line));
+            }
+            (Some(Base::Date | Base::Time), Some(Base::Date | Base::Time)) if op == Op::Sub => {
+                let left = Box::new(self.coerce(left, TIME, a.span, "this")?);
+                let right = Box::new(self.coerce(right, TIME, b.span, "this")?);
+                let apart = Box::new(value(INT, TKind::Arith(op, left, right), line));
+                let apart = Box::new(value(FLOAT, TKind::ToFloat(apart), line));
+                let day = (date::DAY as f64).to_bits() as i64;
+                let day = Box::new(value(FLOAT, TKind::Const(day), line));
+                return Ok(value(FLOAT, TKind::Arith(Op::Div, apart, day), line));
+            }
+            (Some(Base::Date | Base::Time), Some(Base::Float))
+                if matches!(op, Op::Add | Op::Sub) =>
+            {
+                return err_help(
+                    b.span,
+                    "only whole days can be added to a date",
+                    "use `add_hours`, `add_minutes` or `add_seconds` for less than a day",
+                );
+            }
+            (Some(Base::Time), Some(Base::Str)) | (Some(Base::Str), Some(Base::Time)) => {
+                return err_help(
+                    a.span.to(b.span),
+                    "a date with a time and a text cannot be used together",
+                    "write the time as `@2026-12-31 14:30`, or turn text into one with `to_datetime`",
+                );
+            }
             (Some(Base::Date), Some(Base::Str)) | (Some(Base::Str), Some(Base::Date)) => {
                 return err_help(
                     a.span.to(b.span),
@@ -1134,7 +1176,7 @@ impl Checker<'_> {
         }
         match ty.base {
             Base::Str if op == Op::Add => return Ok(value(STR, TKind::Arith(op, x, y), line)),
-            Base::Date => {
+            Base::Date | Base::Time => {
                 return err_help(
                     a.span.to(b.span),
                     "this is not something dates can do",
@@ -1396,9 +1438,7 @@ impl Checker<'_> {
             let (params, _) = f.code.signature();
             params.len() == typed.len()
                 && params.iter().zip(&typed).all(|(p, t)| match t.ty {
-                    Type::Value(t) => {
-                        t.base == p.base || !exact && t.base == Base::Int && p.base == Base::Float
-                    }
+                    Type::Value(t) => t.base == p.base || !exact && t.base.fits(p.base),
                     _ => false,
                 })
         };
@@ -2010,7 +2050,7 @@ impl Checker<'_> {
                 format!("make groups first, such as `|> derive large = {n} > 10`"),
             );
         }
-        if !is_group && matches!(ty.base, Base::Str | Base::Date) {
+        if !is_group && matches!(ty.base, Base::Str | Base::Date | Base::Time) {
             return err_help(
                 name.span,
                 format!("`{step}` needs a number, but `{n}` is {ty}"),
@@ -2034,7 +2074,9 @@ impl Checker<'_> {
             return Ok(());
         }
         let n = &name.text;
-        if matches!(ty.base, Base::Str | Base::Bool) || is_first && ty.base == Base::Date {
+        if matches!(ty.base, Base::Str | Base::Bool)
+            || is_first && matches!(ty.base, Base::Date | Base::Time)
+        {
             return err_help(
                 name.span,
                 format!("`{}` needs a number, but `{n}` is {ty}", chart.name()),
@@ -2194,7 +2236,14 @@ impl Checker<'_> {
         let fits = match w.kind {
             Previous | Next | Rank | RowNumber => true,
             Running(Fold::Sum | Fold::Mean) | Moving(Fold::Sum | Fold::Mean) => number,
-            Change | Running(_) | Moving(_) => number || ty.base == Base::Date,
+            Change if ty.base == Base::Time => {
+                return err_help(
+                    arg.span,
+                    "`change` does not work on datetime",
+                    "subtract the time before, such as `hours_between(before, started)` after `before = previous(started)`",
+                );
+            }
+            Change | Running(_) | Moving(_) => number || matches!(ty.base, Base::Date | Base::Time),
         };
         if !fits {
             return err(arg.span, format!("`{name}` does not work on {ty}"));
@@ -2262,6 +2311,7 @@ impl Checker<'_> {
                     match field.ty.base {
                         Base::Str => "\"a\", \"b\"",
                         Base::Date => "@2026-01-01, @2026-02-01",
+                        Base::Time => "@2026-01-01 08:00, @2026-01-01 20:00",
                         _ => "1, 2",
                     }
                 ),

@@ -8,6 +8,8 @@ pub enum Tok {
     Float(f64),
     Str(String),
     Date(i64),
+    /// A date with a time.
+    Time(i64),
     /// A name or keyword. Backquoted names are never keywords.
     Ident(String),
     Quoted(String),
@@ -89,9 +91,33 @@ pub fn lex(src: &str) -> Result<Vec<(Tok, Span)>> {
             while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-') {
                 i += 1;
             }
-            match date::parse(&src[start + 1..i]) {
-                Some(v) => Tok::Date(v),
-                None => {
+            let word = |b: &u8| b.is_ascii_alphanumeric() || *b == b':';
+            let clock = |b: &[u8]| matches!(b, [b' ', h, m, b':', ..] if h.is_ascii_digit() && m.is_ascii_digit());
+            if i == start + 11 && clock(&bytes[i..]) {
+                i += 1;
+            }
+            if i > start + 11 {
+                while bytes.get(i).is_some_and(word)
+                    || bytes.get(i) == Some(&b'.')
+                        && bytes.get(i + 1).is_some_and(u8::is_ascii_digit)
+                {
+                    i += 1;
+                }
+            }
+            let text = &src[start + 1..i];
+            match (date::parse(text), date::parse_time(text)) {
+                (Some(v), _) => Tok::Date(v),
+                (_, Some(v)) => Tok::Time(v),
+                _ if text.len() > 10
+                    && date::parse(text.get(..10).unwrap_or_default()).is_some() =>
+                {
+                    return err_help(
+                        Span { start, end: i },
+                        "this is not a date with a time",
+                        "write the time in hours and minutes, such as `@2026-12-31 14:30`, or with seconds",
+                    );
+                }
+                _ => {
                     return err_help(
                         Span { start, end: i },
                         "this is not a date",

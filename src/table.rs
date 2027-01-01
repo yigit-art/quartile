@@ -35,6 +35,7 @@ pub fn value_text(base: Base, raw: i64) -> String {
         Base::Bool => (raw != 0).to_string(),
         Base::Str => text::get(raw).to_string(),
         Base::Date => crate::date::text(raw),
+        Base::Time => crate::date::time_text(raw),
     }
 }
 
@@ -51,7 +52,7 @@ impl Table {
         let left: Vec<bool> = self
             .schema
             .iter()
-            .map(|f| matches!(f.ty.base, Base::Str | Base::Bool | Base::Date))
+            .map(|f| matches!(f.ty.base, Base::Str | Base::Bool | Base::Date | Base::Time))
             .collect();
         let mut out = grid(&lines, &left);
         if self.rows > shown {
