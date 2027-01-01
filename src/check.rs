@@ -575,6 +575,7 @@ impl Checker<'_> {
                 value(BOOL, TKind::Not(Box::new(self.want(a, BOOL, "`not`")?)), line)
             }
             ExprKind::Bin(op, a, b) => self.bin(*op, a, b, line)?,
+            ExprKind::InList(a, items, not) => self.in_list(a, items, *not, line)?,
             ExprKind::Default(a, b) => {
                 let left = self.expr(a, true)?;
                 let right = self.expr(b, true)?;
@@ -810,9 +811,53 @@ impl Checker<'_> {
                 line,
             ));
         }
-        let compare = matches!(op, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge);
         let left = self.expr(a, true)?;
         let right = self.expr(b, true)?;
+        self.bin_values(op, (left, a), (right, b), line)
+    }
+
+    fn in_list(&mut self, a: &Expr, items: &[Expr], not: bool, line: usize) -> Result<TExpr> {
+        let left = self.expr(a, true)?;
+        match left.ty {
+            Type::Value(ty) if ty.maybe => return self.may_be_missing(&left, a.span),
+            Type::Value(_) => {}
+            Type::Missing => return err(a.span, "`missing` alone does not say which type it is"),
+            _ => return err(a.span, "this does not give a value"),
+        }
+        let slot = self.slots;
+        self.slots += 1;
+        let local = TExpr { ty: left.ty.clone(), kind: TKind::Local(slot), line: left.line };
+        let mut result = None;
+        for b in items {
+            let right = self.expr(b, true)?;
+            let cmp = self.bin_values(Op::Eq, (local.clone(), a), (right, b), line).map_err(
+                |mut e| {
+                    if e.span == a.span.to(b.span) {
+                        e.span = b.span;
+                    }
+                    e
+                },
+            )?;
+            result = Some(match result {
+                None => cmp,
+                Some(prev) => value(BOOL, TKind::Or(Box::new(prev), Box::new(cmp)), line),
+            });
+        }
+        let mut result = result.unwrap_or_else(|| value(BOOL, TKind::Const(0), line));
+        if not {
+            result = value(BOOL, TKind::Not(Box::new(result)), line);
+        }
+        Ok(value(BOOL, TKind::Bind(slot, Box::new(left), Box::new(result)), line))
+    }
+
+    fn bin_values(
+        &self,
+        op: Op,
+        (left, a): (TExpr, &Expr),
+        (right, b): (TExpr, &Expr),
+        line: usize,
+    ) -> Result<TExpr> {
+        let compare = matches!(op, Op::Eq | Op::Ne | Op::Lt | Op::Le | Op::Gt | Op::Ge);
         let sides = [(&left, a, b), (&right, b, a)];
         for (t, e, other) in sides {
             if matches!(t.ty, Type::Missing) && compare {

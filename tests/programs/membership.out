@@ -1,0 +1,46 @@
+city   qty
+──────────
+Lima     1
+Osaka    2
+Lima    -1
+
+city
+─────
+Paris
+
+qty
+───
+  2
+ -1
+
+day
+──────────
+2026-01-02
+2026-01-04
+
+qty
+───
+  2
+ -1
+
+true true true
+false false true
+false true true
+called 2
+true
+called 4
+true
+called 9
+false
+true
+    age
+───────
+missing
+      2
+
+qty
+───
+  2
+ -1
+
+true

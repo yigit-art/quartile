@@ -1,0 +1,3 @@
+load "../data/people.csv"
+    |> where age in [30, 40]
+    |> show

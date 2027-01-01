@@ -37,6 +37,8 @@ pub enum Source {
 pub enum TKind {
     Const(i64),
     Local(usize),
+    /// Evaluate a temporary once, then evaluate the expression that uses it.
+    Bind(usize, Box<TExpr>, Box<TExpr>),
     /// A value from outside a pipeline, passed into its kernels.
     Capture(usize),
     Column(Source),

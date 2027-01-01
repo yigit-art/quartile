@@ -421,6 +421,11 @@ impl Gen<'_, '_> {
             }
             TKind::Const(v) => self.int(*v),
             TKind::Local(slot) => self.b.use_var(self.vars[slot]),
+            TKind::Bind(slot, input, body) => {
+                let v = self.value(input);
+                self.set(*slot, clif(Self::ty_of(input)), v);
+                return self.expr(body);
+            }
             TKind::Capture(i) => {
                 let at = self.row.as_ref().unwrap().captures;
                 self.b.ins().load(clif(ty), fixed(), at, (*i * 8) as i32)

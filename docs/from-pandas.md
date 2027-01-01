@@ -53,10 +53,11 @@ orders |> drop order |> show
 orders |> rename item = product |> show
 ```
 
-Where pandas uses `isin`, compare with each value:
+Where pandas uses `isin`, use `in` (or `not in` to exclude values):
 
 ```quartile
-orders |> where city == "Lima" or city == "Osaka" |> show
+orders |> where city in ["Lima", "Osaka"] |> show
+orders |> where city not in ["Lima", "Osaka"] |> show
 ```
 
 ## Add columns

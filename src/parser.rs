@@ -526,6 +526,18 @@ impl Parser {
         })
     }
 
+    fn membership(&self) -> Option<bool> {
+        if self.is_word("in") {
+            Some(false)
+        } else if self.is_word("not")
+            && matches!(self.toks.get(self.pos + 1), Some((Tok::Ident(s), _)) if s == "in")
+        {
+            Some(true)
+        } else {
+            None
+        }
+    }
+
     /// Levels, loosest first: or, and, not, comparison, ??, + -, * / // %.
     fn binary(&mut self, level: u8) -> Result<Expr> {
         let start = self.span();
@@ -558,6 +570,31 @@ impl Parser {
             let span = left.span.to(self.prev_span());
             return Ok(Expr { kind: ExprKind::IsMissing(Box::new(left), not), span });
         }
+        if level == 3
+            && let Some(not) = self.membership()
+        {
+            let op_span = self.span();
+            self.pos += if not { 2 } else { 1 };
+            self.newlines();
+            self.need("[")?;
+            let mut items = Vec::new();
+            while !self.sym("]") {
+                items.push(self.binary(0)?);
+                if !self.sym(",") {
+                    self.need("]")?;
+                    break;
+                }
+            }
+            if self.op(3).is_some() || self.membership().is_some() {
+                return err_help(
+                    op_span.to(self.span()),
+                    "comparisons cannot be chained",
+                    "join the comparisons with `and`",
+                );
+            }
+            let span = left.span.to(self.prev_span());
+            return Ok(Expr { kind: ExprKind::InList(Box::new(left), items, not), span });
+        }
         while let Some(op) = self.op(level) {
             let op_span = self.span();
             self.pos += 1;
@@ -566,7 +603,7 @@ impl Parser {
             let span = left.span.to(right.span);
             left = Expr { kind: ExprKind::Bin(op, Box::new(left), Box::new(right)), span };
             if level == 3 {
-                if self.op(3).is_some() {
+                if self.op(3).is_some() || self.membership().is_some() {
                     return err_help(
                         op_span.to(self.span()),
                         "comparisons cannot be chained",
