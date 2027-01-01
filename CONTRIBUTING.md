@@ -29,7 +29,7 @@ of two cores, and `finish`. `example` and `gives` are its test, too.
 
 ## Things waiting for someone
 
-Functions: `clamp`, `sign`, `is_digit`, `title`,
+Functions: `clamp`, `sign`, `title`,
 `pad_left`.
 
 Aggregates: `product`, `mode`, `quantile`, `range`, `skewness`.

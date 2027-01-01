@@ -78,6 +78,7 @@ signatures! {
     IntToInt: (a: i64 = INT) -> i64 = INT;
     Int2ToInt: (a: i64 = INT, b: i64 = INT) -> i64 = INT;
     StrToStr: (a: &'static str = STR) -> String = STR;
+    StrToBool: (a: &'static str = STR) -> bool = BOOL;
     StrToInt: (a: &'static str = STR) -> i64 = INT;
     Str2ToBool: (a: &'static str = STR, b: &'static str = STR) -> bool = BOOL;
     Str3ToStr: (a: &'static str = STR, b: &'static str = STR, c: &'static str = STR) -> String = STR;
