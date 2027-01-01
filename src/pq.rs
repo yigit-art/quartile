@@ -510,7 +510,10 @@ impl Writer {
                     (Physical::INT64, Some(LogicalType::timestamp(false, TimeUnit::MICROS)))
                 }
             };
-            let repetition = if f.ty.maybe { Repetition::OPTIONAL } else { Repetition::REQUIRED };
+            let repetition = match can_miss(f.ty) {
+                true => Repetition::OPTIONAL,
+                false => Repetition::REQUIRED,
+            };
             let node = Node::primitive_type_builder(&f.name, physical)
                 .with_logical_type(logical)
                 .with_repetition(repetition);
@@ -538,9 +541,7 @@ impl Writer {
             let mut group = self.file.next_row_group()?;
             for (field, values) in table.schema.iter().zip(&table.columns) {
                 let (base, values) = (field.ty.base, &values[rows.clone()]);
-                let levels: Option<Vec<i16>> = field
-                    .ty
-                    .maybe
+                let levels: Option<Vec<i16>> = can_miss(field.ty)
                     .then(|| values.iter().map(|v| !base.is_missing(*v) as i16).collect());
                 let levels = levels.as_deref();
                 let there = values.iter().copied().filter(|v| !base.is_missing(*v));
@@ -586,6 +587,11 @@ pub fn write(table: &Table, path: &Path) -> Result<(), String> {
     out.add(table)?;
     out.finish()?;
     std::fs::rename(&unfinished, path).map_err(|e| e.to_string())
+}
+
+/// A calculation without an answer gives a missing number, whatever the type says.
+fn can_miss(ty: Ty) -> bool {
+    ty.maybe || ty.base == Base::Float
 }
 
 pub fn unfinished(path: &Path) -> PathBuf {
