@@ -24,9 +24,8 @@ pub enum Event {
     Done(Box<crate::session::After>),
 }
 
-static TO: Mutex<Option<SyncSender<Event>>> = Mutex::new(None);
-/// The number of the cell that runs, or 0.
-static RUNS: AtomicU64 = AtomicU64::new(0);
+/// The number of the cell that runs, and where its events go.
+static TO: Mutex<Option<(u64, SyncSender<Event>)>> = Mutex::new(None);
 /// Set to end the cell at the next good moment. Compiled loops read it.
 pub static STOP: AtomicBool = AtomicBool::new(false);
 
@@ -39,9 +38,9 @@ thread_local! {
 pub fn start(to: SyncSender<Event>) -> u64 {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let id = LAST.fetch_add(1, Relaxed) + 1;
-    *TO.lock().unwrap() = Some(to);
+    let mut now = TO.lock().unwrap();
     STOP.store(false, Relaxed);
-    RUNS.store(id, Relaxed);
+    *now = Some((id, to));
     id
 }
 
@@ -58,10 +57,9 @@ pub fn is_on() -> bool {
 }
 
 pub fn send(event: Event) {
-    let to = TO.lock().unwrap();
     // After an error, other threads of the same cell can still be at work.
-    if OF.get() == RUNS.load(Relaxed)
-        && let Some(to) = to.as_ref()
+    if let Some((id, to)) = TO.lock().unwrap().as_ref()
+        && *id == OF.get()
     {
         let _ = to.send(event);
     }
@@ -87,8 +85,11 @@ pub fn chart(chart: Chart, table: &Table, line: usize) {
 /// Ends the cell. Compiled code is between this function and the start of the
 /// thread, and nothing can unwind through that, so the thread stays as it is.
 pub fn fail(message: &str) -> ! {
-    send(Event::Failed(format!("error: {message}")));
-    *TO.lock().unwrap() = None;
+    // Once the event is sent, the next cell can start, and that one must not lose its channel.
+    let own = TO.lock().unwrap().take_if(|(id, _)| *id == OF.get());
+    if let Some((_, to)) = own {
+        let _ = to.send(Event::Failed(format!("error: {message}")));
+    }
     loop {
         std::thread::park();
     }
