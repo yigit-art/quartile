@@ -45,12 +45,18 @@ struct Parser {
 }
 
 pub fn parse(src: &str) -> Result<Program> {
+    parse_with(src, &[])
+}
+
+/// `known` are functions that are written somewhere else.
+pub fn parse_with(src: &str, known: &[String]) -> Result<Program> {
     let toks = lex(src)?;
     let named = |pair: &[(Tok, Span)]| match (&pair[0].0, &pair[1].0) {
         (Tok::Ident(f), Tok::Ident(name)) if f == "fn" => Some(name.clone()),
         _ => None,
     };
-    let funcs = toks.windows(2).filter_map(named).collect();
+    let own = toks.windows(2).filter_map(named);
+    let funcs = own.chain(known.iter().cloned()).collect();
     let mut p = Parser { toks, pos: 0, funcs };
     let mut program = Program::default();
     loop {
@@ -253,7 +259,9 @@ impl Parser {
         if self.word("table") { Ok(Shape::Table) } else { Ok(Shape::Value(self.ty()?)) }
     }
 
+    /// After the word `fn`.
     fn func(&mut self) -> Result<Func> {
+        let start = self.toks[self.pos - 1].1;
         let name = self.name("a function name")?;
         self.need("(")?;
         let mut params = Vec::new();
@@ -267,7 +275,8 @@ impl Parser {
             }
         }
         let ret = if self.sym("->") { Some(self.shape()?) } else { None };
-        Ok(Func { name, params, ret, body: self.block()? })
+        let body = self.block()?;
+        Ok(Func { span: start.to(self.toks[self.pos - 1].1), name, params, ret, body })
     }
 
     fn block(&mut self) -> Result<Block> {

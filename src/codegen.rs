@@ -1,5 +1,6 @@
 //! Turns the typed program into machine code with Cranelift.
 use crate::ast::Op;
+use crate::cell;
 use crate::date;
 use crate::engine::{KernelFn, is_written};
 use crate::ir::*;
@@ -39,7 +40,8 @@ struct Unit {
     calls: Vec<usize>,
 }
 
-pub fn compile(m: &Module) -> Compiled {
+/// With `stoppable`, loops look at every turn whether someone wants them to end.
+pub fn compile(m: &Module, stoppable: bool) -> Compiled {
     let mut flags = settings::builder();
     flags.set("opt_level", "speed").unwrap();
     flags.set("use_colocated_libcalls", "false").unwrap();
@@ -65,28 +67,36 @@ pub fn compile(m: &Module) -> Compiled {
 
     let mut units: Vec<Unit> = Vec::new();
     for (i, f) in m.funcs.iter().enumerate() {
-        units.push(build(&mut module, &mut builder_ctx, &ids, Some(ids[i].0), None, |g| {
-            if f.on_tables {
-                g.engine = Some(g.params.remove(0));
-            }
-            for (n, (slot, ty)) in f.params.iter().enumerate() {
-                let v = g.params[n];
-                g.set(*slot, clif(*ty), v);
-            }
-            let result = g.block(&f.body);
-            let result: Vec<Value> = match (result, f.ret) {
-                (Some(v), _) => vec![v],
-                (None, Some(ty)) => vec![g.zero(ty)],
-                (None, None) => vec![],
-            };
-            g.b.ins().return_(&result);
-        }));
+        units.push(build(
+            &mut module,
+            &mut builder_ctx,
+            &ids,
+            Some(ids[i].0),
+            None,
+            stoppable,
+            |g| {
+                if f.on_tables {
+                    g.engine = Some(g.params.remove(0));
+                }
+                for (n, (slot, ty)) in f.params.iter().enumerate() {
+                    let v = g.params[n];
+                    g.set(*slot, clif(*ty), v);
+                }
+                let result = g.block(&f.body);
+                let result: Vec<Value> = match (result, f.ret) {
+                    (Some(v), _) => vec![v],
+                    (None, Some(ty)) => vec![g.zero(ty)],
+                    (None, None) => vec![],
+                };
+                g.b.ins().return_(&result);
+            },
+        ));
     }
     let mut tops = Vec::new();
     for body in std::iter::once(&m.main).chain(m.tests.iter().map(|t| &t.1)) {
         let mut sig = module.make_signature();
         sig.params.push(AbiParam::new(types::I64));
-        units.push(build(&mut module, &mut builder_ctx, &ids, None, Some(sig), |g| {
+        units.push(build(&mut module, &mut builder_ctx, &ids, None, Some(sig), stoppable, |g| {
             g.engine = Some(g.params[0]);
             g.block(body);
             g.b.ins().return_(&[]);
@@ -101,9 +111,15 @@ pub fn compile(m: &Module) -> Compiled {
                 let mut sig = module.make_signature();
                 sig.params = vec![AbiParam::new(types::I64); 6];
                 sig.returns = vec![AbiParam::new(types::I64)];
-                units.push(build(&mut module, &mut builder_ctx, &ids, None, Some(sig), |g| {
-                    g.kernel(k)
-                }));
+                units.push(build(
+                    &mut module,
+                    &mut builder_ctx,
+                    &ids,
+                    None,
+                    Some(sig),
+                    stoppable,
+                    |g| g.kernel(k),
+                ));
                 of_plan.push(units.last().unwrap().id);
             }
         }
@@ -187,6 +203,7 @@ fn build(
     ids: &[(FuncId, bool)],
     id: Option<FuncId>,
     sig: Option<Signature>,
+    stoppable: bool,
     body: impl FnOnce(&mut Gen),
 ) -> Unit {
     let id =
@@ -208,6 +225,7 @@ fn build(
         engine: None,
         row: None,
         calls: Vec::new(),
+        stoppable,
     };
     body(&mut g);
     g.b.seal_all_blocks();
@@ -236,6 +254,7 @@ struct Gen<'a, 'b> {
     engine: Option<Value>,
     row: Option<Row>,
     calls: Vec<usize>,
+    stoppable: bool,
 }
 
 /// Memory that is valid and does not change while the function runs.
@@ -301,6 +320,21 @@ impl Gen<'_, '_> {
         self.b.switch_to_block(go);
     }
 
+    fn look_for_stop(&mut self) {
+        if !self.stoppable {
+            return;
+        }
+        let flag = self.int(cell::STOP.as_ptr() as i64);
+        let flag = self.b.ins().load(types::I8, MemFlagsData::trusted(), flag, 0);
+        let (stop, go) = (self.b.create_block(), self.b.create_block());
+        self.b.set_cold_block(stop);
+        self.b.ins().brif(flag, stop, &[], go, &[]);
+        self.b.switch_to_block(stop);
+        self.call_rust(cell::stopped as *const () as usize, &[], None);
+        self.b.ins().jump(go, &[]);
+        self.b.switch_to_block(go);
+    }
+
     fn block(&mut self, block: &TBlock) -> Option<Value> {
         for s in &block.stmts {
             self.stmt(s);
@@ -324,6 +358,14 @@ impl Gen<'_, '_> {
             TStmt::Expr(e) => {
                 self.expr(e);
             }
+            TStmt::Keep(e) => {
+                let mut v = self.value(e);
+                if self.b.func.dfg.value_type(v) == types::F64 {
+                    v = self.bits(v);
+                }
+                let args = [self.engine.unwrap(), v];
+                self.call_rust(runtime::keep as *const () as usize, &args, None);
+            }
             TStmt::While(cond, body) => {
                 let (head, inside, after) =
                     (self.b.create_block(), self.b.create_block(), self.b.create_block());
@@ -332,6 +374,7 @@ impl Gen<'_, '_> {
                 let c = self.value(cond);
                 self.b.ins().brif(c, inside, &[], after, &[]);
                 self.b.switch_to_block(inside);
+                self.look_for_stop();
                 self.loops.push((after, head));
                 self.block(body);
                 self.loops.pop();
@@ -350,6 +393,7 @@ impl Gen<'_, '_> {
                 let c = self.b.ins().icmp(IntCC::SignedLessThan, i, n);
                 self.b.ins().brif(c, inside, &[], after, &[]);
                 self.b.switch_to_block(inside);
+                self.look_for_stop();
                 self.loops.push((after, step));
                 self.block(body);
                 self.loops.pop();

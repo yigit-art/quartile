@@ -195,6 +195,10 @@ impl Interpreter<'_> {
             TStmt::Expr(e) => {
                 self.expr(e)?;
             }
+            TStmt::Keep(e) => {
+                let v = self.expr(e)?;
+                self.engine.as_mut().unwrap().kept.push(v);
+            }
             TStmt::While(cond, body) => {
                 while self.expr(cond)? != 0 {
                     match self.block(body).0 {

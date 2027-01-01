@@ -134,6 +134,8 @@ pub enum Shape {
 
 #[derive(Debug)]
 pub struct Func {
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub span: Span,
     pub name: Name,
     pub params: Vec<(Name, Shape)>,
     pub ret: Option<Shape>,

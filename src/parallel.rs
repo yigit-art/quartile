@@ -34,9 +34,18 @@ pub fn each<I: Send, T: Send>(items: Vec<I>, f: impl Fn(I) -> T + Sync) -> Vec<T
     if items.len() == 1 {
         return items.into_iter().map(f).collect();
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let of = crate::cell::current();
     let f = &f;
     std::thread::scope(|scope| {
-        let threads: Vec<_> = items.into_iter().map(|i| scope.spawn(move || f(i))).collect();
+        let work = |i: I| {
+            scope.spawn(move || {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::cell::enter(of);
+                f(i)
+            })
+        };
+        let threads: Vec<_> = items.into_iter().map(work).collect();
         threads.into_iter().map(|t| t.join().unwrap()).collect()
     })
 }

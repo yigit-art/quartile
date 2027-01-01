@@ -70,6 +70,11 @@ pub extern "C" fn run_plan(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub extern "C" fn keep(engine: &mut Engine, raw: i64) {
+    engine.kept.push(raw);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub extern "C" fn assert_failed(engine: &mut Engine, line: i64) {
     engine.failed_assert = Some(line as usize);
 }

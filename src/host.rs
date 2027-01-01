@@ -5,11 +5,15 @@ pub use inner::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod inner {
+    use crate::cell;
     use std::io::{Result, Write};
     use std::path::Path;
     use std::time::Instant;
 
     pub fn print(s: &str) {
+        if cell::is_on() {
+            return cell::print(s);
+        }
         match std::io::stdout().write_all(s.as_bytes()) {
             // The reader, such as `head`, has seen enough. The script may
             // still have files to save.
@@ -21,11 +25,17 @@ mod inner {
 
     /// Prints something that is not a result, such as an error.
     pub fn note(s: &str) {
+        if cell::is_on() {
+            return cell::print(s);
+        }
         eprint!("{s}");
     }
 
     /// Ends the program because of an error in the data or the script.
     pub fn stop(message: &str) -> ! {
+        if cell::is_on() {
+            cell::fail(message);
+        }
         let _ = std::io::stdout().flush();
         eprintln!("error: {message}");
         std::process::exit(1)

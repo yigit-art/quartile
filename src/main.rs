@@ -25,6 +25,7 @@ Quartile, a compiled language for data
                                 ends with 1 if something did, and with 2 if it cannot tell
   quartile functions            list the built-in functions, aggregates and window functions
   quartile new NAME             make a folder with an example to start from
+  quartile jupyter              add Quartile to Jupyter, for notebooks
   quartile complete FILE        for editors: reads the script up to the cursor from the input,
                                 and prints what can be written there, as JSON
   quartile version              print the version
@@ -203,6 +204,27 @@ fn main() -> ExitCode {
             say!("{}", quartile::complete(&src, dir));
             ExitCode::SUCCESS
         }
+        ["jupyter"] => match quartile::jupyter::install(&program) {
+            Ok(dir) => {
+                say!(
+                    "Jupyter now has Quartile, see {}\nStart Jupyter and choose Quartile for a new notebook.",
+                    dir.display()
+                );
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("error: cannot tell Jupyter about Quartile: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        // Jupyter starts this.
+        ["jupyter", connection] => match quartile::jupyter::serve(Path::new(connection)) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        },
         ["new", name] => new(name),
         ["version" | "--version" | "-V"] => {
             say!("quartile {}", env!("CARGO_PKG_VERSION"));

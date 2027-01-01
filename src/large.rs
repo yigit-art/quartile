@@ -101,6 +101,8 @@ impl<'a> Batches<'a> {
     }
 
     fn next(&mut self) -> Result<Option<&str>, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::cell::check();
         self.buffer.drain(..self.used);
         self.used = 0;
         loop {

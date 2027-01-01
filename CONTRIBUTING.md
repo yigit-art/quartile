@@ -65,6 +65,7 @@ cargo fmt && cargo clippy --all-targets
 | `window.rs`, `pivot.rs` | `window`; `pivot` and `unpivot` |
 | `stats.rs` | `correlate`, `regress` and `compare` |
 | `complete.rs` | suggestions for editors |
+| `jupyter.rs`, `session.rs`, `cell.rs` | notebooks: the messages, what stays between cells, and a cell while it runs; `python tests/jupyter.py` checks them |
 | `page.rs`, `schema.rs` | `quartile report`; `quartile schema` and `--schema` |
 | `inspect.rs`, `hints.rs` | `quartile inspect`; help for habits from other languages |
 | `web.rs`, `database.rs`, `postgres.rs` | files at web addresses; SQLite, and what databases share; PostgreSQL |

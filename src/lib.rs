@@ -2,6 +2,8 @@
 
 pub mod aggregates;
 mod ast;
+#[cfg(not(target_arch = "wasm32"))]
+mod cell;
 mod cells;
 mod chart;
 mod check;
@@ -27,6 +29,8 @@ pub mod host;
 mod inspect;
 mod interpret;
 mod json;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod jupyter;
 mod keys;
 // The interpreter does not need everything the compiler does.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -45,6 +49,8 @@ mod pq;
 mod runtime;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod schema;
+#[cfg(not(target_arch = "wasm32"))]
+mod session;
 mod sort;
 mod stats;
 mod table;
@@ -209,7 +215,7 @@ pub fn describe(file: &str, src: &str, dir: &Path) -> Option<String> {
 pub fn complete(src: &str, dir: &Path) -> String {
     #[cfg(not(target_arch = "wasm32"))]
     web::ANY_COPY.store(true, std::sync::atomic::Ordering::Relaxed);
-    complete::complete(src, dir)
+    complete::complete(src, dir, &[])
 }
 
 /// Checks a script and runs it or its tests. `dir` is where its files are.
@@ -245,7 +251,7 @@ pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     let compiled = (!options.interpret).then(|| {
         let clock = host::Clock::start();
-        let compiled = codegen::compile(&module);
+        let compiled = codegen::compile(&module, false);
         if options.trace {
             host::note(&format!("compiled to machine code{}\n", clock.text()));
         }
@@ -264,6 +270,7 @@ pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
         tables: Vec::new(),
         trace: options.trace,
         failed_assert: None,
+        kept: Vec::new(),
     };
     // `test` is the number of a test, or `None` for the script itself.
     let mut start = |test: Option<usize>| {

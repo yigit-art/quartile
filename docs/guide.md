@@ -394,6 +394,31 @@ An editor can ask what fits at a place in a script: `quartile complete report.qt
 standard input, and prints the steps, functions and columns that can stand there as JSON. The
 [VS Code extension](../editors/vscode) uses it.
 
+## Notebooks
+
+```sh
+pip install jupyterlab      # if you do not have Jupyter yet
+quartile jupyter            # adds Quartile to it
+jupyter lab
+```
+
+Then choose Quartile for a new notebook. No Python runs behind it: the cells go to Quartile itself.
+
+![A notebook with a table, a chart and the columns that can come next](jupyter.png)
+
+- A cell knows the variables, tables and functions of the cells that ran before it. Every cell is checked against the real
+  data before it runs, like a script.
+- If a cell ends with a value or a table, it is shown. Charts without `to` appear below the cell.
+- A cell that fails changes nothing: all variables are as they were before it.
+- `let` can use a name again, also with another type, and a function can be written anew. Earlier functions use the new
+  one from then on.
+- Tests in a cell run right away.
+- <kbd>Tab</kbd> suggests steps, functions and the columns at that place. <kbd>Shift</kbd> + <kbd>Tab</kbd> on a name says what it is.
+- The stop button ends a cell, at the latest after the step it is at.
+
+Files are looked for next to the notebook. After moving the program of Quartile, run `quartile jupyter` again;
+`jupyter kernelspec remove quartile` takes it out of Jupyter.
+
 ## Programs that run without Quartile
 
 ```sh

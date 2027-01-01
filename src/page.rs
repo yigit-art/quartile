@@ -42,16 +42,21 @@ pub fn chart(svg: &str) {
 }
 
 pub fn table(table: &Table) {
+    add(table_html(table, ROWS, " class=\"n\"", ""));
+}
+
+/// The first rows as HTML. Cells get an attribute for numbers or for anything else.
+pub fn table_html(table: &Table, most: usize, number: &str, other: &str) -> String {
     let side = |f: &Field| match f.ty.base {
-        Base::Int | Base::Float => " class=\"n\"",
-        _ => "",
+        Base::Int | Base::Float => number.to_string(),
+        _ => other.to_string(),
     };
     let mut html = String::from("<div class=\"table\"><table>\n<thead><tr>");
     for f in table.schema.iter() {
         html += &format!("<th{}>{}</th>", side(f), escape(&f.name));
     }
     html += "</tr></thead>\n<tbody>\n";
-    let shown = table.columns.first().map_or(0, |c| c.len()).min(ROWS);
+    let shown = table.columns.first().map_or(0, |c| c.len()).min(most);
     for row in 0..shown {
         html += "<tr>";
         for (f, c) in table.schema.iter().zip(&table.columns) {
@@ -68,7 +73,7 @@ pub fn table(table: &Table) {
         0 => {}
         more => html += &format!("<p class=\"more\">… {more} more rows</p>\n"),
     }
-    add(html);
+    html
 }
 
 fn add(html: String) {

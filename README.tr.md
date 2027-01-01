@@ -55,6 +55,7 @@ quartile run main.qtl
 - **Kendi adımların.** Bir fonksiyon tablo alıp tablo verebilir ve diğer adımlar gibi kullanılır.
 - **Kurulum istemeyen programlar.** `quartile build rapor.qtl`, Quartile kurulu olmayan bilgisayarda da çalışan tek
   bir dosya üretir.
+- **Not defterleri.** `quartile jupyter` onu Jupyter'e ekler; tablolar, grafikler ve öneriler [not defterinde](docs/guide.md#notebooks) çıkar.
 - **Python ile çalışır.** [`quartile.run(script, orders=df)`](python/README.md) pandas ve Polars tablolarını alır ve
   sonucu yine tablo olarak verir.
 - **Birikimli toplam ve özet tablolar.** `window` her satıra hareketli ortalama, sıra numarası ya da önceki satırı ekler;

@@ -77,11 +77,19 @@ pub struct TBlock {
 pub enum TStmt {
     Set(usize, TExpr),
     While(TExpr, TBlock),
-    For { var: usize, limit: usize, from: TExpr, to: TExpr, body: TBlock },
+    For {
+        var: usize,
+        limit: usize,
+        from: TExpr,
+        to: TExpr,
+        body: TBlock,
+    },
     Break,
     Continue,
     Return(Option<TExpr>),
     Assert(TExpr, usize),
+    /// Hands a value to the next cell of a notebook.
+    Keep(TExpr),
     Expr(TExpr),
 }
 
@@ -183,4 +191,6 @@ pub struct Module {
     /// `pivot` looked up.
     pub loads: Vec<Load>,
     pub values: HashMap<(usize, usize), Vec<i64>>,
+    /// The variables that `Keep` hands on, in this order.
+    pub kept: Vec<(String, bool, Type)>,
 }

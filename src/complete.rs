@@ -4,7 +4,7 @@
 //! its data like any other. Where the compiler meets the marker, it knows
 //! which columns there are.
 use crate::ast::Program;
-use crate::check;
+use crate::check::{self, Given};
 use crate::files;
 use crate::json::quote;
 use crate::large;
@@ -121,12 +121,12 @@ fn place(src: &str) -> Place {
 
 /// Everything that fits at the end of `src`, as JSON. `replace` is the number
 /// of characters before the end that belong to the word being written.
-pub fn complete(src: &str, dir: &Path) -> String {
+pub fn complete(src: &str, dir: &Path, given: &[Given]) -> String {
     let (start, offers) = match place(src) {
         Place::Comment => (src.len(), Vec::new()),
-        Place::Text(start) => (start, in_text(&src[..start], dir)),
+        Place::Text(start) => (start, in_text(&src[..start], dir, given)),
         Place::Quoted(start) => {
-            let mut offers = in_code(&src[..start], dir).0;
+            let mut offers = in_code(&src[..start], dir, given).0;
             offers.retain(|o| o.kind == "column");
             (start, offers)
         }
@@ -135,7 +135,7 @@ pub fn complete(src: &str, dir: &Path) -> String {
             let start = src.trim_end_matches(word).len();
             // A number is not the start of a name.
             let number = src[start..].starts_with(|c: char| c.is_numeric());
-            (start, if number { Vec::new() } else { in_code(&src[..start], dir).0 })
+            (start, if number { Vec::new() } else { in_code(&src[..start], dir, given).0 })
         }
     };
     let items: Vec<String> = offers
@@ -157,7 +157,7 @@ pub fn complete(src: &str, dir: &Path) -> String {
 type Offers = (Vec<Offer>, Vec<Arc<Table>>);
 
 /// `before` ends where a new word starts.
-fn in_code(before: &str, dir: &Path) -> Offers {
+fn in_code(before: &str, dir: &Path, given: &[Given]) -> Offers {
     let none = (Vec::new(), Vec::new());
     let Ok(toks) = lex(before) else { return none };
     let toks: Vec<&Tok> = toks.iter().map(|t| &t.0).filter(|t| **t != Tok::Eof).collect();
@@ -214,14 +214,14 @@ fn in_code(before: &str, dir: &Path) -> Offers {
     for end in ENDS {
         let script = format!("{before}{MARKER}{end}{close}");
         if let Ok(program) = parser::parse(&script) {
-            return offers(&program, &script, dir);
+            return offers(&program, &script, dir, given);
         }
     }
     none
 }
 
-fn offers(program: &Program, script: &str, dir: &Path) -> Offers {
-    let (mut offers, tables) = check::offers(program, script, dir);
+fn offers(program: &Program, script: &str, dir: &Path, given: &[Given]) -> Offers {
+    let (mut offers, tables) = check::offers(program, script, dir, given);
     for o in offers.iter_mut().filter(|o| o.about.is_empty()) {
         let Some((table, column)) = o.origin else { continue };
         let table = &tables[table];
@@ -242,7 +242,7 @@ fn offers(program: &Program, script: &str, dir: &Path) -> Offers {
 
 /// In a text, files after `load` and the values of a column that it is
 /// compared with.
-fn in_text(before: &str, dir: &Path) -> Vec<Offer> {
+fn in_text(before: &str, dir: &Path, given: &[Given]) -> Vec<Offer> {
     let Ok(toks) = lex(before) else { return Vec::new() };
     let toks: Vec<_> =
         toks.into_iter().filter(|t| !matches!(t.0, Tok::Eof | Tok::Newline)).collect();
@@ -274,7 +274,7 @@ fn in_text(before: &str, dir: &Path) -> Vec<Offer> {
         _ => return Vec::new(),
     };
     let (Tok::Ident(name) | Tok::Quoted(name), span) = &toks[column] else { return Vec::new() };
-    let (offers, tables) = in_code(&before[..span.start], dir);
+    let (offers, tables) = in_code(&before[..span.start], dir, given);
     let origin = offers.iter().find(|o| o.kind == "column" && o.name == *name);
     let Some((table, column)) = origin.and_then(|o| o.origin) else { return Vec::new() };
     let table = &tables[table];
@@ -334,7 +334,7 @@ mod tests {
     /// The names that are offered at the end of a script in `tests/data`.
     fn at(script: &str) -> Vec<String> {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
-        let all = complete(script, &dir);
+        let all = complete(script, &dir, &[]);
         let names = all.split("{\"name\": ").skip(1);
         names.map(|n| n.split(", \"kind\"").next().unwrap().trim_matches('"').into()).collect()
     }

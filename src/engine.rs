@@ -1,6 +1,8 @@
 //! Runs the steps of a pipeline. Row-by-row work happens in compiled kernels;
 //! this file splits it between cores and does the whole-table steps.
 use crate::ast::JoinKind;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::cell;
 use crate::host::{self, Clock, stop};
 use crate::interpret;
 use crate::ir::*;
@@ -30,10 +32,16 @@ pub struct Engine {
     pub tables: Vec<Arc<Table>>,
     pub trace: bool,
     pub failed_assert: Option<usize>,
+    /// What a cell of a notebook hands on.
+    pub kept: Vec<i64>,
 }
 
 /// Shows a table on the terminal or on the page that is being made.
 pub fn show(table: &Table) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if cell::is_on() {
+        return cell::table(table);
+    }
     if page::is_on() {
         page::table(table);
     } else {
@@ -106,6 +114,8 @@ impl Engine {
         // How many rows the last sort got.
         let mut sorted = 0;
         for (at, step) in plan_ref.steps.iter().enumerate().skip(done) {
+            #[cfg(not(target_arch = "wasm32"))]
+            cell::check();
             let started = Clock::start();
             let before = match step {
                 PlanStep::Take { .. } => table.rows.max(std::mem::take(&mut sorted)),
@@ -189,6 +199,11 @@ impl Engine {
                     Arc::new(t)
                 }
                 PlanStep::Chart(chart, file) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if file.is_none() && cell::is_on() {
+                        cell::chart(*chart, &table, plan_ref.line);
+                        continue;
+                    }
                     let on_page = file.is_none() && page::is_on();
                     let drawn = chart.draw(&table, file.is_some() || on_page).unwrap_or_else(|e| {
                         stop(&format!("`{}` on line {} {e}", chart.name(), plan_ref.line))

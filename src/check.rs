@@ -80,6 +80,9 @@ struct Checker<'a> {
     loads: Vec<Load>,
     /// The values of columns that `pivot` looked up, by table and column.
     values: HashMap<(usize, usize), Vec<i64>>,
+    /// Set for a cell of a notebook.
+    given: Option<&'a [Given]>,
+    kept: Vec<(String, bool, Type)>,
 }
 
 /// A function on tables, checked for tables with these columns.
@@ -128,10 +131,39 @@ pub fn check(
     c.check(program)
 }
 
+/// A variable from an earlier cell of a notebook.
+#[derive(Clone)]
+pub struct Given {
+    pub name: String,
+    pub mutable: bool,
+    pub value: GivenValue,
+}
+
+#[derive(Clone)]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub enum GivenValue {
+    Plain(Ty, i64),
+    Table(Arc<Table>),
+}
+
+/// Checks a cell of a notebook, which goes on with the variables of earlier cells.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub fn cell(program: &Program, src: &str, dir: &Path, given: &[Given]) -> Result<Module> {
+    let mut c = Checker::new(program, src, dir)?;
+    c.given = Some(given);
+    c.check(program)
+}
+
 /// What can stand where the marker is, and the tables that were read.
-pub fn offers(program: &Program, src: &str, dir: &Path) -> (Vec<Offer>, Vec<Arc<Table>>) {
+pub fn offers(
+    program: &Program,
+    src: &str,
+    dir: &Path,
+    given: &[Given],
+) -> (Vec<Offer>, Vec<Arc<Table>>) {
     let Ok(mut c) = Checker::new(program, src, dir) else { return Default::default() };
     c.offers = Some(Vec::new());
+    c.given = Some(given);
     // Nearly always stops with an error at the marker.
     let _ = c.check(program);
     (c.offers.unwrap(), c.tables)
@@ -181,6 +213,8 @@ impl<'a> Checker<'a> {
             expected: None,
             loads: Vec::new(),
             values: HashMap::new(),
+            given: None,
+            kept: Vec::new(),
         })
     }
 
@@ -198,7 +232,10 @@ impl<'a> Checker<'a> {
             c.done.push(func);
         }
         c.current = None;
-        let main = c.top(&program.main)?;
+        let main = match c.given {
+            Some(given) => c.cell(&program.main, given)?,
+            None => c.top(&program.main)?,
+        };
         c.in_test = true;
         let mut tests = Vec::new();
         for (name, body) in &program.tests {
@@ -208,7 +245,8 @@ impl<'a> Checker<'a> {
         let (funcs, plans) = (std::mem::take(&mut c.done), std::mem::take(&mut c.plans));
         let (tables, loads) = (std::mem::take(&mut c.tables), std::mem::take(&mut c.loads));
         let values = std::mem::take(&mut c.values);
-        Ok(Module { funcs, main, tests, plans, tables, loads, values })
+        let kept = std::mem::take(&mut c.kept);
+        Ok(Module { funcs, main, tests, plans, tables, loads, values, kept })
     }
 }
 
@@ -251,6 +289,54 @@ impl Checker<'_> {
         self.scopes.clear();
         self.slots = 0;
         self.block(body, false)
+    }
+
+    /// Like `top`, but between the variables of earlier cells and those for
+    /// later ones, and with the last value shown.
+    fn cell(&mut self, body: &Block, given: &[Given]) -> Result<TBlock> {
+        self.scopes = vec![HashMap::new()];
+        self.slots = 0;
+        let mut out = TBlock { stmts: Vec::new(), tail: None, ty: Type::Unit };
+        for g in given {
+            let e = match &g.value {
+                GivenValue::Plain(ty, raw) => value(*ty, TKind::Const(*raw), 0),
+                GivenValue::Table(table) => {
+                    self.tables.push(table.clone());
+                    self.const_table(self.tables.len() - 1, 0)
+                }
+            };
+            let name = Name { text: g.name.clone(), span: Span::default() };
+            let slot = self.declare(&name, e.ty.clone(), g.mutable);
+            out.stmts.push(TStmt::Set(slot, e));
+        }
+        self.scopes.push(HashMap::new());
+        self.stmts(body, true, &mut out)?;
+        if let Some(tail) = out.tail.take() {
+            let (ty, line) = (tail.ty.clone(), tail.line);
+            let kind = match ty {
+                Type::Table(_) => {
+                    self.plans.push(Plan { steps: vec![PlanStep::Show], line, unused: true });
+                    TKind::Run { plan: self.plans.len() - 1, source: tail, captures: Vec::new() }
+                }
+                Type::Missing => {
+                    let span = body.last().unwrap().span;
+                    return err(span, "`missing` alone does not say which type it is");
+                }
+                _ => TKind::Print(vec![*tail]),
+            };
+            out.stmts.push(TStmt::Expr(TExpr { ty, kind, line }));
+        }
+        let mut vars = self.scopes.remove(0);
+        vars.extend(self.scopes.remove(0));
+        let mut vars: Vec<_> = vars.into_iter().collect();
+        vars.sort_by_key(|(_, var)| var.slot);
+        for (name, var) in vars {
+            let e = TExpr { ty: var.ty.clone(), kind: TKind::Local(var.slot), line: 0 };
+            out.stmts.push(TStmt::Keep(e));
+            self.kept.push((name, var.mutable, var.ty));
+        }
+        out.ty = Type::Unit;
+        Ok(out)
     }
 
     /// Checks a function; `tables` has the columns of its tables. Also gives
@@ -387,6 +473,12 @@ impl Checker<'_> {
     fn block(&mut self, body: &Block, wants: bool) -> Result<TBlock> {
         self.scopes.push(HashMap::new());
         let mut out = TBlock { stmts: Vec::new(), tail: None, ty: Type::Unit };
+        self.stmts(body, wants, &mut out)?;
+        self.scopes.pop();
+        Ok(out)
+    }
+
+    fn stmts(&mut self, body: &Block, wants: bool, out: &mut TBlock) -> Result<()> {
         for (i, s) in body.iter().enumerate() {
             if matches!(out.ty, Type::Never) {
                 return err(s.span, "this line can never run");
@@ -407,8 +499,7 @@ impl Checker<'_> {
                 }
             }
         }
-        self.scopes.pop();
-        Ok(out)
+        Ok(())
     }
 
     fn in_kernel(&self) -> bool {

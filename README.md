@@ -81,6 +81,7 @@ Osaka          2     45.1    22.55
   file, scripts are checked and tested without the data, and a run stops if the data has changed.
 - **Steps of your own.** A function can take a table and give one back, and is then used like any other step.
 - **Programs without an installation.** `quartile build report.qtl` makes one file that runs on a computer without Quartile.
+- **Notebooks.** `quartile jupyter` adds it to Jupyter, with [tables, charts and suggestions](docs/guide.md#notebooks).
 - **It works with Python.** [`quartile.run(script, orders=df)`](python/README.md) takes pandas and Polars tables and gives
   one back.
 - **Charts, too.** `bars`, `histogram` and `plot` draw in the terminal, or write an SVG image.

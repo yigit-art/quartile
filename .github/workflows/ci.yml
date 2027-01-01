@@ -30,6 +30,11 @@ jobs:
         env:
           QUARTILE_POSTGRES: postgres://tester@localhost/postgres
           PGPASSWORD: tester
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install jupyter_kernel_test
+      - run: python tests/jupyter.py
 
   pandas:
     runs-on: ubuntu-latest
