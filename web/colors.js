@@ -1,6 +1,6 @@
 // Colors for scripts and errors, for the playground and the tutorial.
 
-const words = "let|mut|fn|if|else|while|for|in|return|break|continue|true|false|missing|and|or|not|is|load|sheet|query|table|test|assert|where|derive|select|drop|rename|sort|take|group|summarize|compute|window|pivot|unpivot|correlate|regress|compare|bars|histogram|plot|by|to|join|left_join|on|show|save";
+const words = "let|mut|fn|if|else|while|for|in|return|break|continue|true|false|missing|and|or|not|is|load|sheet|query|table|test|assert|where|derive|select|drop|rename|sort|distinct|take|group|summarize|compute|window|pivot|unpivot|correlate|regress|compare|bars|histogram|plot|by|to|join|left_join|on|show|save";
 const syntax = new RegExp(`(?<c>#.*)|(?<s>"(?:\\\\.|[^"\\\\\\n])*"?)|(?<q>\`[^\`\\n]*\`?)|(?<n>@[\\w-]+(?:(?: \\d\\d)?:\\d\\d(?::\\d\\d(?:\\.\\d+)?)?)?|\\b\\d[\\d_]*(?:\\.\\d+)?(?:e[+-]?\\d+)?)|(?<k>\\b(?:${words})\\b)`, "g");
 
 function span(kind, text) {

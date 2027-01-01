@@ -68,6 +68,11 @@ pub const STEPS: &[(&str, &str, &str)] = &[
     ("drop", "drop a", "Removes columns, or with `drop missing a` the rows without a value."),
     ("rename", "rename new = old", "Gives columns another name."),
     ("sort", "sort -price, city", "Sorts the rows; `-` is largest first."),
+    (
+        "distinct",
+        "distinct city",
+        "Keeps the first row for each value, or of equal rows if no column is named.",
+    ),
     ("take", "take 10", "Keeps the first rows."),
     ("correlate", "correlate price, size", "How strongly columns go together."),
     ("regress", "regress price on size", "A linear model of one column by others."),

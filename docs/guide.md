@@ -123,6 +123,7 @@ A pipeline passes a table through steps. It gives a new table and never changes 
 | `drop missing a, b` | removes the rows where one of these is missing |
 | `rename new = old` | |
 | `sort -paid, city` | `-` is largest first; missing values come last |
+| `distinct city` | the first row for each city; `distinct` alone leaves out rows that are exact copies of an earlier one |
 | `take 10` | the first rows |
 | `group city { n = count(), total = sum(paid) }` | one row for each city |
 | `summarize { n = count() }` | one row for the whole table |
@@ -378,6 +379,42 @@ lists what looks wrong: rows that are exact copies, identifiers that repeat, num
 numbers or dates that are read as text because of a few odd values, words like `unknown` that stand for a
 missing value, spaces around values, and different spellings of one thing. A finding is a reason to look,
 not a verdict. It reads the file and changes nothing.
+
+## Cleaning a file
+
+`quartile fix people.csv` turns what `inspect` finds into a script, `people_clean.qtl`:
+
+```
+load "people.csv"
+
+    # `city` spells the same thing in several ways: "Lima" (41), "LIMA" (2).
+    |> derive city = if city in ["LIMA"] { "Lima" } else { city }
+
+    # `joined` looks like dates that are not written as year-month-day, such as "31/12/2026" in row 1.
+    |> derive joined = to_date(slice(joined, 6, 4) + "-" + slice(joined, 3, 2) + "-" + slice(joined, 0, 2))
+
+    # The rest needs your decision, because rows, columns or values could get lost. Remove the `#`
+    # in front of a step to use it.
+
+    # 2 rows are exact copies of an earlier one, such as row 13 of row 12.
+    # |> distinct
+
+    |> save "people_clean.csv"
+```
+
+Read it, change what does not fit, and run it. Steps that only change how a value is written are switched on: spaces around
+it, several spellings of one thing, and numbers and dates that are written as text, also with a currency, as in `$1,200.50`, or the
+European way, as in `1.200,50`. A step that would lose something, or that is not clear, such as whether `01/02/2026` is in January
+or February, is a comment until you decide.
+
+The file itself never changes, and the script can run again on a newer one. An existing script is not overwritten;
+`--out` gives the new one another name.
+
+## Running again after each change
+
+`quartile run report.qtl --watch` runs the script, and again whenever the script or one of its data files is saved. Keep it open
+next to your editor. It works with `check`, `test` and `report` as well, and Ctrl+C stops it. Files at web addresses and databases on a
+server are not watched.
 
 ## What changed between two files
 

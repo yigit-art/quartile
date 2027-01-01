@@ -53,6 +53,8 @@ orders |> drop order |> show
 orders |> rename item = product |> show
 ```
 
+`orders.drop_duplicates()` is `orders |> distinct`, and `drop_duplicates("city")` is `orders |> distinct city`.
+
 Where pandas uses `isin`, use `in` (or `not in` to exclude values):
 
 ```quartile

@@ -1,0 +1,30 @@
+tests/inspect/written.csv: 6 rows, 9 columns
+
+column      type    missing  distinct  lowest       middle  highest
+────────────────────────────────────────────────────────────────────────────
+id          int           0         6  1            4       6
+total       str           0         6  -                    3,00
+day         str           0         6   16/03/2026          31/12/2026
+share       str           0         5  -                    9%
+price       str           0         5  $1                   €7
+unit price  str           0         5   5,500               6,500
+amount      str           0         6  1 000 000            75
+city        str   2 (33.3%)         4   Osaka               lima
+when        str           0         6  -                    2026-01-06 10:00
+
+Worth a look (rows are counted without the header):
+  • `total` has 1 value that may stand for a missing one, such as "-" in row 4.
+  • `total` looks like numbers that are written as text, such as "1.234,50" in row 1.
+  • `day` looks like dates that are not written as year-month-day, such as "31/12/2026" in row 1.
+  • `share` has 1 value that may stand for a missing one, such as "-" in row 4.
+  • `share` looks like numbers that are written as text, such as "12%" in row 1.
+  • `price` looks like numbers that are written as text, such as "$5" in row 1.
+  • `unit price` looks like numbers that are written as text, such as "1,200" in row 1.
+  • `amount` looks like numbers that are written as text, such as "1 200" in row 1.
+  • `city` is missing in 2 of 6 rows, first in row 4.
+  • `city` has 1 value with spaces around it, such as " Osaka" in row 5; `trim` removes them.
+  • `city` spells the same thing in several ways: "LIMA" (1), "Lima" (1), "lima" (1).
+  • `when` has 1 value that may stand for a missing one, such as "-" in row 3.
+  • `when` is read as text although 5 of 6 values are dates with a time; one that is not is "-" in row 3.
+
+`quartile fix` writes a script that cleans this.

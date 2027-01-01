@@ -18,6 +18,7 @@ pub const STEPS: &[&str] = &[
     "drop",
     "rename",
     "sort",
+    "distinct",
     "take",
     "correlate",
     "regress",
@@ -430,6 +431,10 @@ impl Parser {
                 let descending = p.sym("-");
                 Ok((p.name("a column name")?, descending))
             })?),
+            "distinct" => StepKind::Distinct(match self.peek() {
+                Tok::Ident(_) | Tok::Quoted(_) => self.names("a column name")?,
+                _ => Vec::new(),
+            }),
             "take" => StepKind::Take(self.binary(0)?),
             "group" => {
                 let keys = self.names("a column name")?;

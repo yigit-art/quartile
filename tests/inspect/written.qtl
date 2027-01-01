@@ -1,0 +1,43 @@
+# Cleans written.csv. Made by `quartile fix`: read it, and change what does not fit.
+# The file stays as it is, and the result goes to written_clean.csv.
+
+load "written.csv"
+
+    # `city` has 1 value with spaces around it, such as " Osaka" in row 5; `trim` removes them.
+    |> derive city = if trim(city ?? "") == "" { missing } else { trim(city ?? "") }
+
+    # `city` spells the same thing in several ways: "LIMA" (1), "Lima" (1), "lima" (1).
+    |> derive city = if (city ?? "") in ["LIMA", "lima"] { "Lima" } else { city }
+
+    # `total` looks like numbers that are written as text, such as "1.234,50" in row 1.
+    |> derive total = to_float(replace(replace(total, ".", ""), ",", "."))
+
+    # `day` looks like dates that are not written as year-month-day, such as "31/12/2026" in row 1.
+    |> derive day = to_date(slice(trim(day), 6, 4) + "-" + slice(trim(day), 3, 2) + "-" + slice(trim(day), 0, 2))
+
+    # `share` looks like numbers that are written as text, such as "12%" in row 1.
+    # 12% becomes 12, not 0.12.
+    |> derive share = to_float(replace(share, "%", ""))
+
+    # `amount` looks like numbers that are written as text, such as "1 200" in row 1.
+    |> derive amount = to_int(replace(amount, " ", ""))
+
+    # `when` is read as text although 5 of 6 values are dates with a time; one that is not is "-"
+    # in row 3.
+    |> derive when = to_datetime(when)
+
+    # The rest needs your decision, because rows, columns or values could get lost. Remove the `#`
+    # in front of a step to use it.
+
+    # `price` looks like numbers that are written as text, such as "$5" in row 1.
+    # There is more than one currency ($ €), so these numbers do not belong together as they are.
+
+    # `unit price` looks like numbers that are written as text, such as "1,200" in row 1.
+    # This takes the comma in "1,200" for a separator of thousands. If it is a decimal comma, write
+    # replace(..., ",", ".") and to_float instead.
+    # |> derive `unit price` = to_int(replace(`unit price`, ",", ""))
+
+    # `city` is missing in 2 of 6 rows, first in row 4.
+    # |> drop missing city
+
+    |> save "written_clean.csv"

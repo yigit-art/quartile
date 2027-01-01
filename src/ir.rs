@@ -123,6 +123,8 @@ pub struct AggCall {
 pub enum PlanStep {
     Kernel(Kernel),
     Sort(Vec<(usize, bool)>),
+    /// Keeps the first row of those with the same values in these columns.
+    Distinct(Vec<usize>),
     Take {
         capture: usize,
     },

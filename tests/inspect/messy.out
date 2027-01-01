@@ -22,3 +22,5 @@ Worth a look (rows are counted without the header):
   • `note` is missing in 27 of 41 rows, first in row 1.
   • `note` has 5 values that may stand for a missing one, such as "unknown" in row 12.
   • `country` has the same value everywhere: TR.
+
+`quartile fix` writes a script that cleans this.

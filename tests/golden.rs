@@ -69,6 +69,102 @@ fn inspect() {
     check("inspect", "csv", true, &[]);
 }
 
+/// `quartile fix` has to write what is in the `.qtl` file next to the data. Its script must run as
+/// it is, and with all steps switched on.
+#[test]
+fn fix() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("fix");
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["messy", "spellings", "written", "clean"] {
+        let data = format!("{name}.csv");
+        std::fs::copy(root.join("tests/inspect").join(&data), dir.join(&data)).unwrap();
+        let fix = || {
+            let mut quartile = Command::new(env!("CARGO_BIN_EXE_quartile"));
+            let out = quartile.current_dir(&dir).args(["fix", &data]).output().unwrap();
+            (out.status.success(), String::from_utf8([out.stdout, out.stderr].concat()).unwrap())
+        };
+        let (fine, output) = fix();
+        assert!(fine, "{output}");
+        let made = dir.join(format!("{name}_clean.qtl"));
+        if name == "clean" {
+            assert!(output.contains("nothing to fix") && !made.exists(), "{output}");
+            continue;
+        }
+        let script = std::fs::read_to_string(&made).unwrap();
+        let expected = root.join(format!("tests/inspect/{name}.qtl"));
+        if std::env::var_os("BLESS").is_some() {
+            std::fs::write(&expected, &script).unwrap();
+        }
+        let want = std::fs::read_to_string(&expected).unwrap_or_default().replace("\r\n", "\n");
+        assert_eq!(script, want);
+        for script in [&script, &script.replace("# |>", "|>")] {
+            assert_eq!(run(&dir, script, &[], &[]), (String::new(), true), "{script}");
+        }
+        let (fine, output) = fix();
+        assert!(!fine && output.contains("exists already"), "{output}");
+    }
+    run(
+        &dir,
+        "load \"written_clean.csv\" |> select total, day, amount |> save \"a.csv\"",
+        &[],
+        &[],
+    );
+    let rows = std::fs::read_to_string(dir.join("a.csv")).unwrap();
+    assert!(rows.contains("1234.5,2026-12-31,1200") && rows.contains("1000.0,2026-03-15,75"));
+}
+
+/// `--watch` has to run a script again after a change of the script or its data, also after an
+/// error, and not because of what the script saves.
+#[test]
+fn watch() {
+    use std::io::{BufRead, BufReader};
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("watch");
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let script = "load \"a.csv\" |> save \"./a.csv\"\nprint(load \"b.csv\" |> compute sum(x))";
+    write("a.csv", "x\n1\n");
+    write("b.csv", "x\n1\n");
+    write("w.qtl", script);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_quartile"))
+        .current_dir(&dir)
+        .args(["run", "w.qtl", "--watch"])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (send, lines) = std::sync::mpsc::channel();
+    let out = BufReader::new(child.stdout.take().unwrap());
+    let err = BufReader::new(child.stderr.take().unwrap());
+    let both = send.clone();
+    std::thread::spawn(move || out.lines().try_for_each(|l| send.send(l.unwrap())));
+    std::thread::spawn(move || err.lines().try_for_each(|l| both.send(l.unwrap())));
+    // What it prints until it waits again. The two outputs can arrive in any order.
+    let wait = |want: &str| {
+        let (mut all, mut found, mut waits) = (String::new(), false, false);
+        while !(found && waits) {
+            let line = lines
+                .recv_timeout(std::time::Duration::from_secs(30))
+                .unwrap_or_else(|e| panic!("{e}: no {want:?} in {all:?}"));
+            found |= line.contains(want);
+            waits |= line.contains("waiting for changes");
+            all += &(line + "\n");
+        }
+    };
+    wait("1");
+    write("b.csv", "x\n1\n41\n");
+    wait("42");
+    write("w.qtl", "print(nothing");
+    wait("error");
+    write("w.qtl", script);
+    wait("42");
+    let more = lines.recv_timeout(std::time::Duration::from_millis(600));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(more.is_err(), "it ran without a change: {more:?}");
+}
+
 /// Every Quartile example in the guide for pandas users has to run.
 #[test]
 fn guide_for_pandas_users() {

@@ -111,6 +111,9 @@ pub enum StepKind {
     DropMissing(Vec<Name>),
     Rename(Vec<(Name, Name)>),
     Sort(Vec<(Name, bool)>),
+    /// Keeps the first row of those with the same values in these columns, or in all if none are
+    /// named.
+    Distinct(Vec<Name>),
     Take(Expr),
     Group(Vec<Name>, Vec<(Name, Agg)>),
     Compute(Agg),

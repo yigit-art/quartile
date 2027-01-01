@@ -138,6 +138,11 @@ impl Engine {
                     sorted = before;
                     Arc::new(sort(&table, by, limit))
                 }
+                PlanStep::Distinct(by) => {
+                    let t = distinct(&table, by);
+                    notes.push(format!("distinct: kept {} of {before} rows", t.rows));
+                    Arc::new(t)
+                }
                 PlanStep::Take { capture: c } => {
                     let n = capture(*c).max(0) as usize;
                     notes.push(format!("take: kept {} of {before} rows", n.min(before)));
@@ -439,6 +444,31 @@ fn sort(table: &Table, by: &[(usize, bool)], limit: usize) -> Table {
         schema: table.schema.clone(),
         columns: pick(&table.columns, &order),
         rows: order.len(),
+        large: None,
+    }
+}
+
+/// Keeps the first row of those with the same values in the columns `by`.
+fn distinct(table: &Table, by: &[usize]) -> Table {
+    check_size(table.rows);
+    let key = |i: &usize| match table.schema[*i].ty.base {
+        // 0.0 and -0.0 are equal, but not stored in the same way.
+        Base::Float => {
+            let column = &table.columns[*i];
+            let zero = (-0.0f64).to_bits() as i64;
+            Arc::new(parallel::fill(table.rows, |row| match column[row] {
+                v if v == zero => 0,
+                v => v,
+            }))
+        }
+        _ => table.columns[*i].clone(),
+    };
+    let (_, mut first) = group_ids(&by.iter().map(key).collect::<Vec<_>>(), table.rows);
+    first.sort_unstable();
+    Table {
+        schema: table.schema.clone(),
+        columns: pick(&table.columns, &first),
+        rows: first.len(),
         large: None,
     }
 }

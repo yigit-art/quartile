@@ -23,6 +23,8 @@ mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 mod excel;
 mod files;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+mod fix;
 pub mod functions;
 mod hints;
 pub mod host;
@@ -142,6 +144,62 @@ pub fn inspect(file: &Path, name: Option<&str>) -> bool {
         }
     }
     true
+}
+
+/// The names of files in a script, as they are written there.
+#[derive(Default)]
+pub struct Uses {
+    pub loads: Vec<String>,
+    /// From `save`, and from charts.
+    pub saves: Vec<String>,
+}
+
+/// Which files a script uses. Addresses are left out. An unfinished script gives what it can.
+pub fn files_in(src: &str) -> Uses {
+    use lexer::Tok;
+    let mut uses = Uses::default();
+    // A mistake in one line does not hide the other lines.
+    for line in src.lines() {
+        for pair in lexer::lex(line).unwrap_or_default().windows(2) {
+            let (Tok::Ident(word), Tok::Str(file)) = (&pair[0].0, &pair[1].0) else { continue };
+            match word.as_str() {
+                "load" if !is_address(file) => uses.loads.push(file.clone()),
+                "save" | "to" => uses.saves.push(file.clone()),
+                _ => {}
+            }
+        }
+    }
+    uses
+}
+
+/// A script that `fix` made.
+pub struct Fixed {
+    pub script: String,
+    /// How many findings have steps that are switched on, and how many wait for a decision.
+    pub on: usize,
+    pub ask: usize,
+}
+
+/// Writes a script that cleans a data file. `load` is how the script names the file, and `to` is
+/// the file that it makes.
+pub fn fix(
+    file: &Path,
+    name: Option<&str>,
+    load: &str,
+    to: &str,
+) -> std::result::Result<Fixed, Failed> {
+    let part = files::part(file, name);
+    match files::read(file, &part) {
+        Ok(table) => {
+            let found = inspect::findings(&large::whole(&Arc::new(table)));
+            let made = fix::script(&file.display().to_string(), load, &part, to, found);
+            Ok(Fixed { script: made.text, on: made.on, ask: made.ask })
+        }
+        Err(e) => {
+            host::note(&format!("error: {e}\n"));
+            Err(Failed)
+        }
+    }
 }
 
 /// Prints what changed from one file to another. `name` is that of a sheet or a table, in each

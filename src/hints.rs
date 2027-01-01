@@ -31,8 +31,8 @@ const STEPS: Hints = &[
     (&["print", "display", "collect"], "use `show`"),
     (&["write", "to_csv", "write_csv", "export"], "use `save`, such as `|> save \"out.csv\"`"),
     (
-        &["unique", "distinct", "drop_duplicates"],
-        "group by the columns, such as `|> group city { n = count() }`",
+        &["unique", "drop_duplicates", "deduplicate", "dedup"],
+        "use `distinct`, such as `|> distinct city`, or `|> distinct` for whole rows",
     ),
     (
         &["fit", "lm", "ols", "regression", "linear_regression", "model"],

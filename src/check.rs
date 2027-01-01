@@ -1632,6 +1632,17 @@ impl Checker<'_> {
                     self.flush(&mut kernel, &mut out);
                     out.push(PlanStep::Sort(by));
                 }
+                StepKind::Distinct(names) => {
+                    let mut by = Vec::new();
+                    for n in names {
+                        by.push(self.col(n)?);
+                    }
+                    if names.is_empty() {
+                        by.extend(0..self.cols().len());
+                    }
+                    self.flush(&mut kernel, &mut out);
+                    out.push(PlanStep::Distinct(by));
+                }
                 StepKind::Take(n) => {
                     let e = self.outside(n)?;
                     let e = self.coerce(e, INT, n.span, "`take`")?;

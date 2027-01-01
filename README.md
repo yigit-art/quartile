@@ -68,6 +68,9 @@ Osaka          2     45.1    22.55
 - **You can see where rows go.** `quartile run --trace` prints how many rows every filter and join kept.
 - **See what is wrong with a file first.** `quartile inspect file.csv` lists missing and repeated values,
   numbers far from the rest, numbers stored as text, and different spellings of the same thing.
+- **Get a script that cleans it.** `quartile fix file.csv` turns these findings into steps that you read and change. Whatever
+  would lose data stays switched off until you decide, and the file itself never changes.
+- **See results while you write.** With `--watch`, a script runs again whenever you save it or its data.
 - **Files can be larger than memory.** Large files are read in batches, only the columns a script uses. Filtering and
   grouping 650 million rows (19 GB) took 112 seconds and 0.5 GB of memory on a 4-core cloud machine.
 - **Running totals and pivot tables.** `window` adds moving averages, ranks and the previous row to every row, and `pivot`

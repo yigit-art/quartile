@@ -1,4 +1,5 @@
 mod standalone;
+mod watch;
 
 use quartile::{Mode, Options, aggregates, functions, window};
 use std::io::Read;
@@ -21,6 +22,8 @@ Quartile, a compiled language for data
   quartile schema FILE          write down what its data files look like, for `--schema`
   quartile inspect FILE [NAME]  show what is in a file and what looks wrong with it; NAME is a
                                 sheet of an Excel file or a table of a database
+  quartile fix FILE [NAME]      write a script that cleans a file, for you to read and change;
+                                the file itself stays as it is
   quartile diff OLD NEW [NAME]  show which rows, columns and values changed between two files;
                                 ends with 1 if something did, and with 2 if it cannot tell
   quartile functions            list the built-in functions, aggregates and window functions
@@ -31,6 +34,8 @@ Quartile, a compiled language for data
   quartile version              print the version
 
 --trace            shows how many rows every step kept, and how long it took
+--watch            runs it again whenever the script or its data is saved; also with `check`,
+                   `test` and `report`
 --let NAME=FILE    gives the script a table, as `let NAME = load ...` would
 --folder PATH      looks for the files of the script there, not next to it
 --result FILE      saves the table that a pipeline at the end of the script gives
@@ -41,7 +46,7 @@ For `diff`:
 
 --by COLUMNS       what tells the rows apart, such as `id` or `city,day`, if the guess is wrong
 
-For `report` and `schema`:
+For `report`, `schema` and `fix`:
 
 --out FILE         the name of what is made
 --no-script        leaves the script itself out of the report
@@ -63,6 +68,7 @@ It looks for its files next to itself. Options:
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let trace = args.iter().any(|a| a == "--trace");
+    let watch = args.iter().any(|a| a == "--watch");
     let no_script = args.iter().any(|a| a == "--no-script");
     let mut folder = None;
     let (mut out, mut base, mut schema) = (None, None, None);
@@ -75,8 +81,10 @@ fn main() -> ExitCode {
         let file = std::path::absolute(file).unwrap_or_else(|_| file.into());
         file.to_string_lossy().into_owned()
     };
-    let mut words =
-        args.iter().map(String::as_str).filter(|a| !["--trace", "--no-script"].contains(a));
+    let mut words = args
+        .iter()
+        .map(String::as_str)
+        .filter(|a| !["--trace", "--no-script", "--watch"].contains(a));
     while let Some(word) = words.next() {
         match word {
             "--let" => match words.next().and_then(|t| t.split_once('=')) {
@@ -155,6 +163,18 @@ fn main() -> ExitCode {
         let ok = quartile::run(&own.name, &own.text, dir, options(Mode::Run));
         return if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
+    if watch {
+        let ["run" | "check" | "test" | "report", file] = rest[..] else {
+            eprintln!(
+                "error: `--watch` works with `run`, `check`, `test` and `report`, such as `quartile run report.qtl --watch`"
+            );
+            return ExitCode::from(2);
+        };
+        let arguments: Vec<String> = args.iter().filter(|a| *a != "--watch").cloned().collect();
+        let also: Vec<String> =
+            tables.iter().map(|t| t.1.clone()).chain(schema.map(|s| s.0)).collect();
+        return watch::run(&arguments, file, folder_of(file, folder.as_deref()), &also);
+    }
     let script = |file: &str, mode: Mode| script(file, folder.as_deref(), options(mode));
     let args = rest;
     match args[..] {
@@ -184,6 +204,7 @@ fn main() -> ExitCode {
                 false => ExitCode::FAILURE,
             }
         }
+        ["fix", file, ref part @ ..] if part.len() < 2 => fix(file, part.first().copied(), out),
         ["diff", old, new, ref part @ ..] if part.len() < 2 => {
             match quartile::diff(old, new, part.first().copied(), by) {
                 Ok(true) => ExitCode::SUCCESS,
@@ -260,6 +281,69 @@ fn report(
         return ExitCode::FAILURE;
     };
     write(file, "html", out, &page)
+}
+
+/// Writes the script of `quartile fix`, next to the data unless `out` says where.
+fn fix(file: &str, part: Option<&str>, out: Option<&Path>) -> ExitCode {
+    let address = quartile::is_address(file);
+    // An address can end with a question and more.
+    let path = if address { file.split(['?', '#']).next().unwrap() } else { file };
+    let whole = Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let gz = whole.len() > 3 && whole.to_lowercase().ends_with(".gz");
+    let plain = Path::new(if gz { &whole[..whole.len() - 3] } else { &whole });
+    let stem = plain.file_stem().unwrap_or_default().to_string_lossy();
+    let ending = plain.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let ending = match ending.as_str() {
+        "csv" | "tsv" | "json" | "jsonl" | "ndjson" | "parquet" | "pq" if gz => ending + ".gz",
+        "csv" | "tsv" | "json" | "jsonl" | "ndjson" | "parquet" | "pq" => ending,
+        "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => "xlsx".into(),
+        _ => "csv".into(),
+    };
+    let mut name = match part {
+        Some(part) => format!("{stem}_{part}_clean"),
+        None => format!("{stem}_clean"),
+    };
+    name.retain(|c| c.is_alphanumeric() || "-_.".contains(c));
+
+    let beside = Path::new(file).parent().filter(|_| !address).unwrap_or(Path::new(""));
+    let script = match out {
+        Some(out) => out.to_path_buf(),
+        None => beside.join(format!("{name}.qtl")),
+    };
+    let to = format!("{name}.{ending}");
+    let folder = |p: &Path| std::path::absolute(p).ok();
+    let load = if address {
+        file.to_string()
+    } else if folder(&script.with_file_name("x")) == folder(&beside.join("x")) {
+        whole.clone()
+    } else {
+        std::path::absolute(file).unwrap_or_else(|_| file.into()).to_string_lossy().into_owned()
+    };
+    let Ok(fixed) = quartile::fix(Path::new(file), part, &load, &to) else {
+        return ExitCode::FAILURE;
+    };
+    if fixed.on + fixed.ask == 0 {
+        say!("{file} looks fine, so there is nothing to fix");
+        return ExitCode::SUCCESS;
+    }
+    // The user may have changed an earlier one.
+    let made = std::fs::File::create_new(&script)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, fixed.script.as_bytes()));
+    if let Err(e) = made {
+        match e.kind() {
+            std::io::ErrorKind::AlreadyExists => eprintln!(
+                "error: {} exists already, and it may have your changes\n  = help: remove it, or give another name with `--out`",
+                script.display()
+            ),
+            _ => eprintln!("error: cannot write {}: {e}", script.display()),
+        }
+        return ExitCode::FAILURE;
+    }
+    let count = |n: usize| if n == 1 { "1 fix".to_string() } else { format!("{n} fixes") };
+    say!("made {}", script.display());
+    say!("  {} switched on, {} for you to decide", count(fixed.on), fixed.ask);
+    say!("Read it, and then run it: quartile run {}", script.display());
+    ExitCode::SUCCESS
 }
 
 fn describe(file: &str, folder: Option<&str>, out: Option<&Path>) -> ExitCode {

@@ -1,0 +1,41 @@
+# Cleans messy.csv. Made by `quartile fix`: read it, and change what does not fit.
+# The file stays as it is, and the result goes to messy_clean.csv.
+
+load "messy.csv"
+
+    # `city` has 1 value with spaces around it, such as "Lima " in row 9; `trim` removes them.
+    |> derive city = trim(city)
+
+    # `city` spells the same thing in several ways: "Istanbul" (9), "istanbul" (1).
+    |> derive city = if city in ["istanbul"] { "Istanbul" } else { city }
+
+    # `paid` looks like numbers that are written as text, such as "$1,261" in row 1.
+    |> derive paid = to_int(replace(replace(paid, "$", ""), ",", ""))
+
+    # The rest needs your decision, because rows, columns or values could get lost. Remove the `#`
+    # in front of a step to use it.
+
+    # `quantity` is read as text although 40 of 41 values are numbers; one that is not is "two" in
+    # row 24.
+    # "two" would become missing.
+    # |> derive quantity = to_int(quantity)
+
+    # `note` has 5 values that may stand for a missing one, such as "unknown" in row 12.
+    # |> derive note = if lower(trim(note ?? "")) in ["unknown"] { missing } else { note }
+
+    # 1 row is an exact copy of an earlier one, such as row 13 of row 12.
+    # |> distinct
+
+    # `order_id` looks like an identifier, but 2 values repeat earlier ones, such as 39 (2 times).
+    # Look at these rows first; `distinct` keeps the first one for each value.
+    # |> distinct order_id
+
+    # `note` is missing in 27 of 41 rows, first in row 1.
+    # |> drop missing note
+
+    # `price` has 1 value far from the rest, such as 1250.0 in row 18; half of all values are
+    # between 6.26 and 12.78.
+    # Look at them first: they can be mistakes, or the most interesting rows.
+    # |> where price <= 14.71
+
+    |> save "messy_clean.csv"

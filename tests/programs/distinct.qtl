@@ -1,0 +1,11 @@
+let t = table {
+    city = ["Lima", "Osaka", "Lima", "Lima", missing, missing]
+    price = [1.5, 2.0, 1.5, 0.0, 4.0, 4.0]
+    n = [1, 2, 1, 4, 5, 6]
+}
+t |> distinct |> show
+t |> distinct city |> show
+t |> derive price = if price == 0 { -price } else { price } |> distinct city, price |> show
+t |> where n > 1 |> distinct price |> select n |> show
+print(t |> distinct city |> compute count(), t |> where n > 9 |> distinct |> compute count())
+load "../data/people.csv" |> distinct city |> sort city |> show

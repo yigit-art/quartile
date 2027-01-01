@@ -4,6 +4,7 @@
 //! counted and shows an example.
 use crate::csv::{to_float, to_int};
 use crate::date;
+use crate::fix::{self, Fix, Kind, Order};
 use crate::parallel;
 use crate::table::{Table, cell, grid};
 use crate::text::{self, FastMap};
@@ -17,18 +18,48 @@ const STAND_INS: &[&str] =
 /// Names of columns that should not repeat a value.
 const ID_WORDS: &[&str] = &["id", "code", "key", "uuid", "email", "number", "no"];
 
+/// Something that looks wrong, and what to do about it.
+pub struct Finding {
+    pub text: String,
+    pub fix: Option<Fix>,
+}
+
+impl From<String> for Finding {
+    fn from(text: String) -> Finding {
+        Finding { text, fix: None }
+    }
+}
+
 struct Look {
     /// One line of the overview.
     line: Vec<String>,
-    findings: Vec<String>,
+    findings: Vec<Finding>,
 }
 
-pub fn report(name: &str, table: &Table) -> String {
+pub fn is_stand_in(s: &str) -> bool {
+    STAND_INS.contains(&s.trim().to_lowercase().as_str())
+}
+
+fn looks(table: &Table) -> Vec<Look> {
     let columns: Vec<usize> = (0..table.columns.len()).collect();
     let mut looks = Vec::new();
     for some in columns.chunks(parallel::cores()) {
         looks.extend(parallel::each(some.to_vec(), |c| look(&table.schema[c], &table.columns[c])));
     }
+    for (look, _) in looks.iter_mut().zip(&table.schema[..]).filter(|l| !fix::can_name(&l.1.name)) {
+        look.findings.iter_mut().for_each(|f| f.fix = None);
+    }
+    looks
+}
+
+/// Everything that looks wrong, for `quartile fix`.
+pub fn findings(table: &Table) -> Vec<Finding> {
+    let rows = repeated_rows(table).into_iter();
+    rows.chain(looks(table).into_iter().flat_map(|l| l.findings)).collect()
+}
+
+pub fn report(name: &str, table: &Table) -> String {
+    let looks = looks(table);
     let mut out =
         format!("{name}: {} rows, {} columns\n\n", grouped(table.rows), table.columns.len());
     let header = ["column", "type", "missing", "distinct", "lowest", "middle", "highest"];
@@ -36,16 +67,20 @@ pub fn report(name: &str, table: &Table) -> String {
     lines.extend(looks.iter().map(|l| l.line.clone()));
     out += &grid(&lines, &[true, true, false, false, true, true, true]);
 
-    let findings: Vec<String> = repeated_rows(table)
+    let findings: Vec<Finding> = repeated_rows(table)
         .into_iter()
         .chain(looks.into_iter().flat_map(|l| l.findings))
         .collect();
     if findings.is_empty() {
         return out + "\nNothing stands out.\n";
     }
+    let can_fix = findings.iter().any(|f| f.fix.is_some());
     out += "\nWorth a look (rows are counted without the header):\n";
     for f in findings {
-        out += &format!("  • {f}\n");
+        out += &format!("  • {}\n", f.text);
+    }
+    if can_fix {
+        out += "\n`quartile fix` writes a script that cleans this.\n";
     }
     out
 }
@@ -83,7 +118,8 @@ fn quoted(s: &str) -> String {
 fn look(field: &Field, column: &[i64]) -> Look {
     let base = field.ty.base;
     let name = format!("`{}`", field.name);
-    let mut found = Vec::new();
+    let plain = fix::name(&field.name);
+    let mut found: Vec<Finding> = Vec::new();
     let mut sorted: Vec<i64> = column.iter().copied().filter(|v| !base.is_missing(*v)).collect();
     match base {
         Base::Float => sorted.sort_unstable_by(|a, b| {
@@ -128,19 +164,27 @@ fn look(field: &Field, column: &[i64]) -> Look {
     }
 
     if present == 0 && !column.is_empty() {
-        found.push(format!("{name} is empty in every row."));
+        found.push(Finding {
+            text: format!("{name} is empty in every row."),
+            fix: Some(Fix::ask(Order::Empty, vec![format!("drop {plain}")], "")),
+        });
         return Look { line, findings: found };
     }
     if missing > 0 {
         let row = column.iter().position(|v| base.is_missing(*v)).unwrap() + 1;
-        found.push(format!(
-            "{name} is missing in {} of {} rows, first in row {row}.",
-            grouped(missing),
-            grouped(column.len())
-        ));
+        found.push(Finding {
+            text: format!(
+                "{name} is missing in {} of {} rows, first in row {row}.",
+                grouped(missing),
+                grouped(column.len())
+            ),
+            fix: Some(Fix::ask(Order::Missing, vec![format!("drop missing {plain}")], "")),
+        });
     }
     if counts.len() == 1 && present > 1 {
-        found.push(format!("{name} has the same value everywhere: {}.", cell(base, sorted[0])));
+        found.push(
+            format!("{name} has the same value everywhere: {}.", cell(base, sorted[0])).into(),
+        );
     }
     let repeats = present - counts.len();
     let is_id = field
@@ -150,7 +194,11 @@ fn look(field: &Field, column: &[i64]) -> Look {
         .any(|w| ID_WORDS.contains(&w));
     if is_id && repeats > 0 && counts.len() * 10 >= present * 9 {
         let (v, n) = counts.iter().max_by_key(|c| c.1).unwrap();
-        found.push(format!(
+        // All rows without an identifier would count as one.
+        let steps = if missing == 0 { vec![format!("distinct {plain}")] } else { Vec::new() };
+        let note = "Look at these rows first; `distinct` keeps the first one for each value.";
+        let fix = Some(Fix::ask(Order::Repeats, steps, if missing == 0 { note } else { "" }));
+        let text = format!(
             "{name} looks like an identifier, but {} earlier ones, such as {} ({n} times).",
             if repeats == 1 {
                 "1 value repeats one of the".into()
@@ -158,11 +206,12 @@ fn look(field: &Field, column: &[i64]) -> Look {
                 format!("{} values repeat", grouped(repeats))
             },
             cell(base, *v)
-        ));
+        );
+        found.push(Finding { text, fix });
     }
     match base {
-        Base::Int | Base::Float => far_away(&name, base, &sorted, row_of, &mut found),
-        Base::Str => texts(&name, &counts, present, row_of, &mut found),
+        Base::Int | Base::Float => far_away(field, &sorted, row_of, &mut found),
+        Base::Str => texts(field, is_id, &counts, present, row_of, &mut found),
         _ => {}
     }
     Look { line, findings: found }
@@ -170,12 +219,12 @@ fn look(field: &Field, column: &[i64]) -> Look {
 
 /// Numbers far outside the range that holds the middle half of the values.
 fn far_away(
-    name: &str,
-    base: Base,
+    field: &Field,
     sorted: &[i64],
     row_of: impl Fn(i64) -> usize,
-    found: &mut Vec<String>,
+    found: &mut Vec<Finding>,
 ) {
+    let (name, base) = (format!("`{}`", field.name), field.ty.base);
     let number =
         |raw: i64| if base == Base::Float { f64::from_bits(raw as u64) } else { raw as f64 };
     let n = sorted.len();
@@ -198,23 +247,46 @@ fn far_away(
     } else {
         sorted[0]
     };
-    found.push(format!(
+    // The furthest values that are not far away are the limits.
+    let plain = fix::name(&field.name);
+    let keep = |sign: &str, raw: i64| {
+        let limit = cell(base, raw);
+        match field.ty.maybe {
+            true => format!("where ({plain} ?? {limit}) {sign} {limit}"),
+            false => format!("where {plain} {sign} {limit}"),
+        }
+    };
+    let mut steps = Vec::new();
+    if below > 0 {
+        steps.push(keep(">=", sorted[below]));
+    }
+    if above > 0 {
+        steps.push(keep("<=", sorted[n - above - 1]));
+    }
+    let text = format!(
         "{name} has {} far from the rest, such as {} in row {}; half of all values are between {} and {}.",
         values(below + above),
         cell(base, worst),
         row_of(worst),
         cell(base, sorted[n / 4]),
         cell(base, sorted[n * 3 / 4])
-    ));
+    );
+    let note = "Look at them first: they can be mistakes, or the most interesting rows.";
+    found.push(Finding { text, fix: Some(Fix::ask(Order::Far, steps, note)) });
 }
 
 fn texts(
-    name: &str,
+    field: &Field,
+    is_id: bool,
     counts: &[(i64, usize)],
     present: usize,
     row_of: impl Fn(i64) -> usize,
-    found: &mut Vec<String>,
+    found: &mut Vec<Finding>,
 ) {
+    let (name, maybe) = (format!("`{}`", field.name), field.ty.maybe);
+    let values_of = || counts.iter().map(|c| text::get(c.0));
+    // A text of only spaces is as good as none, and becomes missing when spaces are removed.
+    let empty = values_of().any(|s| s.trim().is_empty());
     // How many values pass, and the most frequent one that does not.
     let split = |ok: &dyn Fn(&str) -> bool| {
         let (mut good, mut bad, mut worst) = (0, 0, None::<(i64, usize)>);
@@ -233,37 +305,46 @@ fn texts(
     let mostly = |good: usize| present >= 5 && good * 10 >= present * 8;
     let is_number = |s: &str| to_int(s).is_some() || to_float(s).is_some();
     let plain = |s: &str| s.replace([',', ' ', '$', '€', '£', '₺', '%', '\u{a0}'], "");
-    let stand_in = |s: &str| STAND_INS.contains(&s.trim().to_lowercase().as_str());
-
-    let (blank, _, _) = split(&stand_in);
+    // `split` counts what does not pass.
+    let (blank, _, _) = split(&is_stand_in);
+    let at = found.len();
     if blank > 0 {
-        let example = counts.iter().find(|c| stand_in(text::get(c.0))).unwrap().0;
-        found.push(format!(
+        let example = counts.iter().find(|c| is_stand_in(text::get(c.0))).unwrap().0;
+        let mut words: Vec<String> =
+            values_of().filter(|s| is_stand_in(s)).map(|s| s.trim().to_lowercase()).collect();
+        words.sort_unstable();
+        words.dedup();
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let text = format!(
             "{name} has {} that may stand for a missing one, such as {} in row {}.",
             values(blank),
             quoted(text::get(example)),
             row_of(example)
-        ));
+        );
+        let steps = vec![fix::without(&field.name, &words, maybe || empty)];
+        found.push(Finding { text, fix: Some(Fix::ask(Order::StandIn, steps, "")) });
     }
     // Codes such as 007 are text on purpose.
     let codes = counts.iter().any(|c| crate::csv::is_code(text::get(c.0)));
-    type Test<'a> = (&'a str, &'a dyn Fn(&str) -> bool);
+    type Test<'a> = (&'a str, Kind, &'a dyn Fn(&str) -> bool);
     let kinds: [Test; 3] = [
-        ("numbers", &|s| !codes && is_number(s)),
-        ("dates", &|s| date::parse(s).is_some()),
-        ("dates with a time", &|s| s.len() > 10 && date::parse_time(s).is_some()),
+        ("numbers", Kind::Number, &|s| !codes && is_number(s)),
+        ("dates", Kind::Date, &|s| date::parse(s).is_some()),
+        ("dates with a time", Kind::Time, &|s| s.len() > 10 && date::parse_time(s).is_some()),
     ];
+    let convert = |kind| Some(fix::convert(&field.name, values_of(), kind, maybe));
     let mut explained = false;
-    for (what, test) in kinds {
+    for (what, kind, test) in kinds {
         let (good, bad, example) = split(test);
         if mostly(good) && bad > 0 {
-            found.push(format!(
+            let text = format!(
                 "{name} is read as text although {} of {} values are {what}; one that is not is {} in row {}.",
                 grouped(good),
- grouped(present),
+                grouped(present),
                 quoted(text::get(example)),
                 row_of(example)
-            ));
+            );
+            found.push(Finding { text, fix: convert(kind) });
             explained = true;
         }
     }
@@ -271,22 +352,45 @@ fn texts(
         let (good, _, _) = split(&|s| is_number(&plain(s)));
         if mostly(good) && split(&is_number).0 < present {
             let example = counts.iter().find(|c| !is_number(text::get(c.0))).unwrap().0;
-            found.push(format!(
-                "{name} looks like numbers that are written as text, such as {} in row {}.",
-                quoted(text::get(example)),
-                row_of(example)
-            ));
+            found.push(Finding {
+                text: format!(
+                    "{name} looks like numbers that are written as text, such as {} in row {}.",
+                    quoted(text::get(example)),
+                    row_of(example)
+                ),
+                fix: convert(Kind::Number),
+            });
             explained = true;
         }
     }
+    if !explained && mostly(split(&|s| fix::is_other_date(s.trim())).0) {
+        let example = counts.iter().find(|c| fix::is_other_date(text::get(c.0).trim())).unwrap().0;
+        found.push(Finding {
+            text: format!(
+                "{name} looks like dates that are not written as year-month-day, such as {} in row {}.",
+                quoted(text::get(example)),
+                row_of(example)
+            ),
+            fix: convert(Kind::OtherDate),
+        });
+        explained = true;
+    }
+    let converts = |f: &Finding| f.fix.as_ref().is_some_and(|f| !f.steps.is_empty());
+    if explained && blank > 0 && found.last().is_some_and(converts) {
+        // They become missing together with the change of the type.
+        found[at].fix = None;
+    }
     let (_, spaced, example) = split(&|s| s.trim() == s);
     if spaced > 0 && !explained {
-        found.push(format!(
-            "{name} has {} with spaces around it, such as {} in row {}; `trim` removes them.",
-            values(spaced),
-            quoted(text::get(example)),
-            row_of(example)
-        ));
+        found.push(Finding {
+            text: format!(
+                "{name} has {} with spaces around it, such as {} in row {}; `trim` removes them.",
+                values(spaced),
+                quoted(text::get(example)),
+                row_of(example)
+            ),
+            fix: Some(Fix::on(Order::Trim, vec![fix::trim(&field.name, maybe, empty)])),
+        });
     }
     // Different spellings of what is probably one value.
     let mut spellings: HashMap<String, Vec<(i64, usize)>> = HashMap::new();
@@ -315,14 +419,46 @@ fn texts(
         } else {
             String::new()
         };
-        found.push(format!(
-            "{name} spells the same thing in several ways: {}{more}.",
-            forms.join(", ")
-        ));
+        let text =
+            format!("{name} spells the same thing in several ways: {}{more}.", forms.join(", "));
+        // In codes and identifiers, small and capital letters can be different things.
+        let fix = (!explained && !is_id).then(|| one_spelling(&field.name, maybe || empty, &mixed));
+        found.push(Finding { text, fix });
     }
 }
 
-fn repeated_rows(table: &Table) -> Option<String> {
+/// Steps that write each value in its most frequent way.
+fn one_spelling(column: &str, maybe: bool, mixed: &[Vec<(i64, usize)>]) -> Fix {
+    const MOST: usize = 20;
+    let mut steps = Vec::new();
+    for group in mixed {
+        let mut forms: Vec<(&str, usize)> = Vec::new();
+        for (id, n) in group {
+            // Spaces around a value are gone by then.
+            let form = text::get(*id).trim();
+            match forms.iter_mut().find(|f| f.0 == form) {
+                Some(f) => f.1 += n,
+                None => forms.push((form, *n)),
+            }
+        }
+        // If several are as frequent, `New York` looks better than `NEW YORK` or `New  York`.
+        let one_case = |s: &str| s.to_lowercase() == s || s.to_uppercase() == s;
+        forms.sort_by_key(|f| (std::cmp::Reverse(f.1), f.0.len(), one_case(f.0), f.0));
+        let others: Vec<&str> = forms[1..].iter().map(|f| f.0).collect();
+        steps.push(fix::replace(column, &others, forms[0].0, maybe));
+    }
+    steps.sort_unstable();
+    if steps.len() > MOST {
+        let note = format!(
+            "There are {} such values, so this writes all of them in small letters.",
+            grouped(steps.len())
+        );
+        return Fix::ask(Order::Spelling, vec![fix::lower(column, maybe)], &note);
+    }
+    Fix::on(Order::Spelling, steps)
+}
+
+fn repeated_rows(table: &Table) -> Option<Finding> {
     let mut seen: FastMap<Vec<i64>, usize> = FastMap::default();
     let (mut repeats, mut first) = (0, None);
     // Comparing whole rows only where their hashes agree keeps this small.
@@ -358,6 +494,9 @@ fn repeated_rows(table: &Table) -> Option<String> {
         } else {
             format!("{} rows are exact copies", grouped(repeats))
         };
-        format!("{what} of an earlier one, such as row {row} of row {earlier}.")
+        Finding {
+            text: format!("{what} of an earlier one, such as row {row} of row {earlier}."),
+            fix: Some(Fix::ask(Order::Copies, vec!["distinct".into()], "")),
+        }
     })
 }

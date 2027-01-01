@@ -137,7 +137,7 @@ orders
     |> drop n
     |> show
 orders |> summarize { n = count(), highest = max(price) } |> show
-orders |> group city { n = count() } |> select city |> show
+orders |> select city |> distinct |> show
 ```
 
 `having` is a `where` after the group. The columns that you group by are always in the result.

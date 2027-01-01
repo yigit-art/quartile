@@ -15,3 +15,5 @@ Worth a look (rows are counted without the header):
   • `city` spells the same thing in several ways: "IZMIR" (1), "Izmir" (1), "izmir " (1), and 1 more like it.
   • `joined` is read as text although 6 of 7 values are dates; one that is not is "soon" in row 5.
   • `empty` is empty in every row.
+
+`quartile fix` writes a script that cleans this.
