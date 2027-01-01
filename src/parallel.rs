@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const MIN_ROWS: usize = 32 * 1024;
 
 /// Room for calls of functions inside each other, and for deeply nested scripts. The system only
-/// gives the part that is used.
+/// gives the part that is used. Without optimizations, each call takes far more.
 #[cfg(not(target_arch = "wasm32"))]
-pub const STACK: usize = 64 << 20;
+pub const STACK: usize = if cfg!(debug_assertions) { 512 << 20 } else { 64 << 20 };
 
 pub fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();

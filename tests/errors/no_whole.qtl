@@ -1,0 +1,3 @@
+print(floor(2.5))
+let x = -1.0
+print(floor(sqrt(x)))

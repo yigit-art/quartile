@@ -222,7 +222,8 @@ impl Groups {
             }),
             (Kind::Change, _) => self.each(rows, column, |v, out| {
                 change(v, out, n, base, |a, b| {
-                    a.checked_sub(b).unwrap_or_else(|| too_large(window, line))
+                    let change = a.checked_sub(b).filter(|v| *v != MISSING);
+                    change.unwrap_or_else(|| too_large(window, line))
                 })
             }),
             (Kind::Running(fold) | Kind::Moving(fold), base) => {
@@ -238,13 +239,16 @@ impl Groups {
                         moving,
                         |v| v as i128,
                         |a, b| a + b,
-                        |v, _| i64::try_from(v).unwrap_or_else(|_| too_large(window, line)),
+                        |v, _| {
+                            let sum = i64::try_from(v).ok().filter(|v| *v != MISSING);
+                            sum.unwrap_or_else(|| too_large(window, line))
+                        },
                     ),
                     (Fold::Min, Base::Float) => {
-                        self.fold(rows, input, moving, float, f64::min, |v, _| bits(v))
+                        self.fold(rows, input, moving, float, least, |v, _| bits(v))
                     }
                     (Fold::Max, Base::Float) => {
-                        self.fold(rows, input, moving, float, f64::max, |v, _| bits(v))
+                        self.fold(rows, input, moving, float, |a, b| -least(-a, -b), |v, _| bits(v))
                     }
                     (Fold::Min, _) => self.fold(rows, input, moving, |v| v, i64::min, |v, _| v),
                     (Fold::Max, _) => self.fold(rows, input, moving, |v| v, i64::max, |v, _| v),
@@ -381,6 +385,11 @@ fn change(v: &[i64], out: &mut [i64], n: usize, base: Base, minus: impl Fn(i64, 
 
 fn float(raw: i64) -> f64 {
     f64::from_bits(raw as u64)
+}
+
+/// A value without an answer leaves the result without one.
+fn least(a: f64, b: f64) -> f64 {
+    if a.is_nan() || a < b { a } else { b }
 }
 
 fn bits(v: f64) -> i64 {

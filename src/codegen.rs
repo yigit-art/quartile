@@ -652,7 +652,9 @@ impl Gen<'_, '_> {
                 }
             }
             TKind::IsMissing(a, not) => {
-                let known = !Self::ty_of(a).maybe;
+                // A float can also be missing because a calculation has no answer.
+                let ty = Self::ty_of(a);
+                let known = !ty.maybe && ty.base != Base::Float;
                 let v = self.value(a);
                 if known {
                     return Some(self.int(*not as i64));
@@ -786,7 +788,10 @@ impl Gen<'_, '_> {
             Op::Sub => self.b.ins().ssub_overflow(x, y),
             _ => self.b.ins().smul_overflow(x, y),
         };
-        self.fail_if(overflow, runtime::OVERFLOW, line);
+        // The lowest number stands for a missing value, so it is out of range as well.
+        let lowest = self.b.ins().icmp_imm_s(IntCC::Equal, v, MISSING);
+        let bad = self.b.ins().bor(overflow, lowest);
+        self.fail_if(bad, runtime::OVERFLOW, line);
         v
     }
 
