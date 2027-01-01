@@ -277,5 +277,5 @@ orders |> save "out.json"
 
 ## When to stay with pandas
 
-Quartile has only simple charts, no time zones and no notebooks, and scripts cannot use Python libraries. If your work needs those, pandas or Polars is
+Quartile has only simple charts and no time zones, and scripts cannot use Python libraries. If your work needs those, pandas or Polars is
 the better tool today. If you miss one of them, [tell us](https://github.com/yigit-art/quartile/issues).
