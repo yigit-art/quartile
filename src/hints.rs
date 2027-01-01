@@ -123,6 +123,8 @@ const FUNCTIONS: Hints = &[
     (&["strip"], "use `trim`"),
     (&["toupper", "uppercase", "to_upper"], "use `upper`"),
     (&["tolower", "lowercase", "to_lower"], "use `lower`"),
+    (&["max2", "greatest", "pmax", "fmax", "maximum"], "use `max`, such as `max(a, b)`"),
+    (&["min2", "least", "pmin", "fmin", "minimum"], "use `min`, such as `min(a, b)`"),
     (&["log"], "use `ln` for the natural logarithm, or `log10`"),
     (&["coalesce", "fillna", "ifnull", "nvl"], "use `??`, such as `age ?? 0`"),
     (&["isnull", "is_null", "isna", "is_na", "is_missing"], "write `age is missing`"),

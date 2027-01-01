@@ -11,6 +11,9 @@ pub const RESERVED: &[&str] = &[
     "false", "missing", "and", "or", "not", "is", "load", "table", "test", "assert",
 ];
 
+/// Words that later versions may need. Columns can have these names, because the data decides that.
+const LATER: &[&str] = &["import", "match", "type", "struct", "enum", "const"];
+
 pub const STEPS: &[&str] = &[
     "where",
     "derive",
@@ -220,6 +223,18 @@ impl Parser {
             _ => self.expected(what),
         }
     }
+    /// The name of something that the script makes, which is not a column.
+    fn new_name(&mut self, what: &str) -> Result<Name> {
+        if let Tok::Ident(s) = self.peek()
+            && LATER.contains(&s.as_str())
+        {
+            return err(
+                self.span(),
+                format!("`{s}` is kept for the language, so it cannot be used as {what}"),
+            );
+        }
+        self.name(what)
+    }
     fn string(&mut self, what: &str) -> Result<String> {
         match self.peek().clone() {
             Tok::Str(s) => {
@@ -300,11 +315,11 @@ impl Parser {
     /// After the word `fn`.
     fn func(&mut self) -> Result<Func> {
         let start = self.toks[self.pos - 1].1;
-        let name = self.name("a function name")?;
+        let name = self.new_name("a function name")?;
         self.need("(")?;
         let mut params = Vec::new();
         while !self.sym(")") {
-            let name = self.name("a parameter name")?;
+            let name = self.new_name("a parameter name")?;
             self.need(":")?;
             params.push((name, self.shape()?));
             if !self.sym(",") {
@@ -341,14 +356,14 @@ impl Parser {
         let start = self.span();
         let kind = if self.word("let") {
             let mutable = self.word("mut");
-            let name = self.name("a variable name")?;
+            let name = self.new_name("a variable name")?;
             self.need("=")?;
             self.newlines();
             StmtKind::Let { name, mutable, value: self.expr()? }
         } else if self.word("while") {
             StmtKind::While { cond: self.expr()?, body: self.block()? }
         } else if self.word("for") {
-            let var = self.name("a variable name")?;
+            let var = self.new_name("a variable name")?;
             if !self.word("in") {
                 return self.expected("`in`");
             }

@@ -1401,7 +1401,9 @@ impl Checker<'_> {
             return Ok(TExpr { ty, kind: TKind::Call(id, out), line });
         }
         let versions: Vec<_> = functions::all().filter(|f| f.name == name.text).collect();
-        if versions.is_empty() {
+        let counts = |f: &&functions::Function| f.code.signature().0.len() == args.len();
+        let is_aggregate = aggregates::all().any(|a| a.name == name.text);
+        if versions.is_empty() || is_aggregate && !versions.iter().any(counts) {
             let message = format!("there is no function `{}`", name.text);
             if let Some(w) = window::find(&name.text) {
                 return err_help(
@@ -1410,12 +1412,16 @@ impl Checker<'_> {
                     format!("use it in `window`, such as `|> window {{ x = {} }}`", w.form),
                 );
             }
-            if aggregates::all().any(|a| a.name == name.text) {
+            if is_aggregate {
+                let two = match versions.first() {
+                    Some(f) => format!("; for two numbers, write `{}`", f.example),
+                    None => String::new(),
+                };
                 return err_help(
                     span,
                     format!("`{}` summarizes many rows, so it cannot be used here", name.text),
                     format!(
-                        "use it in `group`, `summarize` or `compute`, such as `|> compute {}(...)`",
+                        "use it in `group`, `summarize` or `compute`, such as `|> compute {}(...)`{two}",
                         name.text
                     ),
                 );
@@ -2126,7 +2132,17 @@ impl Checker<'_> {
         let name = &agg.func.text;
         self.offer(name, |c| c.aggregate_offers());
         if let Some(rows) = &agg.rows {
-            return err(rows.span, format!("`{name}` takes one column"));
+            let message = format!("`{name}` takes one column here");
+            return match functions::all().any(|f| f.name == name) {
+                true => err_help(
+                    rows.span,
+                    message,
+                    format!(
+                        "to look at two columns, calculate it one step earlier: `|> derive x = {name}(a, b)`"
+                    ),
+                ),
+                false => err(rows.span, message),
+            };
         }
         let Some(a) = aggregates::all().find(|a| a.name == name) else {
             if let Some(w) = window::find(name) {

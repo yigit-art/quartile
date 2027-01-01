@@ -38,5 +38,5 @@ let side = if total > 5 { "big" } else { "small" }
 print(side, "tab\tquote\" slash\\")
 print()
 print(true and
-    false, max2(1,
+    false, max(1,
     2))
