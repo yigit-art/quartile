@@ -2,6 +2,12 @@ let orders = load "../../examples/orders.csv"
 let visitors = load "../data/visitors.csv"
 
 orders |> group city { income = sum(price) } |> sort -income |> bars income by city
+orders |> boxes price by city
+# One value, a pair, and an outlier on either side of the box.
+table {
+    place = ["A", "B", "A", "C", "B", "A", "A", "A", "A", "A", "A", "A"],
+    price = [0, 4, -10, 3, 12, -3, -2, -1, 1, 2, 3, 10]
+} |> boxes price by place
 visitors |> histogram seconds
 visitors |> histogram pages
 visitors |> plot seconds by pages
