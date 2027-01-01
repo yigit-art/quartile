@@ -349,6 +349,35 @@ numbers or dates that are read as text because of a few odd values, words like `
 missing value, spaces around values, and different spellings of one thing. A finding is a reason to look,
 not a verdict. It reads the file and changes nothing.
 
+## What changed between two files
+
+`quartile diff` compares two versions of a file, such as last week's export and today's:
+
+```
+$ quartile diff old.csv new.csv
+old.csv → new.csv
+3 → 3 rows, 4 → 5 columns
+
+Columns:
+  `fax` is now `phone`
+  added `note`: str?
+
+Rows, matched by `id`:
+  1 added, 1 removed, 1 changed, 1 the same
+
+Changed: `price` in 1
+  id  column  old  new
+  ────────────────────
+  2   price   5.0  5.5
+```
+
+The added and removed rows follow. Rows belong together if they have the same value in a column that never repeats one, or in two
+such columns together. Quartile looks for them and says what it took; `--by id` or `--by city,day` names others. Without any,
+whole rows are compared. Their order does not matter.
+
+Both files can be of any format, also a different one, and at a web address. The program ends with 0 if nothing is
+different, with 1 if something is, and with 2 if it cannot tell, so a script or CI can use the answer.
+
 ## From Python and other programs
 
 The [Python package](../python/README.md) runs a script on pandas, Polars or pyarrow tables and gives a table back.

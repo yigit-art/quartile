@@ -97,6 +97,58 @@ fn guide_for_pandas_users() {
     }
 }
 
+/// In the guide for SQL users, every SQL query is followed by what it is in
+/// Quartile, and has to give the same rows.
+#[test]
+fn guide_for_sql_users() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("from-sql");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(root.join("examples/orders.csv"), dir.join("orders.csv")).unwrap();
+    std::fs::copy(root.join("tests/data/guide.sqlite"), dir.join("guide.sqlite")).unwrap();
+    std::fs::write(dir.join("cities.csv"), "city,country\nLima,PE\nIstanbul,TR\n").unwrap();
+    let guide = std::fs::read_to_string(root.join("docs/from-sql.md")).unwrap();
+    let guide = guide.replace("\r\n", "\n");
+    let load = "let orders = load \"orders.csv\"\nlet cities = load \"cities.csv\"\n";
+    let mut queries: Vec<&str> = Vec::new();
+    let mut pairs = 0;
+    for part in guide.split("```").skip(1).step_by(2) {
+        if let Some(sql) = part.strip_prefix("sql\n") {
+            queries = sql.split_terminator(";\n").collect();
+            continue;
+        }
+        let Some(example) = part.strip_prefix("quartile\n") else { continue };
+        let example = example.strip_prefix(load).unwrap_or(example);
+        let mut script = load.to_string();
+        for (i, step) in example.split_inclusive("|> show\n").enumerate() {
+            script += &match step.strip_suffix("show\n") {
+                Some(step) if !queries.is_empty() => format!("{step}save \"{i}.csv\"\n"),
+                _ => step.to_string(),
+            };
+        }
+        for (i, sql) in queries.iter().enumerate() {
+            let sql = sql.replace('"', "\\\"");
+            script += &format!("load \"guide.sqlite\" query \"{sql}\" |> save \"sql{i}.csv\"\n");
+        }
+        let (output, fine) = run(&dir, &script, &[], &[]);
+        assert!(fine, "{script}\n{output}");
+        for (i, sql) in queries.drain(..).enumerate() {
+            // Without `order by`, the order means nothing.
+            let rows = |name: String| {
+                let text = std::fs::read_to_string(dir.join(name)).unwrap();
+                let mut rows: Vec<String> = text.lines().map(str::to_string).collect();
+                if !sql.contains("limit") {
+                    rows[1..].sort();
+                }
+                rows
+            };
+            assert_eq!(rows(format!("{i}.csv")), rows(format!("sql{i}.csv")), "{sql}");
+            pairs += 1;
+        }
+    }
+    assert!(pairs > 20, "{pairs}");
+}
+
 /// Reading a file in batches of a few rows must not change anything.
 #[test]
 fn in_batches() {
@@ -343,6 +395,66 @@ fn serve(sent: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
         }
     });
     address
+}
+
+#[test]
+fn two_files_are_compared() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("diff");
+    std::fs::create_dir_all(&dir).unwrap();
+    let files = [
+        ("old.csv", "id,city,price,fax\n1,Lima,4,a1\n2,Lima,5,a2\n3,Osaka,6,a3\n"),
+        ("new.csv", "id,city,price,phone,note\n2,Lima,5.5,a2,\n1,Lima,4,a1,x\n4,Perth,,a4,\n"),
+        ("turned.csv", "id,city,price,fax\n3,Osaka,6,a3\n2,Lima,5,a2\n1,Lima,4,a1\n"),
+        ("twice.csv", "city\nLima\nLima\n"),
+        ("once.csv", "city\nLima\n"),
+    ];
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let diff = |args: &[&str]| {
+        let mut quartile = Command::new(env!("CARGO_BIN_EXE_quartile"));
+        let out = quartile.current_dir(&dir).arg("diff").args(args).output().unwrap();
+        (String::from_utf8([out.stdout, out.stderr].concat()).unwrap(), out.status.code().unwrap())
+    };
+    let expected = "\
+old.csv → new.csv
+3 → 3 rows, 4 → 5 columns
+
+Columns:
+  `fax` is now `phone`
+  added `note`: str?
+  `price` was int and is now float?
+
+Rows, matched by `id`:
+  1 added, 1 removed, 1 changed, 1 the same
+
+Changed: `price` in 1
+  id  column  old  new
+  ────────────────────
+  2   price   5.0  5.5
+
+Added:
+  id  city     price  phone  note
+  ──────────────────────────────────
+   4  Perth  missing  a4     missing
+
+Removed:
+  id  city   price  fax
+  ─────────────────────
+   3  Osaka      6  a3
+";
+    assert_eq!(diff(&["old.csv", "new.csv"]), (expected.to_string(), 1));
+    for (args, message, code) in [
+        (&["old.csv", "old.csv"][..], "Nothing is different.", 0),
+        (&["old.csv", "turned.csv"], "The rows are the same, in another order.", 0),
+        (&["twice.csv", "once.csv"], "\n  1 removed, 1 the same\n", 1),
+        (&["old.csv", "new.csv", "--by", "city"], "Lima is in several rows of old.csv", 2),
+        (&["old.csv", "new.csv", "--by", "idd"], "did you mean `id`?", 2),
+        (&["old.csv", "no.csv"], "there is no file", 2),
+    ] {
+        let (output, got) = diff(args);
+        assert!(output.contains(message) && got == code, "{args:?}: {output}");
+    }
 }
 
 /// Needs a server: `QUARTILE_POSTGRES` is its address, and `PGPASSWORD` the password.

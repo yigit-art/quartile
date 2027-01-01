@@ -21,6 +21,8 @@ Quartile, a compiled language for data
   quartile schema FILE          write down what its data files look like, for `--schema`
   quartile inspect FILE [NAME]  show what is in a file and what looks wrong with it; NAME is a
                                 sheet of an Excel file or a table of a database
+  quartile diff OLD NEW         show which rows, columns and values changed between two files;
+                                ends with 1 if something did, and with 2 if it cannot tell
   quartile functions            list the built-in functions, aggregates and window functions
   quartile new NAME             make a folder with an example to start from
   quartile complete FILE        for editors: reads the script up to the cursor from the input,
@@ -33,6 +35,10 @@ Quartile, a compiled language for data
 --result FILE      saves the table that a pipeline at the end of the script gives
 --schema FILE      with `check` and `test`: uses this description and does not need the data;
                    with `run`: stops if the data is different from it
+
+For `diff`:
+
+--by COLUMNS       what tells the rows apart, such as `id` or `city,day`, if the guess is wrong
 
 For `report` and `schema`:
 
@@ -59,6 +65,7 @@ fn main() -> ExitCode {
     let no_script = args.iter().any(|a| a == "--no-script");
     let mut folder = None;
     let (mut out, mut base, mut schema) = (None, None, None);
+    let mut by = None;
     let (mut tables, mut result, mut rest) = (Vec::new(), None, Vec::new());
     let whole = |file: &str| {
         if quartile::is_address(file) {
@@ -97,6 +104,13 @@ fn main() -> ExitCode {
                 },
                 None => {
                     eprintln!("error: `--schema` needs a file that `quartile schema` made");
+                    return ExitCode::from(2);
+                }
+            },
+            "--by" => match words.next() {
+                Some(columns) => by = Some(columns),
+                None => {
+                    eprintln!("error: `--by` needs the names of columns, such as `--by city,day`");
                     return ExitCode::from(2);
                 }
             },
@@ -169,6 +183,11 @@ fn main() -> ExitCode {
                 false => ExitCode::FAILURE,
             }
         }
+        ["diff", old, new] => match quartile::diff(old, new, by) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(_) => ExitCode::from(2),
+        },
         ["functions"] => {
             list();
             ExitCode::SUCCESS

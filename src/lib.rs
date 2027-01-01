@@ -15,6 +15,8 @@ mod csv;
 mod database;
 mod date;
 mod diag;
+#[cfg(not(target_arch = "wasm32"))]
+mod diff;
 mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 mod excel;
@@ -134,6 +136,29 @@ pub fn inspect(file: &Path, name: Option<&str>) -> bool {
         }
     }
     true
+}
+
+/// Prints what changed from one file to another. Returns whether they are the same.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn diff(old: &str, new: &str, by: Option<&str>) -> std::result::Result<bool, Failed> {
+    let read = |file: &str| match files::read(Path::new(file), &ast::Part::Only) {
+        Ok(table) => Ok(large::whole(&Arc::new(table))),
+        Err(e) => Err(format!("cannot read {file}: {e}")),
+    };
+    let report = read(old).and_then(|o| {
+        let n = read(new)?;
+        diff::report([old, new], &o, &n, by)
+    });
+    match report {
+        Ok(report) => {
+            host::print(&report.text);
+            Ok(report.same)
+        }
+        Err(e) => {
+            host::note(&format!("error: {e}\n"));
+            Err(Failed)
+        }
+    }
 }
 
 /// Something went wrong, and the error is already printed.

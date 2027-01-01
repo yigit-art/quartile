@@ -76,6 +76,7 @@ Osaka          2     45.1    22.55
   intervals, and CI checks them against SciPy and statsmodels.
 - **CSV, Excel, JSON and Parquet.** All of them are checked in the same way, and `save` writes them too. A file can also be at a web address: `load "https://..."`.
 - **SQLite and PostgreSQL.** `load "shop.sqlite" table "orders"`, or `query "select ..."`. A script is checked against the columns that the database has right now, and never changes it.
+- **See what changed.** `quartile diff old.csv new.csv` shows added, removed and changed rows and columns, whatever their order.
 - **The data can stay where it is.** `quartile schema` writes down the columns, types and gaps of your files. With that
   file, scripts are checked and tested without the data, and a run stops if the data has changed.
 - **Steps of your own.** A function can take a table and give one back, and is then used like any other step.
@@ -108,7 +109,7 @@ quartile new hello && cd hello
 quartile run main.qtl
 ```
 
-New to this? [Ten short lessons](https://yigit-art.github.io/quartile/learn.html) run in your browser. Then read the [language guide](docs/guide.md), or [Quartile for pandas users](docs/from-pandas.md).
+New to this? [Ten short lessons](https://yigit-art.github.io/quartile/learn.html) run in your browser. Then read the [language guide](docs/guide.md), or Quartile [for pandas users](docs/from-pandas.md) or [for SQL users](docs/from-sql.md).
 
 For VS Code there is [an extension](editors/vscode) that suggests the columns of your files while you
 write, underlines errors as you save, and runs scripts.

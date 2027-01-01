@@ -50,7 +50,7 @@ pub fn report(name: &str, table: &Table) -> String {
     out
 }
 
-fn grouped(n: usize) -> String {
+pub fn grouped(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, d) in digits.chars().enumerate() {
