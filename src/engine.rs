@@ -4,7 +4,7 @@ use crate::ast::JoinKind;
 use crate::host::{self, Clock, stop};
 use crate::interpret;
 use crate::ir::*;
-use crate::keys::{self, Index, NONE, group_ids};
+use crate::keys::{self, NONE, group_ids};
 use crate::large;
 use crate::page;
 use crate::parallel;
@@ -13,7 +13,8 @@ use crate::sort;
 use crate::table::{Column, Table};
 use crate::types::*;
 use crate::window;
-use std::sync::Arc;
+use std::ops::Range;
+use std::sync::{Arc, Mutex};
 
 /// `(inputs, start, end, outputs, captures, passed) -> rows written`
 pub type KernelFn =
@@ -84,6 +85,24 @@ impl Engine {
             }
             (table, done) = (Arc::new(start.table), start.steps);
         }
+        // A kernel whose values only go into an aggregate needs no table.
+        if let [PlanStep::Kernel(k), PlanStep::Compute(agg)] = &plan_ref.steps[done..] {
+            let started = Clock::start();
+            let compiled = kernels.clone().next();
+            if let Some((rows, passed, value)) =
+                compute_made(k, compiled, &self.funcs, &table, captures, agg)
+            {
+                if rows == 0 && agg.input.is_some() {
+                    stop_at_no_rows(agg, plan_ref.line);
+                }
+                if self.trace {
+                    let mut notes = filter_notes(k, table.rows, &passed);
+                    notes.push(format!("compute: used {rows} rows"));
+                    self.explain(&notes, &started);
+                }
+                return value;
+            }
+        }
         // How many rows the last sort got.
         let mut sorted = 0;
         for (at, step) in plan_ref.steps.iter().enumerate().skip(done) {
@@ -96,14 +115,7 @@ impl Engine {
             table = match step {
                 PlanStep::Kernel(k) => {
                     let (t, passed) = run_kernel(k, kernels.next(), &self.funcs, &table, captures);
-                    let mut left = before as i64;
-                    for (label, n) in k.filters.iter().zip(passed) {
-                        notes.push(format!("{label}: kept {n} of {left} rows"));
-                        left = n;
-                    }
-                    if notes.is_empty() {
-                        notes.push("computed columns".into());
-                    }
+                    notes = filter_notes(k, before, &passed);
                     Arc::new(t)
                 }
                 PlanStep::Sort(by) => {
@@ -220,6 +232,103 @@ impl Engine {
     }
 }
 
+fn filter_notes(k: &Kernel, rows: usize, passed: &[i64]) -> Vec<String> {
+    let mut left = rows as i64;
+    let mut notes = Vec::new();
+    for (label, n) in k.filters.iter().zip(passed) {
+        notes.push(format!("{label}: kept {n} of {left} rows"));
+        left = *n;
+    }
+    if notes.is_empty() {
+        notes.push("computed columns".into());
+    }
+    notes
+}
+
+/// Runs a kernel in pieces that fit in the cache, and gives the values to an
+/// aggregate. Returns how many rows there were, how many passed each filter,
+/// and the result.
+fn compute_made(
+    k: &Kernel,
+    compiled: Option<&KernelFn>,
+    funcs: &[TFunc],
+    table: &Table,
+    captures: *const i64,
+    agg: &AggCall,
+) -> Option<(usize, Vec<i64>, i64)> {
+    const PIECE: usize = 4096;
+    let wanted = agg.input.unwrap_or(0);
+    // Columns that are there already are faster as a whole.
+    if k.outputs.is_empty() || !is_written(k, k.outputs[wanted]) {
+        return None;
+    }
+    let inputs: Vec<*const i64> = table.columns.iter().map(|c| c.as_ptr()).collect();
+    let shared = Shared((inputs, captures));
+    let total = Mutex::new((0, vec![0; k.filters.len()]));
+    let read = |range: Range<usize>, give: &mut dyn FnMut(&[i64])| {
+        let (inputs, captures) = shared.get();
+        let mut buffers = vec![vec![0i64; PIECE.min(range.len())]; k.outputs.len()];
+        let outputs: Vec<*mut i64> = buffers.iter_mut().map(|b| b.as_mut_ptr()).collect();
+        let (mut rows, mut passed) = (0, vec![0; k.filters.len()]);
+        for start in range.clone().step_by(PIECE) {
+            let piece = start..range.end.min(start + PIECE);
+            let mut kept = vec![0; k.filters.len()];
+            let n = call(k, compiled, funcs, inputs, piece, &outputs, *captures, &mut kept);
+            passed.iter_mut().zip(kept).for_each(|(a, b)| *a += b);
+            rows += n;
+            give(&buffers[wanted][..n]);
+        }
+        let mut total = total.lock().unwrap();
+        total.0 += rows;
+        total.1.iter_mut().zip(passed).for_each(|(a, b)| *a += b);
+    };
+    let mut states = agg.input.map(|_| (agg.start)());
+    match &mut states {
+        Some(states) => {
+            if !states.add_made(table.rows, &read) {
+                return None;
+            }
+        }
+        None => {
+            let parts = parallel::parts(table.rows);
+            parallel::map(table.rows, parts, |range| read(range, &mut |_| ()));
+        }
+    }
+    let (rows, passed) = total.into_inner().unwrap();
+    let value = match states {
+        Some(_) if rows == 0 => 0,
+        Some(states) => states.finish()[0],
+        None => rows as i64,
+    };
+    Some((rows, passed, value))
+}
+
+/// Runs a kernel on some rows, and returns how many it wrote.
+#[allow(clippy::too_many_arguments)]
+fn call(
+    k: &Kernel,
+    compiled: Option<&KernelFn>,
+    funcs: &[TFunc],
+    inputs: &[*const i64],
+    rows: Range<usize>,
+    outputs: &[*mut i64],
+    captures: *const i64,
+    passed: &mut [i64],
+) -> usize {
+    let n = match compiled {
+        Some(f) => f(
+            inputs.as_ptr(),
+            rows.start as i64,
+            rows.end as i64,
+            outputs.as_ptr(),
+            captures,
+            passed.as_mut_ptr(),
+        ),
+        None => interpret::kernel(k, funcs, inputs, rows, outputs, captures, passed),
+    };
+    n as usize
+}
+
 pub fn run_kernel(
     k: &Kernel,
     compiled: Option<&KernelFn>,
@@ -252,18 +361,8 @@ pub fn run_kernel(
         let mut passed = vec![0i64; k.filters.len()];
         let start = range.start;
         let outputs: Vec<*mut i64> = outputs.iter().map(|p| p.wrapping_add(start)).collect();
-        let n = match compiled {
-            Some(f) => f(
-                inputs.as_ptr(),
-                range.start as i64,
-                range.end as i64,
-                outputs.as_ptr(),
-                *captures,
-                passed.as_mut_ptr(),
-            ),
-            None => interpret::kernel(k, funcs, inputs, range, &outputs, *captures, &mut passed),
-        };
-        (start, n as usize, passed)
+        let n = call(k, compiled, funcs, inputs, range, &outputs, *captures, &mut passed);
+        (start, n, passed)
     });
     let rows: usize = done.iter().map(|d| d.1).sum();
     let mut passed = vec![0; k.filters.len()];
@@ -402,58 +501,42 @@ fn join(
         on.iter().map(|c| t.columns[*c].clone()).collect()
     };
     let (on_left, on_right) = (key(left, on_left), key(right, on_right));
-    let (mut keys, exact) = keys::number(&[
+    let (keys, exact) = keys::number(&[
         (on_left.iter().collect(), left.rows),
         (on_right.iter().collect(), right.rows),
     ]);
-    let index = Index::new(keys.pop().unwrap(), exact);
-    let keys = &keys[0];
-    let parts = parallel::map(left.rows, parallel::parts(left.rows), |range| {
-        let (mut l, mut r, mut unmatched) = (Vec::new(), Vec::with_capacity(range.len()), 0);
-        // `l` stays empty as long as every left row gives exactly one row.
-        let start = range.start;
-        let mut plain = true;
-        for row in range {
-            let mut at = index.first(keys, row);
-            let alone = at != NONE && index.next(at) == NONE;
-            unmatched += (at == NONE) as usize;
-            if !alone && plain && (at != NONE || kind != JoinKind::Left) {
-                plain = false;
-                l.extend(start as u32..row as u32);
-            }
-            if at == NONE && kind != JoinKind::Left {
-                continue;
-            }
-            loop {
-                r.push(at);
-                if !plain {
-                    l.push(row as u32);
-                }
-                if at == NONE {
-                    break;
-                }
-                at = index.next(at);
-                if at == NONE {
-                    break;
-                }
-            }
-        }
-        if plain { (None, start, r, unmatched) } else { (Some(l), start, r, unmatched) }
-    });
-    let unmatched = parts.iter().map(|p| p.3).sum();
-    let mut columns = if parts.iter().all(|p| p.0.is_none()) {
-        left.columns.clone()
+    let (first, next) = keys::matches(&keys[0], &keys[1], exact);
+    let parts = parallel::parts(left.rows);
+    let count = |range: Range<usize>| first[range].iter().filter(|r| **r == NONE).count();
+    let unmatched = parallel::map(left.rows, parts, count).into_iter().sum();
+    let (mut columns, r) = if next.is_none() && (unmatched == 0 || kind == JoinKind::Left) {
+        // Every left row gives exactly one row.
+        (left.columns.clone(), first)
     } else {
-        let mut l = Vec::with_capacity(parts.iter().map(|p| p.2.len()).sum());
-        for (some, start, r, _) in &parts {
-            match some {
-                Some(some) => l.extend_from_slice(some),
-                None => l.extend(*start as u32..(start + r.len()) as u32),
+        let found = parallel::map(left.rows, parts, |range| {
+            let (mut l, mut r) = (Vec::with_capacity(range.len()), Vec::with_capacity(range.len()));
+            for row in range {
+                let mut at = first[row];
+                if at == NONE && kind != JoinKind::Left {
+                    continue;
+                }
+                loop {
+                    l.push(row as u32);
+                    r.push(at);
+                    at = match &next {
+                        Some(next) if at != NONE => next[at as usize],
+                        _ => NONE,
+                    };
+                    if at == NONE {
+                        break;
+                    }
+                }
             }
-        }
-        pick(&left.columns, &l)
+            (l, r)
+        });
+        let (l, r): (Vec<_>, Vec<_>) = found.into_iter().unzip();
+        (pick(&left.columns, &l.concat()), r.concat())
     };
-    let r: Vec<u32> = parts.into_iter().map(|p| p.2).collect::<Vec<_>>().concat();
     for c in take {
         let missing = right.schema[*c].ty.base.missing();
         let column = &right.columns[*c];

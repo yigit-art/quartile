@@ -3,6 +3,7 @@
 use crate::parallel;
 use crate::text;
 use crate::types::*;
+use ::std::ops::Range;
 
 /// Summarizes the values of one group. Large inputs are split between cores,
 /// each with its own state, and `merge` combines the states in row order.
@@ -30,9 +31,18 @@ pub trait Running {
     /// Takes some rows of the input column, the group of each, and the number
     /// of groups so far.
     fn add(&mut self, values: &[i64], groups: &[u32], n: usize);
+    /// Takes values that do not exist yet: `read` makes those of some of the
+    /// rows, piece by piece. Only for a single group; gives `false` if it
+    /// did nothing because this aggregate needs all values at once.
+    fn add_made(&mut self, _rows: usize, _read: &Read) -> bool {
+        false
+    }
     /// The result for each group. Every group must have got a value.
     fn finish(self: Box<Self>) -> Vec<i64>;
 }
+
+/// Makes the values of a range of rows, and passes them on in pieces.
+pub type Read<'a> = dyn Fn(Range<usize>, &mut dyn FnMut(&[i64])) + Sync + 'a;
 
 pub type Starter = fn() -> Box<dyn Running>;
 
@@ -129,7 +139,7 @@ struct States<A>(Vec<A>);
 impl<A: Aggregator> Running for States<A> {
     fn add(&mut self, values: &[i64], groups: &[u32], n: usize) {
         self.0.resize(n, A::default());
-        let work = |states: &mut [A], range: ::std::ops::Range<usize>| {
+        let work = |states: &mut [A], range: Range<usize>| {
             if let [only] = states {
                 // Working on a local copy keeps the state in registers.
                 let mut state = ::std::mem::take(only);
@@ -177,6 +187,21 @@ impl<A: Aggregator> Running for States<A> {
                 a.merge(b);
             }
         }
+    }
+
+    fn add_made(&mut self, rows: usize, read: &Read) -> bool {
+        self.0.resize(1, A::default());
+        let states = parallel::map(rows, parallel::parts(rows), |range| {
+            let mut state = A::default();
+            read(range, &mut |values| {
+                let mut own = ::std::mem::take(&mut state);
+                values.iter().for_each(|v| own.add(A::In::read(*v)));
+                state = own;
+            });
+            state
+        });
+        states.into_iter().for_each(|state| self.0[0].merge(state));
+        true
     }
 
     fn finish(self: Box<Self>) -> Vec<i64> {

@@ -4,6 +4,7 @@ use crate::table::Column;
 use crate::text::FastHasher;
 use std::borrow::Cow;
 use std::hash::Hasher;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 pub const NONE: u32 = u32::MAX;
 
@@ -324,122 +325,144 @@ pub fn scatter<T: Copy + Send + Sync>(
     (unsafe { out.done() }, starts)
 }
 
-/// The rows of a table by key.
-pub struct Index<'a> {
-    keys: Keys<'a>,
-    exact: bool,
-    heads: Heads,
-    /// The next row with the same key, if any key occurs more than once.
-    next: Option<Vec<u32>>,
-}
-
-enum Heads {
-    /// Keys are places, counted from the first number.
-    Direct(u64, Vec<u32>),
-    /// Tables of keys and rows, chosen by hash.
-    Hashed(Vec<Vec<(u64, u32)>>),
-}
-
-impl<'a> Index<'a> {
-    pub fn new(keys: Keys<'a>, exact: bool) -> Self {
-        let numbers = &keys.numbers[..];
-        let rows = numbers.len();
-        let parts = parallel::parts(rows);
-        let mut next = vec![NONE; rows];
-        let link = Cells::of(&mut next);
-        let direct = if exact { narrow(numbers, rows as u64 * 4 + 1024) } else { None };
-        let (heads, repeats) = if let Some((low, span)) = direct {
-            let size = span as usize + 1;
-            let mut heads = vec![NONE; size];
-            let cells = Cells::of(&mut heads);
-            // Every core fills a range of places from all rows. Going backwards
-            // leaves the rows of a key in order.
-            let repeats = parallel::map(size, parts, |range| {
-                // SAFETY: the ranges do not overlap, and a row has one place.
-                let mine = unsafe { cells.slice(range.clone()) };
-                let mut repeats = false;
-                for row in (0..rows).rev() {
-                    let place = numbers[row].wrapping_sub(low) as usize;
-                    if let Some(head) = mine.get_mut(place.wrapping_sub(range.start)) {
-                        if *head != NONE {
-                            unsafe { link.set(row, *head) };
-                            repeats = true;
-                        }
-                        *head = row as u32;
+/// For every row of `left` the first row of `right` with the same key, or
+/// `NONE`. If a key occurs more than once in `right`, also for every row of
+/// `right` the next one with the same key.
+pub fn matches(left: &Keys, right: &Keys, exact: bool) -> (Vec<u32>, Option<Vec<u32>>) {
+    /// So many keys have a table that fits in the cache of a core.
+    const IN_CACHE: usize = 1 << 14;
+    let (numbers, rows) = (&right.numbers[..], right.numbers.len());
+    let parts = parallel::parts(rows);
+    let mut next = vec![NONE; rows];
+    let link = Cells::of(&mut next);
+    let direct = if exact { narrow(numbers, rows as u64 * 4 + 1024) } else { None };
+    let (first, repeats) = if let Some((low, span)) = direct {
+        // Keys are places, counted from the lowest.
+        let mut heads = vec![NONE; span as usize + 1];
+        let cells = Cells::of(&mut heads);
+        // Every core fills a range of places from all rows. Going backwards
+        // leaves the rows of a key in order.
+        let repeats = parallel::map(span as usize + 1, parts, |range| {
+            // SAFETY: the ranges do not overlap, and a row has one place.
+            let mine = unsafe { cells.slice(range.clone()) };
+            let mut repeats = false;
+            for row in (0..rows).rev() {
+                let place = numbers[row].wrapping_sub(low) as usize;
+                if let Some(head) = mine.get_mut(place.wrapping_sub(range.start)) {
+                    if *head != NONE {
+                        unsafe { link.set(row, *head) };
+                        repeats = true;
                     }
+                    *head = row as u32;
                 }
-                repeats
-            });
-            (Heads::Direct(low, heads), repeats.contains(&true))
-        } else {
-            let tables = parallel::each((0..parts).collect(), |part| {
-                let mine = |number| chosen(hash(number), parts) == part;
-                let count = numbers.iter().filter(|n| mine(**n)).count();
-                let mask = (count * 2).next_power_of_two() - 1;
-                let mut slots = vec![(0, NONE); mask + 1];
-                let mut repeats = false;
-                for row in (0..rows as u32).rev() {
-                    let number = numbers[row as usize];
-                    if !mine(number) {
-                        continue;
-                    }
-                    let mut i = hash(number) as usize & mask;
-                    loop {
-                        let (n, head) = slots[i];
-                        if head == NONE {
-                            break;
-                        }
-                        if n == number && (exact || keys.same(head, &keys, row)) {
-                            // SAFETY: a row belongs to one part.
-                            unsafe { link.set(row as usize, head) };
-                            repeats = true;
-                            break;
-                        }
-                        i = (i + 1) & mask;
-                    }
-                    slots[i] = (number, row);
-                }
-                (slots, repeats)
-            });
-            let (tables, repeats): (Vec<_>, Vec<bool>) = tables.into_iter().unzip();
-            (Heads::Hashed(tables), repeats.contains(&true))
+            }
+            repeats
+        });
+        let first = parallel::fill(left.numbers.len(), |row| {
+            let place = left.numbers[row].wrapping_sub(low) as usize;
+            heads.get(place).copied().unwrap_or(NONE)
+        });
+        (first, repeats.contains(&true))
+    } else if rows <= IN_CACHE * 8 {
+        let all: Vec<(u64, u32)> = numbers.iter().copied().zip(0..).collect();
+        // SAFETY: nothing else uses `next`.
+        let (heads, repeats) = unsafe { Heads::new(&all, right, exact, &link) };
+        let first = parallel::fill(left.numbers.len(), |row| {
+            heads.first(&all, right, exact, left, (left.numbers[row], row as u32))
+        });
+        (first, repeats)
+    } else {
+        // Both sides are first sorted into bins by the hash of their key.
+        let bins = (rows / IN_CACHE).next_power_of_two().min(512);
+        let sorted = |keys: &Keys| {
+            let rows = keys.numbers.len();
+            scatter(rows, bins, parallel::parts(rows), |row| {
+                let number = keys.numbers[row];
+                ((hash(number) >> 32) as usize & (bins - 1), (number, row as u32))
+            })
         };
-        Index { keys, exact, heads, next: repeats.then_some(next) }
+        let ((l, l_starts), (r, r_starts)) = (sorted(left), sorted(right));
+        let mut first = Buffer::new(left.numbers.len());
+        let cells = first.cells();
+        let repeats = AtomicBool::new(false);
+        parallel::queue(bins, parts, |bin| {
+            let mine = &r[r_starts[bin]..r_starts[bin + 1]];
+            // SAFETY: a row is in one bin.
+            let (heads, some) = unsafe { Heads::new(mine, right, exact, &link) };
+            if some {
+                repeats.store(true, Relaxed);
+            }
+            for pair in &l[l_starts[bin]..l_starts[bin + 1]] {
+                let at = heads.first(mine, right, exact, left, *pair);
+                // SAFETY: as above.
+                unsafe { cells.set(pair.1 as usize, at) };
+            }
+        });
+        // SAFETY: every row is in a bin.
+        (unsafe { first.done() }, repeats.into_inner())
+    };
+    (first, repeats.then_some(next))
+}
+
+/// The first row of each key, by hash. The slots hold places in a list of
+/// numbers and rows.
+struct Heads(Vec<u32>);
+
+impl Heads {
+    /// Also links rows with the same key, and returns whether there are any.
+    ///
+    /// # Safety
+    /// No other thread may link these rows.
+    unsafe fn new(
+        list: &[(u64, u32)],
+        keys: &Keys,
+        exact: bool,
+        link: &Cells<u32>,
+    ) -> (Self, bool) {
+        let mask = (list.len() * 2).next_power_of_two() - 1;
+        let mut slots = vec![NONE; mask + 1];
+        let mut repeats = false;
+        // Going backwards leaves the rows of a key in order.
+        for (at, (number, row)) in list.iter().enumerate().rev() {
+            let mut i = hash(*number) as usize & mask;
+            loop {
+                if slots[i] == NONE {
+                    break;
+                }
+                let (n, head) = list[slots[i] as usize];
+                if n == *number && (exact || keys.same(head, keys, *row)) {
+                    unsafe { link.set(*row as usize, head) };
+                    repeats = true;
+                    break;
+                }
+                i = (i + 1) & mask;
+            }
+            slots[i] = at as u32;
+        }
+        (Heads(slots), repeats)
     }
 
-    /// The first row with the key that `other` has in a row, or `NONE`.
     #[inline(always)]
-    pub fn first(&self, other: &Keys, row: usize) -> u32 {
-        let number = other.numbers[row];
-        match &self.heads {
-            Heads::Direct(low, heads) => {
-                heads.get(number.wrapping_sub(*low) as usize).copied().unwrap_or(NONE)
+    fn first(
+        &self,
+        list: &[(u64, u32)],
+        keys: &Keys,
+        exact: bool,
+        other: &Keys,
+        (number, row): (u64, u32),
+    ) -> u32 {
+        let mask = self.0.len() - 1;
+        let mut i = hash(number) as usize & mask;
+        loop {
+            let at = self.0[i];
+            if at == NONE {
+                return NONE;
             }
-            Heads::Hashed(tables) => {
-                let h = hash(number);
-                let slots = &tables[chosen(h, tables.len())];
-                let mask = slots.len() - 1;
-                let mut i = h as usize & mask;
-                loop {
-                    let (n, head) = slots[i];
-                    if head == NONE
-                        || n == number && (self.exact || self.keys.same(head, other, row as u32))
-                    {
-                        return head;
-                    }
-                    i = (i + 1) & mask;
-                }
+            let (n, head) = list[at as usize];
+            if n == number && (exact || keys.same(head, other, row)) {
+                return head;
             }
+            i = (i + 1) & mask;
         }
     }
-
-    /// The next row with the same key, or `NONE`.
-    #[inline(always)]
-    pub fn next(&self, row: u32) -> u32 {
-        self.next.as_ref().map_or(NONE, |next| next[row as usize])
-    }
-}
-
-fn chosen(hash: u64, parts: usize) -> usize {
-    (((hash >> 32) * parts as u64) >> 32) as usize
 }

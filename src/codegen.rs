@@ -243,6 +243,26 @@ fn fixed() -> MemFlagsData {
     MemFlagsData::trusted().with_readonly(true).with_can_move(true)
 }
 
+/// Whether an expression of a row takes a few instructions and cannot fail, so
+/// that it may run when its value is not needed.
+fn is_simple(e: &TExpr) -> bool {
+    match &e.kind {
+        TKind::Const(_) | TKind::Capture(_) | TKind::Column(_) | TKind::Local(_) => true,
+        TKind::Not(a) | TKind::ToFloat(a) | TKind::IsMissing(a, _) => is_simple(a),
+        TKind::Neg(a) => Gen::ty_of(e).base == Base::Float && is_simple(a),
+        TKind::Arith(Op::Add | Op::Sub | Op::Mul, a, b) => {
+            Gen::ty_of(e).base == Base::Float && is_simple(a) && is_simple(b)
+        }
+        TKind::Compare(op, a, b) => {
+            (Gen::ty_of(a).base != Base::Str || matches!(op, Op::Eq | Op::Ne))
+                && is_simple(a)
+                && is_simple(b)
+        }
+        TKind::And(a, b) | TKind::Or(a, b) | TKind::Default(a, b) => is_simple(a) && is_simple(b),
+        _ => false,
+    }
+}
+
 impl Gen<'_, '_> {
     fn int(&mut self, v: i64) -> Value {
         self.b.ins().iconst(types::I64, v)
@@ -507,6 +527,14 @@ impl Gen<'_, '_> {
                 let c = self.b.ins().icmp(cc, x, y);
                 self.wide(c)
             }
+            TKind::And(a, b) if is_simple(b) => {
+                let (x, y) = (self.value(a), self.value(b));
+                self.b.ins().band(x, y)
+            }
+            TKind::Or(a, b) if is_simple(b) => {
+                let (x, y) = (self.value(a), self.value(b));
+                self.b.ins().bor(x, y)
+            }
             TKind::And(a, b) => {
                 let x = self.value(a);
                 self.choose(x, types::I64, |g| g.value(b), |g| g.int(0))
@@ -518,7 +546,7 @@ impl Gen<'_, '_> {
             TKind::Default(a, b) => {
                 let x = self.value(a);
                 let missing = self.is_missing(x);
-                if let TKind::Const(_) = b.kind {
+                if is_simple(b) {
                     let y = self.value(b);
                     self.b.ins().select(missing, y, x)
                 } else {
@@ -753,8 +781,28 @@ impl Gen<'_, '_> {
         self.b.switch_to_block(body);
 
         let mut counter = counters.iter();
-        for stage in &k.stages {
+        // Whether the row stays, if that is not decided by jumping. Jumps that
+        // the processor cannot guess cost more than some work in vain.
+        let mut stays: Option<Value> = None;
+        for (at, stage) in k.stages.iter().enumerate() {
             match stage {
+                Stage::Where(e)
+                    if written.len() <= 4
+                        && k.stages[at..].iter().all(|s| match s {
+                            Stage::Where(e) | Stage::Derive(_, e) => is_simple(e),
+                        }) =>
+                {
+                    let c = self.value(e);
+                    let c = match stays {
+                        Some(before) => self.b.ins().band(before, c),
+                        None => c,
+                    };
+                    stays = Some(c);
+                    let n = *counter.next().unwrap();
+                    let v = self.b.use_var(n);
+                    let v = self.b.ins().iadd(v, c);
+                    self.b.def_var(n, v);
+                }
                 Stage::Where(e) => {
                     let c = self.value(e);
                     let go = self.b.create_block();
@@ -780,7 +828,11 @@ impl Gen<'_, '_> {
             let at = self.b.ins().iadd(target, offset);
             self.b.ins().store(MemFlagsData::trusted(), v, at, 0);
         }
-        let n = self.b.ins().iadd_imm_s(n, 1);
+        // The next row overwrites one that does not stay.
+        let n = match stays {
+            Some(c) => self.b.ins().iadd(n, c),
+            None => self.b.ins().iadd_imm_s(n, 1),
+        };
         self.b.def_var(count, n);
         self.b.ins().jump(next, &[]);
 
