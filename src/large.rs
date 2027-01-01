@@ -465,7 +465,7 @@ impl TextWriter {
         if gzip {
             #[cfg(not(target_arch = "wasm32"))]
             {
-                let out = BufWriter::new(File::create_new(path)?);
+                let out = BufWriter::new(files::start_unfinished(path)?);
                 let encoder = flate2::write::GzEncoder::new(out, Default::default());
                 return Ok(Self::Gzip(Box::new(encoder)));
             }

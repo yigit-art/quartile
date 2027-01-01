@@ -134,11 +134,23 @@ pub fn write(table: &Table, path: &Path) -> Result<(), String> {
     }
 }
 
+/// Starts a file that gets its real name when it is complete.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn start_unfinished(path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::create_new(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => std::io::Error::other(format!(
+            "{} is there already; another run is writing it, or one was stopped and it can be deleted",
+            path.display()
+        )),
+        _ => e,
+    })
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn write_gzip(table: &Table, path: &Path, name: &Path) -> std::io::Result<()> {
     use std::io::{BufWriter, Write};
     let unfinished = pq::unfinished(path);
-    let file = std::fs::File::create_new(&unfinished)?;
+    let file = start_unfinished(&unfinished)?;
     let encode = || {
         let mut encoder = flate2::write::GzEncoder::new(BufWriter::new(file), Default::default());
         let format = Format::of(name);
