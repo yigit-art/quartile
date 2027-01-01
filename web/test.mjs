@@ -1,7 +1,7 @@
 // Runs the test scripts of the repository in WebAssembly:
 //   cargo build --release --lib --target wasm32-unknown-unknown && node web/test.mjs
 import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { examples } from "./examples.js";
 import { lessons } from "./lessons.js";
@@ -32,7 +32,10 @@ const same = (what, got, want) => {
   }
 };
 
-const data = readdirSync(join(root, "tests/data")).map((f) => [`../data/${f}`, readFileSync(join(root, "tests/data", f))]);
+const data = readdirSync(join(root, "tests/data"), { recursive: true, withFileTypes: true })
+  .filter((f) => f.isFile())
+  .map((f) => join(f.parentPath, f.name))
+  .map((f) => [`../data/${relative(join(root, "tests/data"), f).replaceAll("\\", "/")}`, readFileSync(f)]);
 data.push(["../../examples/orders.csv", readFileSync(join(root, "examples/orders.csv"))]);
 for (const dir of ["programs", "errors"]) {
   const lib = readdirSync(join(root, "tests", dir, "lib")).map((f) => [`lib/${f}`, readFileSync(join(root, "tests", dir, "lib", f))]);

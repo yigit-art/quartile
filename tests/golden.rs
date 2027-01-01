@@ -400,7 +400,7 @@ fn many_parquet_files() {
         "load \"p-*.parquet\" |> show",
         "load \"p-*.parquet\" |> drop missing |> show",
         "load \"p-*.parquet\" |> group n { all = sum(x ?? 0.0) / count() } |> sort n |> show",
-        "load \"p-*.parquet\" |> where t != \"b\" |> save \"out.csv\"\nload \"p-*.parquet\" |> summarize { n = count() } |> show",
+        "load \"p-*.parquet\" |> where (t ?? \"\") != \"b\" |> save \"out.csv\"\nload \"p-*.parquet\" |> summarize { n = count() } |> show",
     ] {
         let whole = run(&dir, script, &[], &[]);
         assert!(whole.1, "{}", whole.0);
