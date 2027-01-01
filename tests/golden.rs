@@ -156,6 +156,74 @@ fn other_formats_keep_everything() {
 }
 
 #[test]
+fn gzip_text_formats() {
+    use std::io::Read;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gzip");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/people.csv");
+    std::fs::copy(source, dir.join("people.csv")).unwrap();
+    let shown = run(&dir, "load \"people.csv\" |> show", &[], &[]);
+    assert!(shown.1);
+    for ending in ["csv", "TSV", "json", "jsonl", "ndjson"] {
+        let plain = format!("t.{ending}");
+        let save = |file: &str| format!("load \"people.csv\" |> save \"{file}\"");
+        assert_eq!(run(&dir, &save(&plain), &[], &[]), (String::new(), true));
+        let expected = std::fs::read(dir.join(&plain)).unwrap();
+        let gzip = format!("{plain}.gz");
+        for settings in [&[][..], &[("QUARTILE_BATCH", "50")]] {
+            assert_eq!(run(&dir, &save(&gzip), settings, &[]), (String::new(), true));
+            let file = std::fs::File::open(dir.join(&gzip)).unwrap();
+            let mut bytes = Vec::new();
+            flate2::read::MultiGzDecoder::new(file).read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, expected, "{gzip}");
+            assert_eq!(run(&dir, &format!("load \"{gzip}\" |> show"), settings, &[]), shown);
+        }
+    }
+}
+
+#[test]
+fn gzip_checks_every_member() {
+    use std::io::Write;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gzip-members");
+    std::fs::create_dir_all(&dir).unwrap();
+    let member = |bytes: &[u8]| {
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), Default::default());
+        encoder.write_all(bytes).unwrap();
+        encoder.finish().unwrap()
+    };
+    let mut data = [member(b"x\n1\n"), member(b"2\n")].concat();
+    let load = |bytes: &[u8]| {
+        std::fs::write(dir.join("parts.csv.GZ"), bytes).unwrap();
+        run(&dir, "print(load \"parts.csv.GZ\" |> compute count())", &[], &[])
+    };
+    assert_eq!(load(&data), ("2\n".into(), true));
+    let crc = data.len() - 8;
+    data[crc] ^= 1;
+    for bad in [&data[..crc], &data, b"plain text"] {
+        let (output, ok) = load(bad);
+        assert!(!ok && output.contains("gzip") && output.contains("parts.csv.GZ"), "{output}");
+    }
+}
+
+#[test]
+fn gzip_failed_save_keeps_existing_file() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gzip-save");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("input.csv"), "x\n1\n").unwrap();
+    let output = dir.join("out.csv.gz");
+    let unfinished = dir.join("out.csv.gz.unfinished");
+    std::fs::write(&output, "original").unwrap();
+    std::fs::write(&unfinished, "in use").unwrap();
+    for settings in [&[][..], &[("QUARTILE_BATCH", "7")]] {
+        let script = r#"load "input.csv" |> save "out.csv.gz""#;
+        let (message, ok) = run(&dir, script, settings, &[]);
+        assert!(!ok && message.contains("cannot save"), "{message}");
+        assert_eq!(std::fs::read(&output).unwrap(), b"original");
+        assert_eq!(std::fs::read(&unfinished).unwrap(), b"in use");
+    }
+}
+
+#[test]
 fn programs_that_need_no_installation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("standalone");

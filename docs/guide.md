@@ -81,6 +81,10 @@ such as `007`, stay text. A column name that is not a plain word goes in backquo
 | `.json`, `.jsonl`, `.ndjson` | a list of objects, or one object on each line |
 | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods` | the first sheet, or `load "sales.xlsx" sheet "March"` |
 
+In the installed version, add `.gz` to `.csv`, `.tsv`, `.json`, `.jsonl` or `.ndjson` for gzip compression.
+For example, `load "sales.csv.gz" |> save "sales.jsonl.gz"` reads compressed CSV and writes
+compressed JSON Lines. The whole input must fit in memory after decompression.
+
 In a JSON file, an object inside an object becomes columns with a dot: `` `place.city` ``. Lists stay as text. A file
 with one object that holds a single list of objects, such as `{"count": 2, "items": [...]}`, is read as that list. In
 an Excel sheet, the first row that has values holds the names.
@@ -267,7 +271,7 @@ gone, has another type, or has missing values where the schema allows none. New 
 
 ## Files larger than memory
 
-There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more is not kept in memory: checking the script reads it
+There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more, unless it is compressed with gzip, is not kept in memory: checking the script reads it
 once for its columns, and every pipeline that starts from it reads it again, in batches, taking only the
 columns it uses. A Parquet file is read one row group at a time. `where`, `derive`, `group`, `summarize`, `compute`, `take`, and a final `show` or `save` need no more
 memory for a longer file. The other steps, such as `sort` and `window`, and the aggregates `median` and `distinct`, keep the rows and columns that reach them, so put `where`
