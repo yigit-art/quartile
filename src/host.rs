@@ -81,6 +81,14 @@ mod inner {
             format!("  ({:.1} ms)", self.0.elapsed().as_secs_f64() * 1000.0)
         }
     }
+
+    #[cfg(test)]
+    #[test]
+    fn commands_for_the_terminal_become_signs() {
+        let all = "a\u{1b}[2Jb\tc\n\r\u{9b}é";
+        assert_eq!(harmless(all, true), "a\u{fffd}[2Jb\tc\n\u{fffd}\u{fffd}é");
+        assert_eq!(harmless(all, false), all);
+    }
 }
 
 /// The web page gives the files and shows the output, see `web/worker.js`.
