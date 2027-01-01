@@ -5,6 +5,11 @@ use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 
+/// `println!` that does not mind if nobody reads to the end, as with `| head`.
+macro_rules! say {
+    ($($part:tt)*) => { quartile::host::print(&(format!($($part)*) + "\n")) };
+}
+
 const HELP: &str = "\
 Quartile, a compiled language for data
 
@@ -124,7 +129,7 @@ fn main() -> ExitCode {
     let program = std::env::current_exe().unwrap_or_default();
     if let Some(own) = standalone::script_in(&program) {
         if !rest.is_empty() {
-            println!("{} is a program made with Quartile.\n{PROGRAM_HELP}", own.name);
+            say!("{} is a program made with Quartile.\n{PROGRAM_HELP}", own.name);
             return ExitCode::from(!["help", "--help", "-h"].contains(&rest[0]) as u8 * 2);
         }
         let dir = folder.as_deref().map(Path::new).or(program.parent()).unwrap_or(Path::new(""));
@@ -143,7 +148,7 @@ fn main() -> ExitCode {
             }
             match standalone::build(Path::new(file), base, out) {
                 Ok(made) => {
-                    println!("made {}", made.display());
+                    say!("made {}", made.display());
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
@@ -168,16 +173,16 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
             let dir = Path::new(file).parent().unwrap_or(Path::new(""));
-            println!("{}", quartile::complete(&src, dir));
+            say!("{}", quartile::complete(&src, dir));
             ExitCode::SUCCESS
         }
         ["new", name] => new(name),
         ["version" | "--version" | "-V"] => {
-            println!("quartile {}", env!("CARGO_PKG_VERSION"));
+            say!("quartile {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         [] | ["help" | "--help" | "-h"] => {
-            println!("{HELP}");
+            say!("{HELP}");
             ExitCode::SUCCESS
         }
         _ => {
@@ -227,7 +232,7 @@ fn write(script: &str, ending: &str, out: Option<&Path>, content: &str) -> ExitC
     let out = out.unwrap_or(Path::new(made.file_name().unwrap_or_default()));
     match std::fs::write(out, content) {
         Ok(()) => {
-            println!("made {}", out.display());
+            say!("made {}", out.display());
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -249,11 +254,11 @@ fn script(file: &str, folder: Option<&str>, options: Options) -> ExitCode {
 }
 
 fn list() {
-    println!("Functions, for `where`, `derive` and ordinary code:\n");
+    say!("Functions, for `where`, `derive` and ordinary code:\n");
     for f in functions::all() {
         let (params, ret) = f.code.signature();
         let params: Vec<String> = params.iter().map(|p| p.to_string()).collect();
-        println!(
+        say!(
             "  {}({}) -> {ret}\n      {} `{}` gives {}",
             f.name,
             params.join(", "),
@@ -262,12 +267,12 @@ fn list() {
             f.gives
         );
     }
-    println!("\nAggregates, for `group`, `summarize` and `compute`:\n");
+    say!("\nAggregates, for `group`, `summarize` and `compute`:\n");
     for a in aggregates::all() {
         let inputs: Vec<String> = a.kinds.iter().map(|k| k.input.to_string()).collect();
         let takes = if a.name == "count" { String::new() } else { inputs.join(" or ") };
         let example: Vec<String> = a.example.iter().map(|v| v.to_string()).collect();
-        println!(
+        say!(
             "  {}({takes})\n      {} For {} it gives {}",
             a.name,
             a.about,
@@ -275,9 +280,9 @@ fn list() {
             a.gives
         );
     }
-    println!("\nWindow functions, for `window`, which can also use the aggregates:\n");
+    say!("\nWindow functions, for `window`, which can also use the aggregates:\n");
     for w in window::WINDOWS {
-        println!("  {}\n      {}", w.form, w.about);
+        say!("  {}\n      {}", w.form, w.about);
     }
 }
 
@@ -290,7 +295,7 @@ fn new(name: &str) -> ExitCode {
     };
     match write() {
         Ok(()) => {
-            println!("Made {name}. Try:\n  cd {name}\n  quartile run main.qtl");
+            say!("Made {name}. Try:\n  cd {name}\n  quartile run main.qtl");
             ExitCode::SUCCESS
         }
         Err(e) => {

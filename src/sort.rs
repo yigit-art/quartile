@@ -1,4 +1,5 @@
 //! Sorting on all cores.
+use crate::engine::pick;
 use crate::keys::scatter;
 use crate::parallel::{self, Buffer};
 use crate::table::{Column, Table};
@@ -8,6 +9,31 @@ use std::cmp::Ordering;
 
 /// The rows of a table in the wanted order, or only the first `limit` of them.
 pub fn order(table: &Table, by: &[(usize, bool)], limit: usize) -> Vec<u32> {
+    if by.len() > 1 && limit > 0 && limit < table.rows / 64 {
+        // Only rows that are among the first by the first column can be
+        // among the first by all.
+        let (c, down) = by[0];
+        let first = key(&table.columns[c], table.schema[c].ty.base, down).0;
+        let last = first[*sort(&first, limit, |_, _| Ordering::Equal).last().unwrap() as usize];
+        let parts = parallel::parts(table.rows);
+        let rows = parallel::map(table.rows, parts, |range| {
+            range.filter(|row| first[*row] <= last).map(|row| row as u32).collect::<Vec<u32>>()
+        })
+        .concat();
+        if rows.len() < table.rows / 4 {
+            let few = Table {
+                schema: table.schema.clone(),
+                columns: pick(&table.columns, &rows),
+                rows: rows.len(),
+                large: None,
+            };
+            return order_all(&few, by, limit).into_iter().map(|i| rows[i as usize]).collect();
+        }
+    }
+    order_all(table, by, limit)
+}
+
+fn order_all(table: &Table, by: &[(usize, bool)], limit: usize) -> Vec<u32> {
     let mut keys: Vec<(Vec<u64>, u32)> = by
         .iter()
         .map(|(c, down)| key(&table.columns[*c], table.schema[*c].ty.base, *down))

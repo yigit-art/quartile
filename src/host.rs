@@ -10,7 +10,13 @@ mod inner {
     use std::time::Instant;
 
     pub fn print(s: &str) {
-        print!("{s}");
+        match std::io::stdout().write_all(s.as_bytes()) {
+            // The reader, such as `head`, has seen enough. The script may
+            // still have files to save.
+            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => {}
+            Err(e) => stop(&format!("cannot print: {e}")),
+            Ok(()) => {}
+        }
     }
 
     /// Prints something that is not a result, such as an error.

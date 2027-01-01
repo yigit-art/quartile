@@ -19,7 +19,7 @@ mod excel;
 mod files;
 pub mod functions;
 mod hints;
-mod host;
+pub mod host;
 mod inspect;
 mod interpret;
 mod json;
