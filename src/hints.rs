@@ -44,6 +44,7 @@ const STEPS: Hints = &[
         "use `compare`, such as `|> compare revenue by variant`",
     ),
     (&["bar", "barplot", "bar_chart", "barh"], "use `bars`, such as `|> bars revenue by city`"),
+    (&["box", "boxplot", "box_plot"], "use `boxes`, such as `|> boxes price by city`"),
     (&["hist"], "use `histogram`, such as `|> histogram price`"),
     (
         &["line", "scatter", "chart", "lineplot", "draw"],
