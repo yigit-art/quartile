@@ -157,7 +157,7 @@ same results. The scripts are in [`bench/`](bench); run them on your own compute
 
 There are no times of day and no databases. JSON and Excel files have to fit in memory, and
 Excel and Parquet do not work in the browser version. Your own table functions cannot call themselves.
-If one of these is what you need, [open an issue](https://github.com/yigit-art/quartile/issues) or build it.
+If one of these is what you need, [open an issue](https://github.com/yigit-art/quartile/issues) or build it. The [roadmap](ROADMAP.md) says what comes next.
 
 ## Contributing
 
