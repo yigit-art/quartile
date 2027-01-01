@@ -49,8 +49,55 @@ const STEPS: Hints = &[
         &["line", "scatter", "chart", "lineplot", "draw"],
         "use `plot`, such as `|> plot revenue by day`",
     ),
+    (
+        &[
+            "over",
+            "partition",
+            "partition_by",
+            "rolling",
+            "shift",
+            "lag",
+            "lead",
+            "cumsum",
+            "rank",
+            "diff",
+            "expanding",
+        ],
+        "use `window`, such as `|> window city { total = running_sum(price) }`",
+    ),
+    (
+        &["pivot_table", "pivot_wider", "spread", "crosstab", "unstack", "dcast", "cast"],
+        "use `pivot`, such as `|> pivot city by month { sum(price) }`",
+    ),
+    (
+        &["melt", "pivot_longer", "gather", "stack"],
+        "use `unpivot`, such as `|> unpivot jan, feb to month, price`",
+    ),
     (&["describe", "info"], "`quartile inspect file.csv` describes a whole file"),
 ];
+
+const WINDOWS: Hints = &[
+    (&["lag", "shift", "prev"], "use `previous`, such as `previous(price)`"),
+    (&["lead"], "use `next`, such as `next(price)`"),
+    (&["diff", "delta"], "use `change`, such as `change(price)`"),
+    (&["cumsum", "cum_sum"], "use `running_sum`"),
+    (&["cummax", "cum_max"], "use `running_max`"),
+    (&["cummin", "cum_min"], "use `running_min`"),
+    (&["cummean", "cum_mean", "expanding"], "use `running_mean`"),
+    (
+        &["rolling", "rolling_mean", "moving_average", "moving_avg", "rollmean", "sma"],
+        "use `moving_mean`, such as `moving_mean(price, 7)`",
+    ),
+    (&["rolling_sum"], "use `moving_sum`, such as `moving_sum(price, 7)`"),
+    (&["rolling_min"], "use `moving_min`, such as `moving_min(price, 7)`"),
+    (&["rolling_max"], "use `moving_max`, such as `moving_max(price, 7)`"),
+    (&["cumcount", "cum_count", "index", "row"], "use `row_number()`"),
+    (&["min_rank", "dense_rank", "percent_rank"], "use `rank`, such as `rank(price)`"),
+];
+
+pub fn window(word: &str) -> Option<&'static str> {
+    find(WINDOWS, word)
+}
 
 pub fn step(word: &str) -> Option<&'static str> {
     find(STEPS, word)
@@ -88,7 +135,10 @@ const FUNCTIONS: Hints = &[
 ];
 
 pub fn function(word: &str) -> Option<&'static str> {
-    find(FUNCTIONS, word)
+    find(FUNCTIONS, word).or_else(|| {
+        let used = find(WINDOWS, word).is_some();
+        used.then_some("use the step `|> window`, such as `|> window { before = previous(price) }`")
+    })
 }
 
 const VALUES: Hints = &[

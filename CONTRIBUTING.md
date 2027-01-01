@@ -42,7 +42,7 @@ Other small things:
 - a translation of the README
 
 Larger things, best discussed in an issue first: times of day, more kinds of charts,
-pivot tables, rolling windows, extensions for other editors, faster CSV reading.
+reading from databases, extensions for other editors, faster CSV reading.
 
 ## Working on the code
 
@@ -62,6 +62,7 @@ cargo fmt && cargo clippy --all-targets
 | `engine.rs` | runs kernels on all cores; sort, group and join |
 | `large.rs` | runs the first steps on files that do not fit into memory |
 | `chart.rs` | `bars`, `histogram` and `plot` |
+| `window.rs`, `pivot.rs` | `window`; `pivot` and `unpivot` |
 | `stats.rs` | `correlate`, `regress` and `compare` |
 | `inspect.rs`, `hints.rs` | `quartile inspect`; help for habits from other languages |
 | `host.rs` | the terminal and files, or the web page |
@@ -71,7 +72,8 @@ cargo fmt && cargo clippy --all-targets
 
 To test a change to the language, add a script to `tests/programs`, or to `tests/errors` if it should
 fail, and run `BLESS=1 cargo test --test golden`. That writes the output to a `.out` file; read it
-before you commit it. `python bench/compare.py` checks results against pandas on random tables.
+before you commit it. `python bench/compare.py` and
+`python bench/compare_windows.py` check results against pandas on random tables.
 
 The tests run every script twice, compiled and interpreted, so a change to `codegen.rs` usually needs the same
 change in `interpret.rs`. To work on the [playground](https://yigit-art.github.io/quartile/) in `web/`:

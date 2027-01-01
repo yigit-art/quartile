@@ -1,0 +1,1 @@
+table { a = [9223372036854775807, 1] } |> window { x = running_sum(a) } |> show

@@ -1,0 +1,6 @@
+error: there is no step `melt`
+ --> tests/errors/habit_melt.qtl:2:6
+  |
+2 | t |> melt day, price |> show
+  |      ^^^^
+  = help: use `unpivot`, such as `|> unpivot jan, feb to month, price`

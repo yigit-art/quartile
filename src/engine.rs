@@ -7,9 +7,11 @@ use crate::ir::*;
 use crate::keys::{self, Index, NONE, group_ids};
 use crate::large;
 use crate::parallel;
+use crate::pivot;
 use crate::sort;
 use crate::table::{Column, Table};
 use crate::types::*;
+use crate::window;
 use std::sync::Arc;
 
 /// `(inputs, start, end, outputs, captures, passed) -> rows written`
@@ -112,6 +114,26 @@ impl Engine {
                 PlanStep::Group { keys, aggs, schema } => {
                     let t = group(&table, *keys, aggs, schema.clone(), plan_ref.line);
                     notes.push(format!("group: {before} rows became {}", t.rows));
+                    Arc::new(t)
+                }
+                PlanStep::Window { keys, calls, schema } => {
+                    let (t, groups) =
+                        window::run(&table, keys, calls, schema.clone(), capture, plan_ref.line);
+                    notes.push(match keys.len() {
+                        0 => format!("window: over all {before} rows"),
+                        _ => format!("window: over {groups} groups in {before} rows"),
+                    });
+                    Arc::new(t)
+                }
+                PlanStep::Pivot { keys, values, agg, schema } => {
+                    let (t, used) =
+                        pivot::wide(&table, *keys, values, agg, schema.clone(), plan_ref.line);
+                    notes.push(format!("pivot: {used} of {before} rows became {}", t.rows));
+                    Arc::new(t)
+                }
+                PlanStep::Unpivot { keep, names, schema } => {
+                    let t = pivot::long(&table, *keep, names, schema.clone());
+                    notes.push(format!("unpivot: {before} rows became {}", t.rows));
                     Arc::new(t)
                 }
                 PlanStep::Stat(stat, schema) => {
@@ -277,7 +299,7 @@ pub fn pick(columns: &[Column], index: &[u32]) -> Vec<Column> {
     columns.iter().map(pick).collect()
 }
 
-fn check_size(rows: usize) {
+pub fn check_size(rows: usize) {
     if rows >= NONE as usize {
         stop("tables of more than 4 billion rows are not supported yet");
     }
@@ -311,7 +333,13 @@ pub fn stop_at_no_rows(agg: &AggCall, line: usize) -> ! {
     stop(&format!("`{}` on line {line} got no rows, so it has no result", agg.name))
 }
 
-fn aggregate_column(table: &Table, agg: &AggCall, ids: &[u32], n: usize, line: usize) -> Vec<i64> {
+pub fn aggregate_column(
+    table: &Table,
+    agg: &AggCall,
+    ids: &[u32],
+    n: usize,
+    line: usize,
+) -> Vec<i64> {
     if table.rows == 0 && n > 0 && agg.input.is_some() {
         stop_at_no_rows(agg, line);
     }

@@ -126,6 +126,47 @@ orders |> group city { n = count() } |> sort -n |> show
 
 Groups come in the order in which they first appear; add `sort city` for the order pandas uses.
 
+## Look at other rows
+
+```python
+by_city = orders.sort_values("order").groupby("city")["price"]
+orders["so_far"] = by_city.cumsum()
+orders["before"] = by_city.shift(1)
+orders["change"] = by_city.diff()
+orders["average"] = by_city.rolling(2).mean().reset_index(level=0, drop=True)
+orders["place"] = by_city.rank(method="min", ascending=False)
+orders["share"] = orders["price"] / by_city.transform("sum")
+```
+
+```quartile
+orders
+    |> sort order
+    |> window city {
+        so_far = running_sum(price)
+        before = previous(price)
+        change = change(price)
+        average = moving_mean(price, 2)
+        place = rank(-price)
+        all = sum(price)
+    }
+    |> derive share = price / all
+    |> show
+```
+
+## Pivot tables
+
+```python
+orders.pivot_table(index="city", columns="product", values="price", aggfunc="sum").reset_index()
+orders.melt(id_vars=["order", "city"], value_vars=["price", "discount"], var_name="what", value_name="value")
+```
+
+```quartile
+orders |> pivot city by product { sum(price) } |> show
+orders |> select order, city, price, discount |> unpivot price, discount to what, value |> show
+```
+
+`melt` puts all rows of the first column before those of the second; `unpivot` keeps the values of a row together.
+
 ## Sort
 
 ```python
@@ -215,6 +256,5 @@ orders |> save "out.json"
 
 ## When to stay with pandas
 
-Quartile has only simple charts, no databases, no pivot tables, no rolling windows, no
-time zones and no notebooks, and scripts cannot use Python libraries. If your work needs those, pandas or Polars is
+Quartile has only simple charts, no databases, no time zones and no notebooks, and scripts cannot use Python libraries. If your work needs those, pandas or Polars is
 the better tool today. If you miss one of them, [tell us](https://github.com/yigit-art/quartile/issues).

@@ -1,6 +1,6 @@
 mod standalone;
 
-use quartile::{Mode, Options, aggregates, functions};
+use quartile::{Mode, Options, aggregates, functions, window};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -12,7 +12,7 @@ Quartile, a compiled language for data
   quartile test FILE            run the tests in it
   quartile build FILE           make a program of it that runs without Quartile
   quartile inspect FILE         show what is in a file and what looks wrong with it
-  quartile functions            list the built-in functions and aggregates
+  quartile functions            list the built-in functions, aggregates and window functions
   quartile new NAME             make a folder with an example to start from
   quartile version              print the version
 
@@ -181,6 +181,10 @@ fn list() {
             example.join(", "),
             a.gives
         );
+    }
+    println!("\nWindow functions, for `window`, which can also use the aggregates:\n");
+    for w in window::WINDOWS {
+        println!("  {}\n      {}", w.form, w.about);
     }
 }
 

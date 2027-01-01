@@ -70,6 +70,8 @@ Osaka          2     45.1    22.55
   numbers far from the rest, numbers stored as text, and different spellings of the same thing.
 - **Files can be larger than memory.** Large files are read in batches, only the columns a script uses. Filtering and
   grouping 650 million rows (19 GB) took 112 seconds and 0.5 GB of memory on a 4-core cloud machine.
+- **Running totals and pivot tables.** `window` adds moving averages, ranks and the previous row to every row, and `pivot`
+  knows the names of its new columns before anything runs.
 - **Everyday statistics are steps.** `correlate`, `regress` and `compare` (for A/B tests) give tables with confidence
   intervals, and CI checks them against SciPy and statsmodels.
 - **CSV, Excel, JSON and Parquet.** All of them are checked in the same way, and `save` writes them too.
@@ -141,7 +143,7 @@ with a million different texts is also much faster in Polars. All three give the
 
 ## What is missing
 
-There are no times of day, no pivot tables and no rolling windows. JSON and Excel files have to fit in memory, and
+There are no times of day and no databases. JSON and Excel files have to fit in memory, and
 Excel and Parquet do not work in the browser version. Your own table functions cannot call themselves.
 If one of these is what you need, [open an issue](https://github.com/yigit-art/quartile/issues) or build it.
 

@@ -1,0 +1,6 @@
+error: there already is a column `price`
+ --> tests/errors/window_name.qtl:2:15
+  |
+2 | t |> window { price = running_sum(price) } |> show
+  |               ^^^^^
+  = help: give the new column another name; `drop` can remove the old one later

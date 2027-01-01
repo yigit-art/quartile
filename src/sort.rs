@@ -38,7 +38,7 @@ pub fn order(table: &Table, by: &[(usize, bool)], limit: usize) -> Vec<u32> {
 
 /// Numbers from 0 whose order is the wanted one, and how many bits they need.
 /// Missing values always come last.
-fn key(column: &Column, base: Base, down: bool) -> (Vec<u64>, u32) {
+pub fn key(column: &Column, base: Base, down: bool) -> (Vec<u64>, u32) {
     let ranks = if base == Base::Str { ranks(column) } else { Vec::new() };
     let plain = |raw: i64| match base {
         Base::Str => ranks[raw as usize] as i64,
@@ -93,7 +93,7 @@ fn ranks(column: &Column) -> Vec<u32> {
 }
 
 /// The order of rows by key, then by `tie`, then as they were.
-fn sort(keys: &[u64], limit: usize, tie: impl Fn(u32, u32) -> Ordering + Sync) -> Vec<u32> {
+pub fn sort(keys: &[u64], limit: usize, tie: impl Fn(u32, u32) -> Ordering + Sync) -> Vec<u32> {
     let rows = keys.len();
     let compare = |a: &(u64, u32), b: &(u64, u32)| {
         a.0.cmp(&b.0).then_with(|| tie(a.1, b.1)).then(a.1.cmp(&b.1))

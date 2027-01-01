@@ -57,6 +57,8 @@ quartile run main.qtl
   bir dosya üretir.
 - **Python ile çalışır.** [`quartile.run(script, orders=df)`](python/README.md) pandas ve Polars tablolarını alır ve
   sonucu yine tablo olarak verir.
+- **Birikimli toplam ve özet tablolar.** `window` her satıra hareketli ortalama, sıra numarası ya da önceki satırı ekler;
+  `pivot` yeni sütunların adını program çalışmadan bilir.
 - **Grafikler de var.** `bars`, `histogram` ve `plot` terminalde çizer ya da SVG olarak kaydeder.
 - **Testler dilin içinde.** `test` blokları yaz, `quartile test` ile çalıştır.
 

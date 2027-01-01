@@ -28,6 +28,7 @@ mod large;
 mod lexer;
 mod parallel;
 mod parser;
+mod pivot;
 #[cfg(not(target_arch = "wasm32"))]
 mod pq;
 mod runtime;
@@ -36,6 +37,7 @@ mod stats;
 mod table;
 mod text;
 pub mod types;
+pub mod window;
 
 use std::path::Path;
 use std::sync::Arc;

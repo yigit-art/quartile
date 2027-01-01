@@ -73,6 +73,9 @@ pub struct Field {
     /// How many values were missing out of how many, when the column comes
     /// straight from a file. Only used to write better error messages.
     pub seen: Option<(usize, usize)>,
+    /// The table and column that all values come from, if the compiler can look
+    /// at them. Steps may have left some out.
+    pub origin: Option<(usize, usize)>,
 }
 
 pub type Schema = Vec<Field>;

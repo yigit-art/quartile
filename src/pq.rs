@@ -319,7 +319,7 @@ pub fn read(path: &Path) -> Result<Table, String> {
         let base = base_of(kind, parts.iter().all(|p| p.only_dates));
         let missing = parts.iter().map(|p| p.missing).sum();
         let ty = Ty { base, maybe: missing > 0 };
-        schema.push(Field { name, ty, seen: Some((missing, file.rows)) });
+        schema.push(Field { name, ty, seen: Some((missing, file.rows)), origin: None });
         let mut parts: Vec<Vec<i64>> = parts.into_iter().map(|p| p.finish(kind, base)).collect();
         columns.push(Arc::new(if parts.len() == 1 { parts.remove(0) } else { parts.concat() }));
     }
@@ -341,6 +341,7 @@ pub fn scan(path: &Path) -> Result<(Schema, usize), String> {
         name,
         ty: Ty { base: base_of(kind, only_dates), maybe: missing > 0 },
         seen: Some((missing, file.rows)),
+        origin: None,
     };
     Ok((file.names.into_iter().zip(file.kinds).zip(seen).map(field).collect(), file.rows))
 }

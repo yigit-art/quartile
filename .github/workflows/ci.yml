@@ -31,6 +31,7 @@ jobs:
       - run: cargo build --release
       - run: pip install pandas numpy scipy statsmodels polars pyarrow openpyxl
       - run: python bench/compare.py 25
+      - run: python bench/compare_windows.py 12
       - run: python bench/compare_stats.py 25
       - run: python bench/compare_parquet.py 25
       - run: python bench/compare_files.py 20

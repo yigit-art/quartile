@@ -1,0 +1,5 @@
+error: `running_sum` does not work on str
+ --> tests/errors/window_text.qtl:2:31
+  |
+2 | t |> window { x = running_sum(city) } |> show
+  |                               ^^^^

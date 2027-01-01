@@ -10,7 +10,7 @@ use crate::ir::{AggCall, Plan, PlanStep};
 use crate::json;
 use crate::keys::group_ids;
 use crate::table::{Column, SHOWN, Table};
-use crate::text::FastMap;
+use crate::text::{self, FastMap};
 use crate::types::*;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{excel, files, pq};
@@ -214,6 +214,36 @@ pub fn whole(table: &Arc<Table>) -> Arc<Table> {
         true
     });
     Arc::new(all.table(table.schema.clone()))
+}
+
+/// The different values of a column in order, without `missing`, or `None` if
+/// there are more than `limit`.
+pub fn values(table: &Table, column: usize, limit: usize) -> Option<Vec<i64>> {
+    let mut found = FastMap::default();
+    let base = table.schema[column].ty.base;
+    let mut look = |values: &[i64]| {
+        for v in values.iter().filter(|v| !base.is_missing(**v)) {
+            if found.insert(*v, ()).is_none() && found.len() > limit {
+                return false;
+            }
+        }
+        true
+    };
+    if table.large.is_none() {
+        look(&table.columns[column]);
+    } else {
+        let needed: Vec<bool> = (0..table.schema.len()).map(|i| i == column).collect();
+        each_batch(table, &needed, |batch| look(&batch.columns[column]));
+    }
+    if found.len() > limit {
+        return None;
+    }
+    let mut found: Vec<i64> = found.into_keys().collect();
+    match base {
+        Base::Str => found.sort_by_key(|id| text::get(*id)),
+        _ => found.sort(),
+    }
+    Some(found)
 }
 
 /// The first steps of a pipeline on a large file.

@@ -1,0 +1,4 @@
+fn pick(a: bool) -> table {
+    if a { table { k = [1], v = ["x"] } } else { table { k = [1], v = ["y"] } }
+}
+pick(true) |> pivot k by v { count() } |> show

@@ -1,0 +1,6 @@
+error: `day` is int, but `city` is str
+ --> tests/errors/unpivot_types.qtl:1:52
+  |
+1 | table { city = ["A"], day = [1] } |> unpivot city, day to name, value |> show
+  |                                                    ^^^
+  = help: the columns become one, so they need the same type; change one with `derive` first

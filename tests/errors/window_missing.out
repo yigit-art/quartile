@@ -1,0 +1,6 @@
+error: `tip` may be missing here
+ --> tests/errors/window_missing.qtl:2:31
+  |
+2 | t |> window { x = running_sum(tip) } |> show
+  |                               ^^^
+  = help: 1 of 2 rows have no `tip`; give a replacement with `tip ?? ...`, or remove those rows first with `|> drop missing tip`

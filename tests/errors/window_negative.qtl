@@ -1,0 +1,3 @@
+let t = table { city = ["A", "B"], day = [1, 2], price = [1.5, 2.5], tip = [1, missing] }
+let n = -1
+t |> window { x = previous(price, n) } |> show

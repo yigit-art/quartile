@@ -6,6 +6,7 @@ use crate::functions::Function;
 use crate::stats::Stat;
 use crate::table::Table;
 use crate::types::{Schema, Ty};
+use crate::window::WindowCall;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -117,6 +118,27 @@ pub enum PlanStep {
         schema: Arc<Schema>,
     },
     Compute(AggCall),
+    /// Adds columns. `keys` are columns of the table, and any columns beyond
+    /// the schema are only there for the calls.
+    Window {
+        keys: Vec<usize>,
+        calls: Vec<WindowCall>,
+        schema: Arc<Schema>,
+    },
+    /// The first `keys` columns name the rows, and the next one the columns,
+    /// one for each of `values`.
+    Pivot {
+        keys: usize,
+        values: Vec<i64>,
+        agg: AggCall,
+        schema: Arc<Schema>,
+    },
+    /// Keeps the first columns, and puts the others, called `names`, into rows.
+    Unpivot {
+        keep: usize,
+        names: Vec<i64>,
+        schema: Arc<Schema>,
+    },
     /// Uses all columns of the table before it.
     Stat(Stat, Arc<Schema>),
     Join {

@@ -1,0 +1,1 @@
+table { city = ["A"], day = [1] } |> unpivot city, day to name, value |> show

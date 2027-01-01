@@ -1,0 +1,2 @@
+let t = table { city = ["A", "B"], day = [1, 2], price = [1.5, 2.5], tip = [1, missing] }
+t |> derive next_day = day + 1 |> pivot city by next_day { sum(price) } |> show

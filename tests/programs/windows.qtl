@@ -1,0 +1,32 @@
+let t = table {
+  city = ["A","B","A","A","B","A"]
+  day = [@2026-01-01, @2026-01-01, @2026-01-02, @2026-01-03, @2026-01-02, @2026-01-04]
+  price = [5, 7, 3, 3, 10, 8]
+  x = [1.5, missing, 2.5, 0.5, 1.0, 2.0]
+}
+t |> window city {
+   n = row_number(), place = rank(-price), before = previous(price), after = next(x, 2)
+   diff = change(price), total = running_sum(price), low = running_min(price * 2), avg = running_mean(price)
+   m2 = moving_mean(price, 2), s3 = moving_sum(price, 3), top = moving_max(day, 2), share = sum(price)
+} |> derive part = price / share |> show
+t |> sort -price |> window { place = rank(city), total = running_sum(price), rows = count(), d = change(day) } |> show
+t |> pivot city by day { sum(price) } |> show
+t |> pivot day by city { count() } |> show
+t |> derive m = month_start(day) |> pivot m, city by price in [3, 10] { mean(price) } |> show
+t |> pivot city by day { sum(price) } |> unpivot `2026-01-01`, `2026-01-02` to day, price |> show
+# A window over nothing, in another order, and longer than the table.
+t |> where price > 100 |> window city { n = row_number(), all = sum(price), m = moving_sum(price, 2) } |> show
+t |> where price > 100 |> pivot city by day { count() } |> show
+t |> sort day |> window { far = previous(city, 9), long = moving_mean(price, 9), same = moving_min(price, 1) } |> show
+# The number of rows can be a variable.
+let days = 2
+t |> window city { back = change(price, days + 1) } |> show
+# Yes or no, and values that no row has.
+t |> derive cheap = price < 6 |> pivot city by cheap { count() } |> rename low = `true` |> show
+t |> pivot city by price in [8, 99] { max(day) } |> show
+# A table function sees the values of the table it gets.
+fn wide(t: table) -> table { t |> pivot id by kind { sum(n) } }
+table { id = [1, 1], kind = ["a", "b"], n = [1, 2] } |> wide |> show
+table { id = [1, 1], kind = ["x", "y"], n = [3, 4] } |> wide |> show
+load "../data/people.csv" |> drop missing city |> pivot active by city { count() } |> show
+table { k = [1, 2], a = [1, missing], b = [1.5, 2.5] } |> unpivot a, b to name, value |> show

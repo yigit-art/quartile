@@ -1,0 +1,2 @@
+let t = table { city = ["A", "B"], day = [1, 2], price = [1.5, 2.5], tip = [1, missing] }
+t |> window { x = moving_mean(price, 0) } |> show

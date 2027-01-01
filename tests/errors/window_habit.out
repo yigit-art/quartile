@@ -1,0 +1,6 @@
+error: there is no window function `lag`
+ --> tests/errors/window_habit.qtl:2:24
+  |
+2 | t |> window city { x = lag(price) } |> show
+  |                        ^^^
+  = help: use `previous`, such as `previous(price)`

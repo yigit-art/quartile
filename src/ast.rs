@@ -94,6 +94,8 @@ pub enum JoinKind {
 pub struct Agg {
     pub func: Name,
     pub arg: Option<Expr>,
+    /// The second argument, which only some calls in `window` have.
+    pub rows: Option<Expr>,
     pub span: Span,
 }
 
@@ -109,6 +111,11 @@ pub enum StepKind {
     Take(Expr),
     Group(Vec<Name>, Vec<(Name, Agg)>),
     Compute(Agg),
+    Window(Vec<Name>, Vec<(Name, Agg)>),
+    /// The columns that name the rows, the one that names the columns, and its values if listed.
+    Pivot(Vec<Name>, Name, Option<Vec<Expr>>, Agg),
+    /// The columns to put into rows, and the names for their names and values.
+    Unpivot(Vec<Name>, Name, Name),
     Join(JoinKind, Name, Vec<Name>),
     Stat(Stat, Vec<Name>),
     /// With the file to draw it to, if any.

@@ -156,6 +156,31 @@ test "a discount lowers the price" {
 `,
   },
   {
+    name: "Running totals and pivot tables",
+    files: { "orders.csv": orders },
+    script: `# How does each city grow, and what sells where?
+
+let orders = load "orders.csv"
+
+orders
+    |> sort day
+    |> window city {
+        number = row_number()
+        so_far = running_sum(quantity)
+        before = previous(quantity)
+        all = sum(quantity)
+    }
+    |> derive share = quantity / all, more = quantity > (before ?? 0)
+    |> select city, day, quantity, number, so_far, before, more, share
+    |> show
+
+# One column for each product. The compiler finds their names in the file.
+orders
+    |> pivot city by product { sum(quantity) }
+    |> show
+`,
+  },
+  {
     name: "Work with dates",
     files: { "orders.csv": orders },
     script: `# Sales by month, and what is sold on weekends

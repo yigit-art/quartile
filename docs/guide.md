@@ -96,6 +96,9 @@ A pipeline passes a table through steps. It gives a new table and never changes 
 | `group city { n = count(), total = sum(paid) }` | one row for each city |
 | `summarize { n = count() }` | one row for the whole table |
 | `compute mean(paid)` | a single value, as the last step |
+| `window city { total = running_sum(paid) }` | adds columns that look at other rows, and keeps every row |
+| `pivot city by year { sum(paid) }` | one row for each city, one column for each year |
+| `unpivot jan, feb to month, paid` | the reverse: one row for each of the columns |
 | `join rates on country` | adds the columns of matching rows; rows without a match are left out |
 | `left_join rates on country` | keeps rows without a match; the new columns may be missing |
 | `correlate price, size` | how strongly each pair of columns goes together, from -1 to 1 |
@@ -110,7 +113,66 @@ A pipeline passes a table through steps. It gives a new table and never changes 
 Expressions can use columns, variables and your own functions. If a column and a variable have the same
 name, the compiler asks you to rename the variable.
 
-`quartile functions` lists every built-in function and aggregate with an example.
+`quartile functions` lists every built-in function, aggregate and window function with an example.
+
+## Looking at other rows
+
+`window` adds columns whose values depend on other rows, such as a running total or the value of the day before. Rows
+count in the order that the table has, so sort it first:
+
+```
+orders
+    |> sort day
+    |> window city {
+        so_far = running_sum(price)
+        before = previous(price)
+        week = moving_mean(price, 7)
+        place = rank(-price)
+        all = sum(price)
+    }
+    |> derive share = price / all
+```
+
+Every city is looked at by itself. Without a column, as in `window { ... }`, the whole table is one group. The rows stay as
+they are, in the same order.
+
+| | |
+|---|---|
+| `row_number()` | 1, 2, 3, ... |
+| `rank(price)` | the place by size, 1 for the smallest; equal values share a place; `rank(-price)` starts from the largest |
+| `previous(price)`, `next(price)` | the value one row earlier or later, or 7 rows with `previous(price, 7)` |
+| `change(price)` | the value minus the previous one, or the one 7 rows earlier with `change(price, 7)` |
+| `running_sum`, `running_mean`, `running_min`, `running_max` | over all rows up to this one |
+| `moving_sum`, `moving_mean`, `moving_min`, `moving_max` | over this row and the ones before it: `moving_sum(price, 7)` takes 7 rows |
+| `sum(price)`, `mean(price)`, ... | every aggregate works here, too, and gives all rows of a group the same value |
+
+The first row has no previous one, and a moving average over 7 rows has no result before the seventh. These values
+are missing, so the compiler asks what they should be before you calculate with them: `before ?? 0`.
+
+## Pivot tables
+
+```
+orders |> derive month = month_start(day)
+       |> pivot city by month in [@2026-01-01, @2026-02-01] { sum(price) }
+```
+
+```
+city      2026-01-01  2026-02-01
+────────────────────────────────
+Istanbul        17.0     missing
+Lima             8.0         8.0
+```
+
+`pivot` makes one row for each `city` and one column for each `month`. Each cell holds the aggregate of the rows that
+belong to it. If there are none, it is missing, or 0 for `count()`. There can be more than one column before `by`.
+
+The compiler has to know the columns before the script runs. For a column that comes straight from a file, it looks the
+values up, so `pivot city by product { sum(price) }` needs no list. The columns are then all values in the file, in order, even
+if an earlier `where` removed some of their rows. For a calculated column, like `month` above, list the values after `in`; rows
+with other values are left out. A name that is not a plain word goes in backquotes, as in `` derive x = `2026-01-01` ?? 0.0 ``.
+
+`unpivot jan, feb to month, price` goes the other way: each row becomes two, with the name of the old column in `month` and
+its value in `price`. The other columns are repeated.
 
 ## Steps of your own
 
@@ -158,7 +220,7 @@ browser, it shows the exact numbers when you point at a bar or a dot.
 There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more is not kept in memory: checking the script reads it
 once for its columns, and every pipeline that starts from it reads it again, in batches, taking only the
 columns it uses. A Parquet file is read one row group at a time. `where`, `derive`, `group`, `summarize`, `compute`, `take`, and a final `show` or `save` need no more
-memory for a longer file. The other steps, and `median` and `distinct`, keep the rows and columns that reach them, so put `where`
+memory for a longer file. The other steps, such as `sort` and `window`, and the aggregates `median` and `distinct`, keep the rows and columns that reach them, so put `where`
 and `select` first. A large table on the right side of a `join` is read into memory as a whole.
 
 If several pipelines need the same few columns, name that smaller table once, and it stays in memory:

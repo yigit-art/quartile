@@ -28,6 +28,9 @@ const STEPS: &[&str] = &[
     "group",
     "summarize",
     "compute",
+    "window",
+    "pivot",
+    "unpivot",
     "join",
     "left_join",
     "show",
@@ -196,6 +199,17 @@ impl Parser {
             }
             _ => Ok(names),
         }
+    }
+    /// Column names with the word `link` after them.
+    fn names_before(&mut self, link: &str) -> Result<Vec<Name>> {
+        let at = self.pos;
+        let names = self.list(|p| p.name("a column name"))?;
+        if self.word(link) {
+            return Ok(names);
+        }
+        self.pos = at;
+        self.names("a column name")?;
+        self.expected(&format!("`{link}`"))
     }
     /// One or more items separated by commas. A comma may end a line.
     fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> Result<T>) -> Result<Vec<T>> {
@@ -403,6 +417,44 @@ impl Parser {
                 StepKind::Group(keys, self.aggs()?)
             }
             "summarize" => StepKind::Group(Vec::new(), self.aggs()?),
+            "window" => {
+                let keys = match self.peek() {
+                    Tok::Sym("{") => Vec::new(),
+                    _ => self.names("a column name")?,
+                };
+                StepKind::Window(keys, self.aggs()?)
+            }
+            "pivot" => {
+                let rows = self.names_before("by")?;
+                let by = self.name("a column name")?;
+                let values = match self.word("in") {
+                    false => None,
+                    true => {
+                        self.need("[")?;
+                        let mut values = Vec::new();
+                        while !self.sym("]") {
+                            values.push(self.unary()?);
+                            if !self.sym(",") {
+                                self.need("]")?;
+                                break;
+                            }
+                        }
+                        Some(values)
+                    }
+                };
+                self.need("{")?;
+                self.newlines();
+                let agg = self.agg()?;
+                self.newlines();
+                self.need("}")?;
+                StepKind::Pivot(rows, by, values, agg)
+            }
+            "unpivot" => {
+                let columns = self.names_before("to")?;
+                let name = self.name("a name for the column of names")?;
+                self.need(",")?;
+                StepKind::Unpivot(columns, name, self.name("a name for the column of values")?)
+            }
             "compute" => StepKind::Compute(self.agg()?),
             "join" | "left_join" => {
                 let table = self.name("a table name")?;
@@ -495,15 +547,16 @@ impl Parser {
     fn agg(&mut self) -> Result<Agg> {
         let func = self.name("an aggregate such as `count()`")?;
         self.need("(")?;
-        let arg = if self.sym(")") {
-            None
-        } else {
-            let e = self.binary(0)?;
+        let (mut arg, mut rows) = (None, None);
+        if !self.sym(")") {
+            arg = Some(self.binary(0)?);
+            if self.sym(",") {
+                rows = Some(self.binary(0)?);
+            }
             self.need(")")?;
-            Some(e)
-        };
+        }
         let span = func.span.to(self.prev_span());
-        Ok(Agg { func, arg, span })
+        Ok(Agg { func, arg, rows, span })
     }
 
     fn op(&self, level: u8) -> Option<Op> {

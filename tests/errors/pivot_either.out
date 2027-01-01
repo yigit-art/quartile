@@ -1,0 +1,6 @@
+error: the values of `v` are not known before the script runs
+ --> tests/errors/pivot_either.qtl:4:26
+  |
+4 | pick(true) |> pivot k by v { count() } |> show
+  |                          ^
+  = help: list the ones you want, such as `by v in ["a", "b"]`

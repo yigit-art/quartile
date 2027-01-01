@@ -1,0 +1,6 @@
+error: `running_sum` looks at other rows, so it cannot be used here
+ --> tests/errors/window_outside.qtl:2:17
+  |
+2 | t |> derive x = running_sum(price) |> show
+  |                 ^^^^^^^^^^^^^^^^^^
+  = help: use it in `window`, such as `|> window { x = running_sum(price) }`

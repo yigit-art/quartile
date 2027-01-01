@@ -7,10 +7,13 @@ use crate::files;
 use crate::functions;
 use crate::hints;
 use crate::ir::*;
+use crate::large;
 use crate::stats::Stat;
+use crate::table;
 use crate::table::Table;
 use crate::text;
 use crate::types::*;
+use crate::window::{self, Fold, WindowCall};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -79,6 +82,19 @@ struct Copy {
 /// Whether two tables have the same columns.
 fn alike(a: &Schema, b: &Schema) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.name == b.name && a.ty == b.ty)
+}
+
+/// What is known of a table that comes from one of two places.
+fn either(a: &Schema, b: &Schema) -> Schema {
+    let field = |(a, b): (&Field, &Field)| Field {
+        origin: a.origin.filter(|o| b.origin == Some(*o)),
+        ..a.clone()
+    };
+    a.iter().zip(b).map(field).collect()
+}
+
+fn same_origins(a: &Schema, b: &Schema) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.origin == b.origin)
 }
 
 fn columns(schema: &Schema) -> String {
@@ -253,8 +269,11 @@ impl Checker<'_> {
                 "all results of a function must have the same columns",
                 format!("this has {}; another result has {}", columns(schema), columns(other)),
             ),
-            _ => {
-                self.result = Some(schema.clone());
+            other => {
+                self.result = Some(match other {
+                    Some(other) => Arc::new(either(other, schema)),
+                    None => schema.clone(),
+                });
                 Ok(e)
             }
         }
@@ -262,8 +281,10 @@ impl Checker<'_> {
 
     /// The checked copy of a function on tables for these arguments.
     fn copy(&mut self, func: usize, tables: Vec<Arc<Schema>>, span: Span) -> Result<(usize, Type)> {
-        let same =
-            |c: &&Copy| c.func == func && c.tables.iter().zip(&tables).all(|(a, b)| alike(a, b));
+        let same = |c: &&Copy| {
+            c.func == func
+                && c.tables.iter().zip(&tables).all(|(a, b)| alike(a, b) && same_origins(a, b))
+        };
         if let Some(c) = self.copies.iter().find(same) {
             return Ok((c.id, c.ty.clone()));
         }
@@ -623,7 +644,10 @@ impl Checker<'_> {
                                 format!("this has {}; the other has {}", columns(q), columns(p)),
                             );
                         }
-                        let ty = x.ty.clone();
+                        let ty = match (&x.ty, &y.ty) {
+                            (Type::Table(p), Type::Table(q)) => Type::Table(Arc::new(either(p, q))),
+                            _ => unreachable!(),
+                        };
                         (a.tail, b.tail) = (Some(x), Some(y));
                         ty
                     }
@@ -688,7 +712,11 @@ impl Checker<'_> {
     }
 
     fn const_table(&self, id: usize, line: usize) -> TExpr {
-        TExpr { ty: Type::Table(self.tables[id].schema.clone()), kind: TKind::ConstTable(id), line }
+        let mut schema = Schema::clone(&self.tables[id].schema);
+        for (c, field) in schema.iter_mut().enumerate() {
+            field.origin = Some((id, c));
+        }
+        TExpr { ty: Type::Table(Arc::new(schema)), kind: TKind::ConstTable(id), line }
     }
 
     fn tables_allowed(&self, span: Span) -> Result<()> {
@@ -769,7 +797,12 @@ impl Checker<'_> {
                 });
             }
             let missing = col.iter().filter(|v| maybe && ty.base.is_missing(**v)).count();
-            schema.push(Field { name: name.text.clone(), ty, seen: Some((missing, rows)) });
+            schema.push(Field {
+                name: name.text.clone(),
+                ty,
+                seen: Some((missing, rows)),
+                origin: None,
+            });
             columns.push(Arc::new(col));
         }
         Ok(Table { schema: Arc::new(schema), columns, rows, large: None })
@@ -1037,6 +1070,13 @@ impl Checker<'_> {
         let versions: Vec<_> = functions::all().filter(|f| f.name == name.text).collect();
         if versions.is_empty() {
             let message = format!("there is no function `{}`", name.text);
+            if let Some(w) = window::find(&name.text) {
+                return err_help(
+                    span,
+                    format!("`{}` looks at other rows, so it cannot be used here", name.text),
+                    format!("use it in `window`, such as `|> window {{ x = {} }}`", w.form),
+                );
+            }
             if aggregates::all().any(|a| a.name == name.text) {
                 return err_help(
                     span,
@@ -1177,7 +1217,7 @@ impl Checker<'_> {
                         };
                         let source = kernel.derive(t);
                         let col = Col {
-                            field: Field { name: name.text.clone(), ty, seen: None },
+                            field: Field { name: name.text.clone(), ty, seen: None, origin: None },
                             source,
                         };
                         let cols = self.cols();
@@ -1257,19 +1297,7 @@ impl Checker<'_> {
                     for n in keys {
                         let i = self.col(n)?;
                         let col = self.cols()[i].clone();
-                        if col.field.ty.base == Base::Float {
-                            return err_help(
-                                n.span,
-                                format!(
-                                    "`{}` is a float, so equal-looking values may not group together",
-                                    n.text
-                                ),
-                                format!(
-                                    "turn it into whole numbers first, such as `derive g = round({})`",
-                                    n.text
-                                ),
-                            );
-                        }
+                        self.fits_group(n, col.field.ty)?;
                         if kept.iter().any(|c| c.field.name == n.text) {
                             return err(n.span, format!("`{}` is listed twice", n.text));
                         }
@@ -1285,7 +1313,12 @@ impl Checker<'_> {
                             );
                         }
                         let (call, ty) = self.agg(agg, &mut kernel, &mut kept)?;
-                        schema.push(Field { name: name.text.clone(), ty, seen: None });
+                        schema.push(Field {
+                            name: name.text.clone(),
+                            ty,
+                            seen: None,
+                            origin: None,
+                        });
                         calls.push(call);
                     }
                     *self.cols() = kept;
@@ -1294,6 +1327,154 @@ impl Checker<'_> {
                     let schema = Arc::new(schema);
                     self.restart(&mut kernel, &schema);
                     out.push(PlanStep::Group { keys: keys.len(), aggs: calls, schema });
+                }
+                StepKind::Window(keys, calls) => {
+                    let mut at = Vec::new();
+                    for n in keys {
+                        let i = self.col(n)?;
+                        let ty = self.cols()[i].field.ty;
+                        self.fits_group(n, ty)?;
+                        if at.contains(&i) {
+                            return err(n.span, format!("`{}` is listed twice", n.text));
+                        }
+                        at.push(i);
+                    }
+                    let mut kept = self.cols().clone();
+                    let visible = kept.len();
+                    let mut schema: Schema = kept.iter().map(|c| c.field.clone()).collect();
+                    let mut made = Vec::new();
+                    for (name, agg) in calls {
+                        if schema.iter().any(|f| f.name == name.text) {
+                            return err_help(
+                                name.span,
+                                format!("there already is a column `{}`", name.text),
+                                "give the new column another name; `drop` can remove the old one later",
+                            );
+                        }
+                        let (call, ty) = self.window(agg, &mut kernel, &mut kept)?;
+                        schema.push(Field {
+                            name: name.text.clone(),
+                            ty,
+                            seen: None,
+                            origin: None,
+                        });
+                        made.push(call);
+                    }
+                    kernel.changed |= kept.len() > visible;
+                    *self.cols() = kept;
+                    self.flush(&mut kernel, &mut out);
+                    let schema = Arc::new(schema);
+                    self.restart(&mut kernel, &schema);
+                    out.push(PlanStep::Window { keys: at, calls: made, schema });
+                }
+                StepKind::Pivot(rows, by, values, agg) => {
+                    let mut kept: Vec<Col> = Vec::new();
+                    for n in rows.iter().chain([by]) {
+                        let i = self.col(n)?;
+                        let col = self.cols()[i].clone();
+                        self.fits_group(n, col.field.ty)?;
+                        if kept.iter().any(|c| c.field.name == n.text) {
+                            return err(n.span, format!("`{}` is listed twice", n.text));
+                        }
+                        kept.push(col);
+                    }
+                    let values = self.pivot_values(by, &kept.last().unwrap().field, values)?;
+                    let mut schema: Schema =
+                        kept[..rows.len()].iter().map(|c| c.field.clone()).collect();
+                    let (call, ty) = self.agg(agg, &mut kernel, &mut kept)?;
+                    // A count of nothing is 0; other aggregates have no result then.
+                    let ty = if call.input.is_some() { ty.maybe() } else { ty };
+                    let base = kept[rows.len()].field.ty.base;
+                    for v in &values {
+                        let name = table::value_text(base, *v);
+                        if schema.iter().any(|f| f.name == name) {
+                            return err(
+                                by.span,
+                                format!("this would give two columns called `{name}`"),
+                            );
+                        }
+                        schema.push(Field { name, ty, seen: None, origin: None });
+                    }
+                    *self.cols() = kept;
+                    kernel.changed = true;
+                    self.flush(&mut kernel, &mut out);
+                    let schema = Arc::new(schema);
+                    self.restart(&mut kernel, &schema);
+                    out.push(PlanStep::Pivot { keys: rows.len(), values, agg: call, schema });
+                }
+                StepKind::Unpivot(names, name, value_name) => {
+                    let mut moved: Vec<Col> = Vec::new();
+                    let mut ty: Option<Ty> = None;
+                    for n in names {
+                        let i = self.col(n)?;
+                        let col = self.cols()[i].clone();
+                        if moved.iter().any(|c| c.field.name == n.text) {
+                            return err(n.span, format!("`{}` is listed twice", n.text));
+                        }
+                        let this = col.field.ty;
+                        ty = Some(match ty {
+                            None => this,
+                            Some(ty) if ty.base == this.base => {
+                                Ty { maybe: ty.maybe || this.maybe, ..ty }
+                            }
+                            Some(ty)
+                                if [ty, this]
+                                    .iter()
+                                    .all(|t| matches!(t.base, Base::Int | Base::Float)) =>
+                            {
+                                Ty { base: Base::Float, maybe: ty.maybe || this.maybe }
+                            }
+                            Some(ty) => {
+                                return err_help(
+                                    n.span,
+                                    format!(
+                                        "`{}` is {this}, but `{}` is {ty}",
+                                        n.text, names[0].text
+                                    ),
+                                    "the columns become one, so they need the same type; change one with `derive` first",
+                                );
+                            }
+                        });
+                        moved.push(col);
+                    }
+                    let ty = ty.unwrap();
+                    for (col, n) in moved.iter_mut().zip(names) {
+                        let have = col.field.ty;
+                        if have.base != ty.base {
+                            self.rows.as_mut().unwrap().read(col.source);
+                            let e = value(have, TKind::Column(col.source), line);
+                            let want = Ty { maybe: have.maybe, ..ty };
+                            let e = self.coerce(e, want, n.span, "this column")?;
+                            col.source = kernel.derive(e);
+                            col.field.ty = want;
+                        }
+                    }
+                    let mut kept = self.cols().clone();
+                    kept.retain(|c| !names.iter().any(|n| n.text == c.field.name));
+                    let keep = kept.len();
+                    let mut schema: Schema = kept.iter().map(|c| c.field.clone()).collect();
+                    for (name, ty) in [(name, STR), (value_name, ty)] {
+                        if schema.iter().any(|f| f.name == name.text) {
+                            return err(
+                                name.span,
+                                format!("there already is a column `{}`", name.text),
+                            );
+                        }
+                        schema.push(Field {
+                            name: name.text.clone(),
+                            ty,
+                            seen: None,
+                            origin: None,
+                        });
+                    }
+                    kept.extend(moved);
+                    *self.cols() = kept;
+                    kernel.changed = true;
+                    self.flush(&mut kernel, &mut out);
+                    let schema = Arc::new(schema);
+                    self.restart(&mut kernel, &schema);
+                    let names = names.iter().map(|n| text::intern(&n.text)).collect();
+                    out.push(PlanStep::Unpivot { keep, names, schema });
                 }
                 StepKind::Compute(agg) => {
                     if i + 1 < steps.len() {
@@ -1377,7 +1558,12 @@ impl Checker<'_> {
                             );
                         }
                         let ty = if *kind == JoinKind::Left { f.ty.maybe() } else { f.ty };
-                        fields.push(Field { name: f.name.clone(), ty, seen: None });
+                        fields.push(Field {
+                            name: f.name.clone(),
+                            ty,
+                            seen: None,
+                            origin: f.origin,
+                        });
                         take.push(i);
                     }
                     let fields = Arc::new(fields);
@@ -1541,7 +1727,17 @@ impl Checker<'_> {
         kept: &mut Vec<Col>,
     ) -> Result<(AggCall, Ty)> {
         let name = &agg.func.text;
+        if let Some(rows) = &agg.rows {
+            return err(rows.span, format!("`{name}` takes one column"));
+        }
         let Some(a) = aggregates::all().find(|a| a.name == name) else {
+            if let Some(w) = window::find(name) {
+                return err_help(
+                    agg.func.span,
+                    format!("`{name}` gives a value for every row, not one for many"),
+                    format!("use it in `window`, such as `|> window {{ x = {} }}`", w.form),
+                );
+            }
             let near = closest(name, aggregates::all().map(|a| a.name));
             let help = match (hints::aggregate(name), near) {
                 (Some(hint), _) => hint.to_string(),
@@ -1582,17 +1778,169 @@ impl Checker<'_> {
             return err(arg.span, format!("`{name}` does not work on {ty}"));
         };
         let e = self.coerce(e, kind.input, arg.span, "this")?;
-        // A plain column is used as it is, anything else is computed first.
-        let source = match e.kind {
-            TKind::Column(s) => s,
-            _ => kernel.derive(e),
-        };
-        let input = kept.iter().position(|c| c.source == source).unwrap_or_else(|| {
-            let field = Field { name: String::new(), ty: kind.input, seen: None };
-            kept.push(Col { field, source });
-            kept.len() - 1
-        });
+        let input = input_of(e, kind.input, kernel, kept);
         Ok((AggCall { start: kind.start, input: Some(input), name: a.name }, kind.output))
+    }
+
+    /// A call in `window`.
+    fn window(
+        &mut self,
+        call: &Agg,
+        kernel: &mut Building,
+        kept: &mut Vec<Col>,
+    ) -> Result<(WindowCall, Ty)> {
+        use window::Kind::*;
+        let name = &call.func.text;
+        let Some(w) = window::find(name) else {
+            if !aggregates::all().any(|a| a.name == name) {
+                let names = window::WINDOWS.iter().map(|w| w.name);
+                let near = closest(name, names.chain(aggregates::all().map(|a| a.name)));
+                let help = match (hints::window(name), hints::aggregate(name), near) {
+                    (Some(hint), ..) | (None, Some(hint), _) => hint.to_string(),
+                    (.., Some(s)) => format!("did you mean `{s}`?"),
+                    _ => "`quartile functions` lists what `window` can use".into(),
+                };
+                return err_help(
+                    call.func.span,
+                    format!("there is no window function `{name}`"),
+                    help,
+                );
+            }
+            let (agg, ty) = self.agg(call, kernel, kept)?;
+            return Ok((WindowCall::Aggregate(agg), ty));
+        };
+        let usage = || format!("it is used as `{}`", w.form);
+        let many = matches!(w.kind, Previous | Next | Change | Moving(_));
+        let rows = match &call.rows {
+            Some(rows) if !many => {
+                return err_help(rows.span, format!("`{name}` takes no number of rows"), usage());
+            }
+            None if matches!(w.kind, Moving(_)) => {
+                let message = format!("`{name}` needs a column and a number of rows");
+                return err_help(call.span, message, usage());
+            }
+            Some(rows) => {
+                let e = self.outside(rows)?;
+                let e = self.coerce(e, INT, rows.span, "the number of rows")?;
+                if matches!(e.kind, TKind::Const(n) if n < 1) {
+                    return err(rows.span, "the number of rows must be 1 or more");
+                }
+                Some(self.rows.as_mut().unwrap().capture(e))
+            }
+            None => None,
+        };
+        let Some(arg) = &call.arg else {
+            if w.kind != RowNumber {
+                return err_help(call.span, format!("`{name}` needs a column"), usage());
+            }
+            return Ok((WindowCall::Window { window: w, input: None, rows }, INT));
+        };
+        if w.kind == RowNumber {
+            return err_help(arg.span, "`row_number` takes no column", usage());
+        }
+        let e = self.row_expr(|c| c.expr(arg, true))?;
+        let Type::Value(ty) = e.ty else { return err(arg.span, "this does not give a value") };
+        if ty.maybe && !matches!(w.kind, Previous | Next) {
+            return self.may_be_missing(&e, arg.span);
+        }
+        let number = matches!(ty.base, Base::Int | Base::Float);
+        let fits = match w.kind {
+            Previous | Next | Rank | RowNumber => true,
+            Running(Fold::Sum | Fold::Mean) | Moving(Fold::Sum | Fold::Mean) => number,
+            Change | Running(_) | Moving(_) => number || ty.base == Base::Date,
+        };
+        if !fits {
+            return err(arg.span, format!("`{name}` does not work on {ty}"));
+        }
+        let takes = match w.kind {
+            Running(Fold::Mean) | Moving(Fold::Mean) => FLOAT,
+            _ => ty,
+        };
+        let gives = match w.kind {
+            RowNumber | Rank => INT,
+            Previous | Next => ty.maybe(),
+            Change if ty.base == Base::Date => INT.maybe(),
+            Change => ty.maybe(),
+            Running(_) => takes,
+            Moving(_) => takes.maybe(),
+        };
+        let e = self.coerce(e, takes, arg.span, "this")?;
+        let input = Some(input_of(e, takes, kernel, kept));
+        Ok((WindowCall::Window { window: w, input, rows }, gives))
+    }
+
+    /// The values that become columns in `pivot`.
+    fn pivot_values(
+        &mut self,
+        by: &Name,
+        field: &Field,
+        listed: &Option<Vec<Expr>>,
+    ) -> Result<Vec<i64>> {
+        const LIMIT: usize = 1000;
+        let n = &by.text;
+        if let Some(listed) = listed {
+            let mut values = Vec::new();
+            for e in listed {
+                let t = self.outside(e)?;
+                let t = self.coerce(t, field.ty.sure(), e.span, "this value")?;
+                let TKind::Const(v) = t.kind else {
+                    return err(e.span, "the list can only contain plain values");
+                };
+                if values.contains(&v) {
+                    return err(e.span, "this value is listed twice");
+                }
+                values.push(v);
+            }
+            if values.is_empty() {
+                return err(by.span, "the list of values is empty");
+            }
+            return Ok(values);
+        }
+        if field.ty.maybe {
+            return err_help(
+                by.span,
+                format!("`{n}` may be missing here"),
+                format!("remove those rows first with `|> drop missing {n}`"),
+            );
+        }
+        if field.ty.base == Base::Bool {
+            return Ok(vec![0, 1]);
+        }
+        let Some((id, column)) = field.origin else {
+            return err_help(
+                by.span,
+                format!("the values of `{n}` are not known before the script runs"),
+                format!(
+                    "list the ones you want, such as `by {n} in [{}]`",
+                    match field.ty.base {
+                        Base::Str => "\"a\", \"b\"",
+                        Base::Date => "@2026-01-01, @2026-02-01",
+                        _ => "1, 2",
+                    }
+                ),
+            );
+        };
+        match large::values(&self.tables[id], column, LIMIT) {
+            Some(values) => Ok(values),
+            None => err_help(
+                by.span,
+                format!("`{n}` has more than {LIMIT} different values, and each would be a column"),
+                format!("list the ones you want with `by {n} in [...]`"),
+            ),
+        }
+    }
+
+    /// Floats cannot be used to tell which rows belong together.
+    fn fits_group(&self, name: &Name, ty: Ty) -> Result<()> {
+        if ty.base != Base::Float {
+            return Ok(());
+        }
+        let n = &name.text;
+        err_help(
+            name.span,
+            format!("`{n}` is a float, so equal-looking values may not group together"),
+            format!("turn it into whole numbers first, such as `derive g = round({n})`"),
+        )
     }
 
     /// Ends the kernel being built, so that the current columns become a table.
@@ -1621,6 +1969,20 @@ impl Checker<'_> {
         self.rows.as_mut().unwrap().reads.clear();
         *kernel = Building { inputs: schema.len(), ..Default::default() };
     }
+}
+
+/// The column that holds `e`, for a step that works on whole columns. A plain
+/// column is used as it is, anything else is computed first.
+fn input_of(e: TExpr, ty: Ty, kernel: &mut Building, kept: &mut Vec<Col>) -> usize {
+    let source = match e.kind {
+        TKind::Column(s) => s,
+        _ => kernel.derive(e),
+    };
+    kept.iter().position(|c| c.source == source).unwrap_or_else(|| {
+        let field = Field { name: String::new(), ty, seen: None, origin: None };
+        kept.push(Col { field, source });
+        kept.len() - 1
+    })
 }
 
 impl Rows {

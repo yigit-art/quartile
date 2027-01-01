@@ -1,0 +1,6 @@
+error: `tip` may be missing here
+ --> tests/errors/pivot_missing.qtl:2:20
+  |
+2 | t |> pivot city by tip { count() } |> show
+  |                    ^^^
+  = help: remove those rows first with `|> drop missing tip`
