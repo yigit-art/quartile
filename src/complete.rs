@@ -5,6 +5,7 @@
 //! which columns there are.
 use crate::ast::Program;
 use crate::check;
+use crate::files;
 use crate::json::quote;
 use crate::large;
 use crate::lexer::{Tok, lex};
@@ -250,6 +251,14 @@ fn in_text(before: &str, dir: &Path) -> Vec<Offer> {
     if n >= 1 && word(n - 1, "load") {
         return data_files(dir);
     }
+    if n >= 3
+        && word(n - 3, "load")
+        && let Tok::Str(file) = &toks[n - 2].0
+        && word(n - 1, "table")
+    {
+        let names = files::tables(&files::place(dir, file));
+        return names.iter().map(|n| Offer::new("table", &quote(n), "a table", "")).collect();
+    }
     // `city == "` or `by city in ["Lima", "`
     let column = match toks.iter().rposition(|t| t.0 == Tok::Sym("[")) {
         _ if n >= 2 && matches!(toks[n - 1].0, Tok::Sym("==" | "!=")) => n - 2,
@@ -282,7 +291,7 @@ fn in_text(before: &str, dir: &Path) -> Vec<Offer> {
 fn data_files(dir: &Path) -> Vec<Offer> {
     const ENDINGS: &[&str] = &[
         "csv", "tsv", "parquet", "pq", "json", "jsonl", "ndjson", "xlsx", "xlsm", "xlsb", "xls",
-        "ods",
+        "ods", "sqlite", "sqlite3", "db", "db3",
     ];
     let dir = if dir.as_os_str().is_empty() { Path::new(".") } else { dir };
     let mut out = Vec::new();

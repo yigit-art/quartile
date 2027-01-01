@@ -142,7 +142,7 @@ mod inner {
     unsafe extern "C" fn inspect(at: *mut u8, len: usize) -> i32 {
         let name = String::from_utf8_lossy(&unsafe { take(at, len) }).into_owned();
         report_crashes();
-        !crate::inspect(Path::new(&name)) as i32
+        !crate::inspect(Path::new(&name), None) as i32
     }
 
     fn report_crashes() {

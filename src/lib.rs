@@ -11,6 +11,8 @@ mod codegen;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod complete;
 mod csv;
+#[cfg(not(target_arch = "wasm32"))]
+mod database;
 mod date;
 mod diag;
 mod engine;
@@ -35,6 +37,8 @@ mod parallel;
 mod parser;
 mod pivot;
 #[cfg(not(target_arch = "wasm32"))]
+mod postgres;
+#[cfg(not(target_arch = "wasm32"))]
 mod pq;
 mod runtime;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -57,6 +61,8 @@ pub enum Mode {
     Check,
     Test,
 }
+
+pub use files::is_address;
 
 pub struct Options {
     pub mode: Mode,
@@ -82,7 +88,7 @@ fn extend(program: &mut ast::Program, options: &Options) {
         kind: StmtKind::Let {
             name: Name { text: name.clone(), span },
             mutable: false,
-            value: Expr { kind: ExprKind::Load(file.clone(), None), span },
+            value: Expr { kind: ExprKind::Load(file.clone(), Part::Only), span },
         },
         span,
     };
@@ -114,9 +120,10 @@ fn extend(program: &mut ast::Program, options: &Options) {
     program.main.splice(0..0, options.tables.iter().map(load));
 }
 
-/// Prints what is in a data file and what looks wrong with it. Returns whether it could be read.
-pub fn inspect(file: &Path) -> bool {
-    match files::read(file, None) {
+/// Prints what is in a data file and what looks wrong with it. `name` is that of a sheet or a
+/// table in it. Returns whether it could be read.
+pub fn inspect(file: &Path, name: Option<&str>) -> bool {
+    match files::read(file, &files::part(file, name)) {
         Ok(table) => {
             let table = large::whole(&Arc::new(table));
             host::print(&inspect::report(&file.display().to_string(), &table))

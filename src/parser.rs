@@ -696,11 +696,16 @@ impl Parser {
                 "load" => {
                     self.pos += 1;
                     let file = self.string("a file name in quotes")?;
-                    let sheet = match self.word("sheet") {
-                        true => Some(self.string("the name of a sheet in quotes")?),
-                        false => None,
+                    let part = if self.word("sheet") {
+                        Part::Sheet(self.string("the name of a sheet in quotes")?)
+                    } else if self.word("table") {
+                        Part::Table(self.string("the name of a table in quotes")?)
+                    } else if self.word("query") {
+                        Part::Query(self.string("SQL in quotes")?)
+                    } else {
+                        Part::Only
                     };
-                    ExprKind::Load(file, sheet)
+                    ExprKind::Load(file, part)
                 }
                 "table" => {
                     self.pos += 1;

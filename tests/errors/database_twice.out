@@ -1,0 +1,5 @@
+error: cannot load "../data/shop.sqlite": the query gives two columns named `id`; rename one of them in it with `as`
+ --> tests/errors/database_twice.qtl:1:1
+  |
+1 | load "../data/shop.sqlite" query "select id, id from orders" |> show
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

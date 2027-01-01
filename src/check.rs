@@ -4,7 +4,7 @@ use crate::ast::*;
 use crate::chart::Chart;
 use crate::complete::{MARKER, Offer};
 use crate::diag::{Result, Span, closest, err, err_help, line_of};
-use crate::files;
+use crate::files::{self, Format};
 use crate::functions;
 use crate::hints;
 use crate::ir::*;
@@ -62,7 +62,7 @@ struct Checker<'a> {
     rows: Option<Rows>,
     plans: Vec<Plan>,
     tables: Vec<Arc<Table>>,
-    files: HashMap<(PathBuf, Option<String>), usize>,
+    files: HashMap<(PathBuf, Part), usize>,
     /// Checked functions. Those on tables come after the others, once for
     /// each kind of table they are used with.
     done: Vec<TFunc>,
@@ -733,18 +733,18 @@ impl Checker<'_> {
                 b.ty = ty.clone();
                 TExpr { ty, kind: TKind::If(Box::new(cond), a, Some(b)), line }
             }
-            ExprKind::Load(file, sheet) => {
+            ExprKind::Load(file, part) => {
                 self.tables_allowed(e.span)?;
                 let path = files::place(&self.dir, file);
-                let key = (path.clone(), sheet.clone());
+                let key = (path.clone(), part.clone());
                 let id = match self.files.get(&key) {
                     Some(id) => *id,
                     None => {
                         let id = self.tables.len();
                         // Tests run, so they need the data itself.
                         let table = match self.described.filter(|_| !self.in_test) {
-                            Some(all) => self.described(all, file, sheet, e.span)?,
-                            None => match files::read(&path, sheet.as_deref()) {
+                            Some(all) => self.described(all, file, part, e.span)?,
+                            None => match files::read(&path, part) {
                                 Ok(t) => t,
                                 Err(message) => {
                                     let message = format!("cannot load \"{file}\": {message}");
@@ -753,9 +753,9 @@ impl Checker<'_> {
                             },
                         };
                         if let Some(files) = self.expected {
-                            let wrong = schema::differences(files, file, sheet, &table.schema);
+                            let wrong = schema::differences(files, file, part, &table.schema);
                             if !wrong.is_empty() {
-                                let file = schema::title(file, sheet);
+                                let file = schema::title(file, part);
                                 return err_help(
                                     e.span,
                                     format!("{file} is not as the schema file says"),
@@ -765,8 +765,8 @@ impl Checker<'_> {
                         }
                         self.tables.push(Arc::new(table));
                         self.files.insert(key, id);
-                        let (file, sheet) = (file.clone(), sheet.clone());
-                        self.loads.push(Load { file, sheet, table: id });
+                        let (file, part) = (file.clone(), part.clone());
+                        self.loads.push(Load { file, part, table: id });
                         id
                     }
                 };
@@ -790,13 +790,13 @@ impl Checker<'_> {
         &mut self,
         all: &[Described],
         file: &str,
-        sheet: &Option<String>,
+        part: &Part,
         span: Span,
     ) -> Result<Table> {
-        let Some(d) = all.iter().find(|d| d.file == file && d.sheet == *sheet) else {
+        let Some(d) = all.iter().find(|d| d.file == file && d.part == *part) else {
             return err_help(
                 span,
-                format!("the schema file does not describe {}", schema::title(file, sheet)),
+                format!("the schema file does not describe {}", schema::title(file, part)),
                 "`quartile schema` makes a schema file with all files of a script",
             );
         };
@@ -1835,8 +1835,16 @@ impl Checker<'_> {
                     if files::is_address(file) {
                         return err_help(
                             step.span,
-                            "a table cannot be saved to a web address",
+                            "a table can only be saved to a file",
                             "give the name of a file, such as `save \"out.csv\"`",
+                        );
+                    }
+                    if Format::of(Path::new(file)) == Format::Database {
+                        return err_help(
+                            step.span,
+                            "databases can be read, but not written",
+                            "save the table as a file that the database can take in, such as \
+                             `save \"out.csv\"`",
                         );
                     }
                     self.flush(&mut kernel, &mut out);

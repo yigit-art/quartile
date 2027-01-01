@@ -37,7 +37,10 @@ data.push(["../../examples/orders.csv", readFileSync(join(root, "examples/orders
 for (const dir of ["programs", "errors"]) {
   for (const file of readdirSync(join(root, "tests", dir)).filter((f) => f.endsWith(".qtl"))) {
     const path = `tests/${dir}/${file}`;
-    const { output } = await run({ script: readFileSync(join(root, path), "utf8"), files: data, tests: file === "tests.qtl" });
+    const script = readFileSync(join(root, path), "utf8");
+    // The page cannot open databases.
+    if (/\.sqlite"|"postgres/.test(script)) continue;
+    const { output } = await run({ script, files: data, tests: file === "tests.qtl" });
     const want = readFileSync(join(root, path.replace(".qtl", ".out")), "utf8").replaceAll(path, "main.qtl").replaceAll(`tests/${dir}/`, "");
     same(path, output.replaceAll("\\", "/"), want);
   }
@@ -52,6 +55,8 @@ for (const file of readdirSync(join(root, "tests/inspect")).filter((f) => f.ends
 const { output: cities } = await run({ script: 'load "https://example.org/cities.csv" |> show' });
 same("a file from a web address", cities.includes("Lima"), true);
 const { output: refused } = await run({ script: 'load "https://example.org/other.csv" |> show' });
+const { output: database } = await run({ script: 'load "a.sqlite" table "a" |> show' });
+same("a database", database.includes("need the installed version"), true);
 same("a file that the page cannot read", refused.includes("this page cannot read it"), true);
 
 const shown = [];

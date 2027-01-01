@@ -90,10 +90,22 @@ pub fn copy(address: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn agent() -> Agent {
+/// Chooses what does the encryption.
+fn provider() {
     // This only fails if it was done before.
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
+/// Secure connections that trust who this computer trusts.
+pub fn security() -> Result<rustls::ClientConfig, String> {
+    use rustls_platform_verifier::ConfigVerifierExt;
+    provider();
+    rustls::ClientConfig::with_platform_verifier().map_err(|e| e.to_string())
+}
+
+fn agent() -> Agent {
+    provider();
     let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build();
     Config::builder()
         .tls_config(tls)

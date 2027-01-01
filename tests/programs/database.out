@@ -1,0 +1,19 @@
+id  day         city   price  paid   note
+────────────────────────────────────────────
+ 1  2026-01-03  Lima     4.0  true   missing
+ 2  2026-01-04  Osaka    2.5  false  missing
+ 3  missing     Lima    10.0  true   missing
+
+country  total
+──────────────
+Japan      2.5
+Peru      14.0
+
+id  price
+─────────
+ 1    4.0
+ 3   10.0
+
+item  count  since
+──────────────────
+

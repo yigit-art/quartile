@@ -1,0 +1,1 @@
+load "../data/shop.sqlite" query "select pric from orders" |> show

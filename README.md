@@ -75,6 +75,7 @@ Osaka          2     45.1    22.55
 - **Everyday statistics are steps.** `correlate`, `regress` and `compare` (for A/B tests) give tables with confidence
   intervals, and CI checks them against SciPy and statsmodels.
 - **CSV, Excel, JSON and Parquet.** All of them are checked in the same way, and `save` writes them too. A file can also be at a web address: `load "https://..."`.
+- **SQLite and PostgreSQL.** `load "shop.sqlite" table "orders"`, or `query "select ..."`. A script is checked against the columns that the database has right now, and never changes it.
 - **The data can stay where it is.** `quartile schema` writes down the columns, types and gaps of your files. With that
   file, scripts are checked and tested without the data, and a run stops if the data has changed.
 - **Steps of your own.** A function can take a table and give one back, and is then used like any other step.
@@ -155,8 +156,8 @@ same results. The scripts are in [`bench/`](bench); run them on your own compute
 
 ## What is missing
 
-There are no times of day and no databases. JSON and Excel files have to fit in memory, and
-Excel and Parquet do not work in the browser version. Your own table functions cannot call themselves.
+There are no times of day. JSON files, Excel files and tables of databases have to fit in memory, and
+Excel, Parquet and databases do not work in the browser version. Your own table functions cannot call themselves.
 If one of these is what you need, [open an issue](https://github.com/yigit-art/quartile/issues) or build it.
 
 ## Contributing

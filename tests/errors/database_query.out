@@ -1,0 +1,5 @@
+error: cannot load "../data/shop.sqlite": no such column: pric
+ --> tests/errors/database_query.qtl:1:1
+  |
+1 | load "../data/shop.sqlite" query "select pric from orders" |> show
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

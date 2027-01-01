@@ -1,4 +1,5 @@
 //! Reading and writing Excel files.
+use crate::ast::Part;
 use crate::cells::{self, Cell};
 use crate::date;
 use crate::diag::closest;
@@ -15,15 +16,15 @@ const EXACT: i64 = 1 << 53;
 /// Without the header.
 const MOST_ROWS: usize = 1_048_575;
 
-pub fn read(bytes: Vec<u8>, sheet: Option<&str>) -> Result<Table, String> {
+pub fn read(bytes: Vec<u8>, part: &Part) -> Result<Table, String> {
     let broken = |e: &dyn std::fmt::Display| format!("this is not an Excel file: {e}");
     let mut book =
         calamine::open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(|e| broken(&e))?;
     let names = book.sheet_names();
-    let name = match sheet {
-        None => names.first().cloned().ok_or("the file has no sheets")?,
-        Some(s) if names.iter().any(|n| n == s) => s.to_string(),
-        Some(s) => {
+    let name = match part {
+        Part::Only => names.first().cloned().ok_or("the file has no sheets")?,
+        Part::Sheet(s) if names.iter().any(|n| n == s) => s.clone(),
+        Part::Sheet(s) | Part::Table(s) | Part::Query(s) => {
             let near = match closest(s, names.iter().map(String::as_str)) {
                 Some(near) => format!("; did you mean \"{near}\"?"),
                 None => format!("; the sheets are {}", names.join(", ")),

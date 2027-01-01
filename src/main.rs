@@ -19,7 +19,8 @@ Quartile, a compiled language for data
   quartile build FILE           make a program of it that runs without Quartile
   quartile report FILE          run it, and make a web page of everything it shows
   quartile schema FILE          write down what its data files look like, for `--schema`
-  quartile inspect FILE         show what is in a file and what looks wrong with it
+  quartile inspect FILE [NAME]  show what is in a file and what looks wrong with it; NAME is a
+                                sheet of an Excel file or a table of a database
   quartile functions            list the built-in functions, aggregates and window functions
   quartile new NAME             make a folder with an example to start from
   quartile complete FILE        for editors: reads the script up to the cursor from the input,
@@ -60,6 +61,9 @@ fn main() -> ExitCode {
     let (mut out, mut base, mut schema) = (None, None, None);
     let (mut tables, mut result, mut rest) = (Vec::new(), None, Vec::new());
     let whole = |file: &str| {
+        if quartile::is_address(file) {
+            return file.to_string();
+        }
         let file = std::path::absolute(file).unwrap_or_else(|_| file.into());
         file.to_string_lossy().into_owned()
     };
@@ -159,10 +163,12 @@ fn main() -> ExitCode {
         }
         ["report", file] => report(file, folder.as_deref(), out, !no_script, options(Mode::Run)),
         ["schema", file] => describe(file, folder.as_deref(), out),
-        ["inspect", file] => match quartile::inspect(Path::new(file)) {
-            true => ExitCode::SUCCESS,
-            false => ExitCode::FAILURE,
-        },
+        ["inspect", file, ref part @ ..] if part.len() < 2 => {
+            match quartile::inspect(Path::new(file), part.first().copied()) {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::FAILURE,
+            }
+        }
         ["functions"] => {
             list();
             ExitCode::SUCCESS

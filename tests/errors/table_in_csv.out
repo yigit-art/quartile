@@ -1,0 +1,5 @@
+error: cannot load "../data/orders.csv": this is not a database, so it has no tables with names. An SQLite database ends in .sqlite, .sqlite3, .db or .db3
+ --> tests/errors/table_in_csv.qtl:1:1
+  |
+1 | load "../data/orders.csv" table "orders" |> show
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

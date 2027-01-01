@@ -1,11 +1,16 @@
 //! Tables in files. The ending of a name says which format it is.
+use crate::ast::Part;
 use crate::csv;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::database;
 use crate::diag::closest;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::excel;
 use crate::host;
 use crate::json;
 use crate::large;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::postgres;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pq;
 use crate::table::Table;
@@ -23,6 +28,8 @@ pub enum Format {
     /// An object on each line.
     JsonLines,
     Excel,
+    /// SQLite, and only for reading.
+    Database,
 }
 
 impl Format {
@@ -33,14 +40,24 @@ impl Format {
             "json" => Format::Json,
             "jsonl" | "ndjson" => Format::JsonLines,
             "xlsx" | "xlsm" | "xlsb" | "xls" | "ods" => Format::Excel,
+            "sqlite" | "sqlite3" | "db" | "db3" => Format::Database,
             _ => Format::Csv,
         }
     }
 }
 
+fn starts(file: &str, with: [&str; 2]) -> bool {
+    file.split_once("://").is_some_and(|(s, _)| with.iter().any(|w| s.eq_ignore_ascii_case(w)))
+}
+
+/// Something that is not in a folder: a file on the web, or a database on a server.
 pub fn is_address(file: &str) -> bool {
-    let start = file.split_once("://").map(|s| s.0.to_lowercase());
-    start.is_some_and(|s| s == "https" || s == "http")
+    starts(file, ["https", "http"]) || is_server(file)
+}
+
+/// The address of a PostgreSQL database.
+fn is_server(file: &str) -> bool {
+    starts(file, ["postgres", "postgresql"])
 }
 
 /// Where a file is that a script in `folder` names.
@@ -48,11 +65,44 @@ pub fn place(folder: &Path, file: &str) -> PathBuf {
     if is_address(file) { file.into() } else { folder.join(file) }
 }
 
-/// Reads a table. Excel files can have several sheets; without a name it is the first one.
-pub fn read(path: &Path, sheet: Option<&str>) -> Result<Table, String> {
+/// The names of the tables in a database, for suggestions.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn tables(path: &Path) -> Vec<String> {
+    match path.to_str().filter(|p| is_server(p)) {
+        Some(address) => postgres::names(address),
+        None if Format::of(path) == Format::Database => database::names(path),
+        None => Vec::new(),
+    }
+}
+
+/// The page cannot open databases.
+#[cfg(target_arch = "wasm32")]
+pub fn tables(_: &Path) -> Vec<String> {
+    Vec::new()
+}
+
+/// The part of a file with this name.
+pub fn part(file: &Path, name: Option<&str>) -> Part {
+    match name {
+        None => Part::Only,
+        Some(name) if Format::of(file) == Format::Excel => Part::Sheet(name.into()),
+        Some(name) => Part::Table(name.into()),
+    }
+}
+
+/// Reads a table.
+pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(address) = path.to_str().filter(|p| is_server(p)) {
+        return postgres::read(address, part);
+    }
+    #[cfg(target_arch = "wasm32")]
+    if is_server(&path.to_string_lossy()) {
+        return Err(NOT_HERE.into());
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(address) = path.to_str().filter(|p| is_address(p)) {
-        return read(&web::copy(address)?, sheet);
+        return read(&web::copy(address)?, part);
     }
     // The page that runs Quartile gets these before the script starts.
     #[cfg(target_arch = "wasm32")]
@@ -62,8 +112,16 @@ pub fn read(path: &Path, sheet: Option<&str>) -> Result<Table, String> {
             .into());
     }
     let format = Format::of(path);
-    if sheet.is_some() && format != Format::Excel {
-        return Err("only Excel files have sheets".into());
+    match part {
+        Part::Sheet(_) if format != Format::Excel => {
+            return Err("only Excel files have sheets".into());
+        }
+        Part::Table(_) | Part::Query(_) if format != Format::Database => {
+            return Err("this is not a database, so it has no tables with names. An SQLite \
+                        database ends in .sqlite, .sqlite3, .db or .db3"
+                .into());
+        }
+        _ => {}
     }
     if large::is_large(path) {
         return large::open(path);
@@ -78,15 +136,19 @@ pub fn read(path: &Path, sheet: Option<&str>) -> Result<Table, String> {
             pq::read(path)
         }
         #[cfg(not(target_arch = "wasm32"))]
-        Format::Excel => excel::read(bytes()?, sheet),
+        Format::Excel => excel::read(bytes()?, part),
+        #[cfg(not(target_arch = "wasm32"))]
+        Format::Database => {
+            std::fs::File::open(path).map_err(|e| cannot_read(path, e))?;
+            database::read(path, part)
+        }
         #[cfg(target_arch = "wasm32")]
-        Format::Parquet | Format::Excel => Err(NOT_HERE.into()),
+        Format::Parquet | Format::Excel | Format::Database => Err(NOT_HERE.into()),
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-const NOT_HERE: &str =
-    "Parquet and Excel files need the installed version of Quartile, not this page";
+const NOT_HERE: &str = "Parquet files, Excel files and databases need the installed version of Quartile, not this page";
 
 pub fn write(table: &Table, path: &Path) -> Result<(), String> {
     let format = Format::of(path);
@@ -105,8 +167,11 @@ pub fn write(table: &Table, path: &Path) -> Result<(), String> {
             writer.add(table)?;
             writer.finish(path)
         }
+        // The check refuses this.
+        #[cfg(not(target_arch = "wasm32"))]
+        Format::Database => unreachable!(),
         #[cfg(target_arch = "wasm32")]
-        Format::Parquet | Format::Excel => Err(NOT_HERE.into()),
+        Format::Parquet | Format::Excel | Format::Database => Err(NOT_HERE.into()),
     }
 }
 

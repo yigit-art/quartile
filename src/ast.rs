@@ -51,8 +51,8 @@ pub enum ExprKind {
     IsMissing(Box<Expr>, bool),
     Call(Name, Vec<Expr>),
     If(Box<Expr>, Block, Option<Block>),
-    /// A file, and the sheet in it if it is named.
-    Load(String, Option<String>),
+    /// A file or a database, and which table in it.
+    Load(String, Part),
     Table(Vec<(Name, Vec<Expr>)>),
     Pipe(Box<Expr>, Vec<Step>),
 }
@@ -152,4 +152,17 @@ pub struct Program {
     pub funcs: Vec<Func>,
     pub main: Block,
     pub tests: Vec<(String, Block)>,
+}
+
+/// Which table of a file that can hold several.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Part {
+    /// Nothing was said.
+    Only,
+    /// Of an Excel file.
+    Sheet(String),
+    /// Of a database.
+    Table(String),
+    /// What a database answers to this SQL.
+    Query(String),
 }

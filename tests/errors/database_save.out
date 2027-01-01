@@ -1,0 +1,6 @@
+error: databases can be read, but not written
+ --> tests/errors/database_save.qtl:1:22
+  |
+1 | table { a = [1] } |> save "a.sqlite"
+  |                      ^^^^^^^^^^^^^^^
+  = help: save the table as a file that the database can take in, such as `save "out.csv"`

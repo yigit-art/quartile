@@ -6,6 +6,7 @@
 //!     city: str in ["Lima", "Osaka"]
 //!     discount: float?
 //! ```
+use crate::ast::Part;
 use crate::complete::is_plain;
 use crate::diag::{Result, Span, closest, err, err_help};
 use crate::json::quote;
@@ -19,24 +20,27 @@ use std::sync::Arc;
 /// A `load` in a script, and its place among the tables.
 pub struct Load {
     pub file: String,
-    pub sheet: Option<String>,
+    pub part: Part,
     pub table: usize,
 }
 
 /// A file as the schema describes it.
 pub struct Described {
     pub file: String,
-    pub sheet: Option<String>,
+    pub part: Part,
     pub schema: Schema,
     /// The values of the columns that list them, by number.
     pub values: HashMap<usize, Vec<i64>>,
 }
 
-pub fn title(file: &str, sheet: &Option<String>) -> String {
-    match sheet {
-        Some(sheet) => format!("{} sheet {}", quote(file), quote(sheet)),
-        None => quote(file),
-    }
+pub fn title(file: &str, part: &Part) -> String {
+    let (word, name) = match part {
+        Part::Only => return quote(file),
+        Part::Sheet(name) => ("sheet", name),
+        Part::Table(name) => ("table", name),
+        Part::Query(sql) => ("query", sql),
+    };
+    format!("{} {word} {}", quote(file), quote(name))
 }
 
 /// Writes a schema file. `values` are those of the columns that `pivot` turned
@@ -51,7 +55,7 @@ pub fn write(
          # the data could have gaps one day, even if it has none now.\n",
     );
     for load in loads {
-        out += &format!("\n{}\n", title(&load.file, &load.sheet));
+        out += &format!("\n{}\n", title(&load.file, &load.part));
         for (c, field) in tables[load.table].schema.iter().enumerate() {
             let name = match is_plain(&field.name) {
                 true => field.name.clone(),
@@ -83,10 +87,16 @@ pub fn parse(src: &str) -> Result<Vec<Described>> {
             [only] => only.1,
         };
         let kinds: Vec<&Tok> = line.iter().map(|t| &t.0).collect();
-        let (file, sheet) = match kinds[..] {
-            [Tok::Str(file)] => (file, None),
-            [Tok::Str(file), Tok::Ident(word), Tok::Str(sheet)] if word == "sheet" => {
-                (file, Some(sheet.clone()))
+        let (file, part) = match kinds[..] {
+            [Tok::Str(file)] => (file, Part::Only),
+            [Tok::Str(file), Tok::Ident(word), Tok::Str(name)] if word == "sheet" => {
+                (file, Part::Sheet(name.clone()))
+            }
+            [Tok::Str(file), Tok::Ident(word), Tok::Str(name)] if word == "table" => {
+                (file, Part::Table(name.clone()))
+            }
+            [Tok::Str(file), Tok::Ident(word), Tok::Str(sql)] if word == "query" => {
+                (file, Part::Query(sql.clone()))
             }
             _ => {
                 let Some(file) = files.last_mut() else {
@@ -100,11 +110,11 @@ pub fn parse(src: &str) -> Result<Vec<Described>> {
                 continue;
             }
         };
-        if files.iter().any(|f| f.file == *file && f.sheet == sheet) {
-            return err(span, format!("{} is described twice", title(file, &sheet)));
+        if files.iter().any(|f| f.file == *file && f.part == part) {
+            return err(span, format!("{} is described twice", title(file, &part)));
         }
         let (schema, values) = Default::default();
-        files.push(Described { file: file.clone(), sheet, schema, values });
+        files.push(Described { file: file.clone(), part, schema, values });
     }
     Ok(files)
 }
@@ -168,13 +178,8 @@ fn column(line: &[(Tok, Span)], span: Span, file: &mut Described) -> Result<()> 
 
 /// What is wrong with the data, if it is not as described. More columns are
 /// fine, and so is a type that promises more.
-pub fn differences(
-    files: &[Described],
-    file: &str,
-    sheet: &Option<String>,
-    have: &Schema,
-) -> Vec<String> {
-    let Some(want) = files.iter().find(|f| f.file == file && f.sheet == *sheet) else {
+pub fn differences(files: &[Described], file: &str, part: &Part, have: &Schema) -> Vec<String> {
+    let Some(want) = files.iter().find(|f| f.file == file && f.part == *part) else {
         return Vec::new();
     };
     let wrong = |f: &Field| {
@@ -220,5 +225,8 @@ mod tests {
                 .unwrap();
         assert_eq!(good[0].schema[0].ty, INT.maybe());
         assert_eq!(good[0].values[&0], [-1, 2]);
+        let sql = "\"a.db\" query \"select 1\\nas \\\"b\\\"\"";
+        let good = parse(&format!("{sql}\n b: int")).ok().unwrap();
+        assert_eq!(title(&good[0].file, &good[0].part), sql);
     }
 }

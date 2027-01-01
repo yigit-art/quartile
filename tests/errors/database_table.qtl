@@ -1,0 +1,1 @@
+load "../data/shop.sqlite" table "order" |> show

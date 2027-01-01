@@ -102,8 +102,15 @@ pub fn lex(src: &str) -> Result<Vec<(Tok, Span)>> {
         } else if c == '"' {
             i += 1;
             let mut text = String::new();
+            // SQL is often longer than a line.
+            let long = matches!(out.last(), Some((Tok::Ident(w), _)) if w == "query");
             loop {
                 match src[i..].chars().next() {
+                    Some('\r') if long => i += 1,
+                    Some('\n') if long => {
+                        text.push('\n');
+                        i += 1;
+                    }
                     None | Some('\n') => {
                         return err(
                             Span { start, end: i },

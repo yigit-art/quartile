@@ -1,0 +1,5 @@
+error: cannot load "../data/shop.sqlite": column `photo` holds binary data, which has no type here; choose the other columns with `query "select ..."`
+ --> tests/errors/database_binary.qtl:1:1
+  |
+1 | load "../data/shop.sqlite" query "select id, x'00ff' as photo from orders" |> show
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -345,6 +345,41 @@ fn serve(sent: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
     address
 }
 
+/// Needs a server: `QUARTILE_POSTGRES` is its address, and `PGPASSWORD` the password.
+#[test]
+fn tables_come_from_postgres() {
+    let Ok(server) = std::env::var("QUARTILE_POSTGRES") else { return };
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("postgres");
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |part: &str| {
+        let script = format!("load \"{server}\" {part} |> show\n");
+        std::fs::write(dir.join("s.qtl"), script).unwrap();
+        let mut quartile = Command::new(env!("CARGO_BIN_EXE_quartile"));
+        let out = quartile.arg("run").arg(dir.join("s.qtl")).output().unwrap();
+        (String::from_utf8([out.stdout, out.stderr].concat()).unwrap(), out.status.success())
+    };
+    let values = "query \"select * from (values
+        (1, 2.50, true, date '2026-02-03', timestamptz '2026-02-03 10:00+03', e'a\\\\tb\\\\\\\\'),
+        (2, null, null, null, null, null)) as t (id, price, paid, day, at, name);\"";
+    let expected = "\
+id    price  paid     day         at                   name
+──────────────────────────────────────────────────────────────
+ 1      2.5  true     2026-02-03  2026-02-03 07:00:00  a\\tb\\
+ 2  missing  missing  missing     missing              missing
+
+";
+    assert_eq!(run(values), (expected.to_string(), true));
+    for (part, message) in [
+        ("query \"create table a (b int)\"", "error"),
+        ("query \"select 1 as a; select 2 as a\"", "write one query, not several"),
+        ("table \"no such table\"", "there is no table \"no such table\""),
+        ("query \"select 1 / (3 - a) as b from generate_series(1, 3) a\"", "division by zero"),
+    ] {
+        let (output, fine) = run(part);
+        assert!(!fine && output.contains(message), "{output}");
+    }
+}
+
 #[test]
 fn files_come_from_web_addresses() {
     let sent = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -375,7 +410,7 @@ fn files_come_from_web_addresses() {
         ("load \"HERE/page.csv\" |> show", "this is the address of a web page"),
         ("load \"HERE/short.csv\" |> show", "the download did not finish"),
         ("load \"http://127.0.0.1:1/a.csv\" |> show", "cannot reach 127.0.0.1:1"),
-        ("load \"HERE/cities.csv\" |> save \"HERE/b.csv\"", "cannot be saved to a web address"),
+        ("load \"HERE/cities.csv\" |> save \"HERE/b.csv\"", "can only be saved to a file"),
     ] {
         let (output, fine) = run("run", script);
         assert!(!fine && output.contains(message), "{message} is not in {output}");

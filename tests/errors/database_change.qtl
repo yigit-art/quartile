@@ -1,0 +1,1 @@
+load "../data/shop.sqlite" query "delete from orders" |> show

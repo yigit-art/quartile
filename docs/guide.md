@@ -74,6 +74,7 @@ such as `007`, stay text. A column name that is not a plain word goes in backquo
 | `.parquet` | smallest, and fastest to read |
 | `.json`, `.jsonl`, `.ndjson` | a list of objects, or one object on each line |
 | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods` | the first sheet, or `load "sales.xlsx" sheet "March"` |
+| `.sqlite`, `.sqlite3`, `.db`, `.db3` | see [Databases](#databases); they can be read, but not written |
 
 In a JSON file, an object inside an object becomes columns with a dot: `` `place.city` ``. Lists stay as text. A file
 with one object that holds a single list of objects, such as `{"count": 2, "items": [...]}`, is read as that list. In
@@ -275,6 +276,36 @@ it is new. Copies that were not used for 30 days are deleted. They are in the ca
 the variable `QUARTILE_CACHE` names. Addresses that need you to sign in do not work.
 
 In the playground, a file can only be read if its server allows that for other pages, as GitHub does for raw files.
+
+## Databases
+
+```
+load "shop.sqlite" table "orders"
+load "postgres://ada@db.example.com/shop" table "orders"
+load "postgres://ada@db.example.com/shop" query "
+    select city, price, discount
+    from orders
+    where day >= '2026-01-01'
+"
+```
+
+SQLite databases are files, and PostgreSQL databases have an address. Take a whole `table`, or a view, by its name, or write a
+`query` in SQL, which may go over several lines. If a database has only one table, its name is not needed. The script is
+checked against the columns that the database has at that moment, so a column that someone renames or that starts to have
+gaps shows up before anything runs.
+
+The rows are kept in memory. Let a `query` choose the rows and columns of a large table, and do the rest in Quartile.
+Quartile never changes a database: a query that would is refused. In PostgreSQL, the query runs in a transaction that can only read.
+
+A password does not belong in a script. Put it in the environment variable `PGPASSWORD`. Connections to other computers are
+encrypted, and the server has to show a certificate that your system trusts, or that the file named in `PGSSLROOTCERT` confirms.
+For a server without encryption in a network that you trust, add `?sslmode=disable` to the address.
+
+SQLite does not hold columns to their types, so they get the type that fits every value, as in a CSV file. PostgreSQL brings its types:
+`numeric` becomes `float`, times become text in UTC, or a `date` if all of them are midnight, and types such as `uuid`, `json`
+and arrays become text. Columns with binary data cannot be loaded.
+
+To check a script where the database cannot be reached, for example in CI, use a [schema file](#checking-without-the-data).
 
 ## Files larger than memory
 

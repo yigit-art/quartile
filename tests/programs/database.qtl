@@ -1,0 +1,15 @@
+# Tables of an SQLite database, by name or with SQL.
+let orders = load "../data/shop.sqlite" query "
+    select id, day, city, price, paid, note -- not the photo
+    from orders;
+"
+let cities = load "../data/shop.sqlite" table "City names"
+orders |> show
+orders
+    |> left_join cities on city
+    |> group country { total = sum(price) }
+    |> sort country
+    |> show
+load "../data/shop.sqlite" table "paid" |> show
+# Types come from the definition when there are no rows.
+load "../data/shop.sqlite" table "stock" |> where since > @2026-01-01 and count > 1 |> show

@@ -1,0 +1,1 @@
+load "../data/shop.sqlite" query "select id, id from orders" |> show
