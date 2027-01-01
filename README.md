@@ -116,7 +116,7 @@ write, underlines errors as you save, and runs scripts.
 
 One script on 5 million rows (140 MB of CSV): load the file, filter and compute a column with a
 branch, group by 50 countries, then group by 100,000 customers and take the top 100. Whole program,
-including start-up, median of 5 runs on a 4-core 2.3 GHz Xeon in the cloud:
+including start-up, median of 7 runs (3 for pandas) on a 4-core 2.3 GHz Xeon in the cloud:
 
 | | Time |
 |---|---|
