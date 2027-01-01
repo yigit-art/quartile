@@ -6,12 +6,12 @@ use crate::lexer::{Tok, lex};
 use crate::stats::Stat;
 use crate::types::*;
 
-const RESERVED: &[&str] = &[
+pub const RESERVED: &[&str] = &[
     "let", "mut", "fn", "if", "else", "while", "for", "in", "return", "break", "continue", "true",
     "false", "missing", "and", "or", "not", "is", "load", "table", "test", "assert",
 ];
 
-const STEPS: &[&str] = &[
+pub const STEPS: &[&str] = &[
     "where",
     "derive",
     "select",

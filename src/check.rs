@@ -2,6 +2,7 @@
 use crate::aggregates::{self, Kind};
 use crate::ast::*;
 use crate::chart::Chart;
+use crate::complete::{MARKER, Offer};
 use crate::diag::{Result, Span, closest, err, err_help, line_of};
 use crate::files;
 use crate::functions;
@@ -69,6 +70,8 @@ struct Checker<'a> {
     open: Vec<usize>,
     /// The columns of the table that the current function gives.
     result: Option<Arc<Schema>>,
+    /// Set when an editor asks what can be written at the marker.
+    offers: Option<Vec<Offer>>,
 }
 
 /// A function on tables, checked for tables with these columns.
@@ -103,58 +106,85 @@ fn columns(schema: &Schema) -> String {
 }
 
 pub fn check(program: &Program, src: &str, dir: &Path) -> Result<Module> {
-    let mut sigs = HashMap::new();
-    for (i, f) in program.funcs.iter().enumerate() {
-        if functions::all().any(|b| b.name == f.name.text) || f.name.text == "print" {
-            return err(f.name.span, format!("`{}` is already a built-in function", f.name.text));
+    Checker::new(program, src, dir)?.check(program)
+}
+
+/// What can stand where the marker is, and the tables that were read.
+pub fn offers(program: &Program, src: &str, dir: &Path) -> (Vec<Offer>, Vec<Arc<Table>>) {
+    let Ok(mut c) = Checker::new(program, src, dir) else { return Default::default() };
+    c.offers = Some(Vec::new());
+    // Nearly always stops with an error at the marker.
+    let _ = c.check(program);
+    (c.offers.unwrap(), c.tables)
+}
+
+impl<'a> Checker<'a> {
+    fn new(program: &'a Program, src: &'a str, dir: &Path) -> Result<Checker<'a>> {
+        let mut sigs = HashMap::new();
+        for (i, f) in program.funcs.iter().enumerate() {
+            if functions::all().any(|b| b.name == f.name.text) || f.name.text == "print" {
+                return err(
+                    f.name.span,
+                    format!("`{}` is already a built-in function", f.name.text),
+                );
+            }
+            if sigs.insert(f.name.text.clone(), i).is_some() {
+                return err(
+                    f.name.span,
+                    format!("there are two functions named `{}`", f.name.text),
+                );
+            }
         }
-        if sigs.insert(f.name.text.clone(), i).is_some() {
-            return err(f.name.span, format!("there are two functions named `{}`", f.name.text));
+        let n = program.funcs.len();
+        Ok(Checker {
+            src,
+            dir: dir.to_path_buf(),
+            sigs,
+            funcs: &program.funcs,
+            prints: vec![false; n],
+            calls: vec![Vec::new(); n],
+            kernel_calls: Vec::new(),
+            current: None,
+            scopes: Vec::new(),
+            slots: 0,
+            loops: 0,
+            in_test: false,
+            rows: None,
+            plans: Vec::new(),
+            tables: Vec::new(),
+            files: HashMap::new(),
+            done: Vec::new(),
+            copies: Vec::new(),
+            open: Vec::new(),
+            result: None,
+            offers: None,
+        })
+    }
+
+    fn check(&mut self, program: &'a Program) -> Result<Module> {
+        let c = self;
+        for (i, f) in program.funcs.iter().enumerate() {
+            c.current = Some(i);
+            let func = if f.on_tables() {
+                // Only its copies are used.
+                let body = TBlock { stmts: Vec::new(), tail: None, ty: Type::Unit };
+                TFunc { params: Vec::new(), ret: None, body, on_tables: true }
+            } else {
+                c.func(f, &[])?.0
+            };
+            c.done.push(func);
         }
+        c.current = None;
+        let main = c.top(&program.main)?;
+        c.in_test = true;
+        let mut tests = Vec::new();
+        for (name, body) in &program.tests {
+            tests.push((name.clone(), c.top(body)?));
+        }
+        c.no_printing_in_kernels()?;
+        let (funcs, plans) = (std::mem::take(&mut c.done), std::mem::take(&mut c.plans));
+        Ok(Module { funcs, main, tests, plans, tables: std::mem::take(&mut c.tables) })
     }
-    let n = program.funcs.len();
-    let mut c = Checker {
-        src,
-        dir: dir.to_path_buf(),
-        sigs,
-        funcs: &program.funcs,
-        prints: vec![false; n],
-        calls: vec![Vec::new(); n],
-        kernel_calls: Vec::new(),
-        current: None,
-        scopes: Vec::new(),
-        slots: 0,
-        loops: 0,
-        in_test: false,
-        rows: None,
-        plans: Vec::new(),
-        tables: Vec::new(),
-        files: HashMap::new(),
-        done: Vec::new(),
-        copies: Vec::new(),
-        open: Vec::new(),
-        result: None,
-    };
-    for (i, f) in program.funcs.iter().enumerate() {
-        c.current = Some(i);
-        let func = if f.on_tables() {
-            // Only its copies are used.
-            let body = TBlock { stmts: Vec::new(), tail: None, ty: Type::Unit };
-            TFunc { params: Vec::new(), ret: None, body, on_tables: true }
-        } else {
-            c.func(f, &[])?.0
-        };
-        c.done.push(func);
-    }
-    c.current = None;
-    let main = c.top(&program.main)?;
-    c.in_test = true;
-    let mut tests = Vec::new();
-    for (name, body) in &program.tests {
-        tests.push((name.clone(), c.top(body)?));
-    }
-    c.no_printing_in_kernels()?;
-    Ok(Module { funcs: c.done, main, tests, plans: c.plans, tables: c.tables })
 }
 
 fn value(ty: Ty, kind: TKind, line: usize) -> TExpr {
@@ -469,7 +499,7 @@ impl Checker<'_> {
                 TStmt::Assert(self.want(e, BOOL, "an assertion")?, self.line(s.span))
             }
             StmtKind::Expr(e) => {
-                if let ExprKind::Pipe(_, steps) = &e.kind {
+                if let (ExprKind::Pipe(_, steps), None) = (&e.kind, &self.offers) {
                     let last = steps.last().unwrap();
                     if !matches!(
                         last.kind,
@@ -927,7 +957,64 @@ impl Checker<'_> {
         Ok(value(ty, TKind::Arith(op, x, y), line))
     }
 
+    /// If `name` is the marker, collects what could stand there.
+    fn offer(&mut self, name: &str, list: impl FnOnce(&Self) -> Vec<Offer>) {
+        if self.offers.is_some() && name == MARKER {
+            self.offers = Some(list(self));
+        }
+    }
+
+    fn value_offers(&self) -> Vec<Offer> {
+        let columns = if self.in_kernel() { self.column_offers() } else { Vec::new() };
+        let variables = self.variable_offers(!self.in_kernel());
+        columns.into_iter().chain(variables).chain(self.function_offers()).collect()
+    }
+
+    fn column_offers(&self) -> Vec<Offer> {
+        self.rows.iter().flat_map(|r| &r.cols).map(|c| Offer::column(&c.field)).collect()
+    }
+
+    fn variable_offers(&self, tables: bool) -> Vec<Offer> {
+        let vars = self.scopes.iter().flatten();
+        let mut offers: Vec<Offer> = vars
+            .filter(|(_, v)| tables || !matches!(v.ty, Type::Table(_)))
+            .map(|(name, v)| match &v.ty {
+                Type::Value(ty) => Offer::new("variable", name, &ty.to_string(), ""),
+                Type::Table(schema) => {
+                    Offer::new("table", name, "table", &format!("with {}", columns(schema)))
+                }
+                _ => Offer::new("variable", name, "", ""),
+            })
+            .collect();
+        offers.sort_by(|a, b| a.name.cmp(&b.name));
+        offers
+    }
+
+    fn function_offers(&self) -> Vec<Offer> {
+        let own = self.funcs.iter().filter(|f| !self.in_kernel() || !f.on_tables()).map(|f| {
+            let params: Vec<&str> = f.params.iter().map(|p| p.0.text.as_str()).collect();
+            let form = format!("{}({})", f.name.text, params.join(", "));
+            Offer::new("function", &f.name.text, &form, "")
+        });
+        let mut offers: Vec<Offer> = own.collect();
+        for f in functions::all() {
+            if offers.iter().all(|o| o.name != f.name) {
+                offers.push(Offer::new("function", f.name, f.example, f.about));
+            }
+        }
+        offers
+    }
+
+    fn aggregate_offers(&self) -> Vec<Offer> {
+        let form = |name: &str| match name {
+            "count" => "count()".to_string(),
+            _ => format!("{name}(column)"),
+        };
+        aggregates::all().map(|a| Offer::new("function", a.name, &form(a.name), a.about)).collect()
+    }
+
     fn name(&mut self, name: &str, span: Span) -> Result<TExpr> {
+        self.offer(name, |c| c.value_offers());
         let line = self.line(span);
         let var = self.lookup(name);
         if self.in_kernel() {
@@ -1169,7 +1256,8 @@ impl Checker<'_> {
     }
 
     /// The position of a column among the current ones.
-    fn col(&self, name: &Name) -> Result<usize> {
+    fn col(&mut self, name: &Name) -> Result<usize> {
+        self.offer(&name.text, |c| c.column_offers());
         let cols = &self.rows.as_ref().unwrap().cols;
         match cols.iter().position(|c| c.field.name == name.text) {
             Some(i) => Ok(i),
@@ -1181,11 +1269,25 @@ impl Checker<'_> {
         }
     }
 
-    fn row_expr(&mut self, f: impl FnOnce(&mut Self) -> Result<TExpr>) -> Result<TExpr> {
+    /// Checks an expression over columns. `within` is the part of the script
+    /// where the same columns can be used, for editors.
+    fn row_expr(
+        &mut self,
+        within: Span,
+        f: impl FnOnce(&mut Self) -> Result<TExpr>,
+    ) -> Result<TExpr> {
         self.rows.as_mut().unwrap().active = true;
         let loops = std::mem::take(&mut self.loops);
         let out = f(self);
         self.loops = loops;
+        // An earlier mistake in the expression does not keep an editor from
+        // offering columns.
+        if out.is_err()
+            && self.offers.as_ref().is_some_and(Vec::is_empty)
+            && self.src[within.start..within.end].contains(MARKER)
+        {
+            self.offer(MARKER, |c| c.value_offers());
+        }
         self.rows.as_mut().unwrap().active = false;
         out
     }
@@ -1199,12 +1301,12 @@ impl Checker<'_> {
             let line = self.line(step.span);
             match &step.kind {
                 StepKind::Where(e) => {
-                    let cond = self.row_expr(|c| c.want(e, BOOL, "`where`"))?;
+                    let cond = self.row_expr(e.span, |c| c.want(e, BOOL, "`where`"))?;
                     kernel.filter(cond, format!("where {}", &self.src[e.span.start..e.span.end]));
                 }
                 StepKind::Derive(cols) => {
                     for (name, e) in cols {
-                        let t = self.row_expr(|c| c.expr(e, true))?;
+                        let t = self.row_expr(step.span, |c| c.expr(e, true))?;
                         let ty = match t.ty {
                             Type::Value(ty) => ty,
                             Type::Missing => {
@@ -1492,6 +1594,11 @@ impl Checker<'_> {
                     return Ok((out, Type::Value(ty)));
                 }
                 StepKind::Join(kind, name, keys) => {
+                    self.offer(&name.text, |c| {
+                        let mut all = c.variable_offers(true);
+                        all.retain(|o| o.kind == "table");
+                        all
+                    });
                     let right = match self.lookup(&name.text) {
                         Some(Var { ty: Type::Table(schema), slot, .. }) => (schema, slot),
                         _ => {
@@ -1506,6 +1613,14 @@ impl Checker<'_> {
                     let right_cols = inputs(&schema);
                     let (mut on_left, mut on_right) = (Vec::new(), Vec::new());
                     for n in keys {
+                        self.offer(&n.text, |c| {
+                            let mut both = c.column_offers();
+                            both.retain(|o| schema.iter().any(|f| f.name == o.name));
+                            both
+                        });
+                        if n.text == MARKER {
+                            return err(n.span, "a column name is missing here");
+                        }
                         let l = self.col(n)?;
                         let Some(r) = schema.iter().position(|f| f.name == n.text) else {
                             let near = closest(&n.text, schema.iter().map(|f| f.name.as_str()));
@@ -1581,6 +1696,9 @@ impl Checker<'_> {
                     });
                 }
                 StepKind::Stat(stat, names) => {
+                    for n in names {
+                        self.col(n)?;
+                    }
                     let mut kept: Vec<Col> = Vec::new();
                     for (i, n) in names.iter().enumerate() {
                         let at = self.col(n)?;
@@ -1612,6 +1730,9 @@ impl Checker<'_> {
                     out.push(PlanStep::Stat(*stat, schema));
                 }
                 StepKind::Chart(chart, names, file) => {
+                    for n in names {
+                        self.col(n)?;
+                    }
                     if let Some(next) = steps.get(i + 1) {
                         return err(next.span, "a chart gives no table, so it must come last");
                     }
@@ -1687,8 +1808,9 @@ impl Checker<'_> {
 
     /// Charts take numbers that are there. Bars can have any name, and a plot
     /// can run over dates.
-    fn fits_chart(&self, chart: Chart, is_first: bool, name: &Name) -> Result<()> {
-        let ty = self.rows.as_ref().unwrap().cols[self.col(name)?].field.ty;
+    fn fits_chart(&mut self, chart: Chart, is_first: bool, name: &Name) -> Result<()> {
+        let at = self.col(name)?;
+        let ty = self.cols()[at].field.ty;
         if chart == Chart::Bars && !is_first {
             return Ok(());
         }
@@ -1727,6 +1849,7 @@ impl Checker<'_> {
         kept: &mut Vec<Col>,
     ) -> Result<(AggCall, Ty)> {
         let name = &agg.func.text;
+        self.offer(name, |c| c.aggregate_offers());
         if let Some(rows) = &agg.rows {
             return err(rows.span, format!("`{name}` takes one column"));
         }
@@ -1767,7 +1890,7 @@ impl Checker<'_> {
                 "write `count()`; to leave rows out, add a `where` step first",
             );
         }
-        let e = self.row_expr(|c| c.expr(arg, true))?;
+        let e = self.row_expr(agg.span, |c| c.expr(arg, true))?;
         let Type::Value(ty) = e.ty else { return err(arg.span, "this does not give a value") };
         if ty.maybe {
             return self.may_be_missing(&e, arg.span);
@@ -1791,6 +1914,11 @@ impl Checker<'_> {
     ) -> Result<(WindowCall, Ty)> {
         use window::Kind::*;
         let name = &call.func.text;
+        self.offer(name, |c| {
+            let own = window::WINDOWS.iter();
+            let own = own.map(|w| Offer::new("function", w.name, w.form, w.about));
+            own.chain(c.aggregate_offers()).collect()
+        });
         let Some(w) = window::find(name) else {
             if !aggregates::all().any(|a| a.name == name) {
                 let names = window::WINDOWS.iter().map(|w| w.name);
@@ -1838,7 +1966,7 @@ impl Checker<'_> {
         if w.kind == RowNumber {
             return err_help(arg.span, "`row_number` takes no column", usage());
         }
-        let e = self.row_expr(|c| c.expr(arg, true))?;
+        let e = self.row_expr(call.span, |c| c.expr(arg, true))?;
         let Type::Value(ty) = e.ty else { return err(arg.span, "this does not give a value") };
         if ty.maybe && !matches!(w.kind, Previous | Next) {
             return self.may_be_missing(&e, arg.span);

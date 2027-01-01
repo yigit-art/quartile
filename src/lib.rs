@@ -5,8 +5,11 @@ mod ast;
 mod cells;
 mod chart;
 mod check;
+// The web page does not use it yet.
 #[cfg(not(target_arch = "wasm32"))]
 mod codegen;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+mod complete;
 mod csv;
 mod date;
 mod diag;
@@ -115,6 +118,11 @@ pub fn inspect(file: &Path) -> bool {
         }
     }
     true
+}
+
+/// What can be written at the end of an unfinished script, as JSON.
+pub fn complete(src: &str, dir: &Path) -> String {
+    complete::complete(src, dir)
 }
 
 /// Checks a script and runs it or its tests. `dir` is where its files are.

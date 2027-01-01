@@ -1,6 +1,7 @@
 mod standalone;
 
 use quartile::{Mode, Options, aggregates, functions, window};
+use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -14,6 +15,8 @@ Quartile, a compiled language for data
   quartile inspect FILE         show what is in a file and what looks wrong with it
   quartile functions            list the built-in functions, aggregates and window functions
   quartile new NAME             make a folder with an example to start from
+  quartile complete FILE        for editors: reads the script up to the cursor from the input,
+                                and prints what can be written there, as JSON
   quartile version              print the version
 
 --trace            shows how many rows every step kept, and how long it took
@@ -124,6 +127,15 @@ fn main() -> ExitCode {
         },
         ["functions"] => {
             list();
+            ExitCode::SUCCESS
+        }
+        ["complete", file] => {
+            let mut src = String::new();
+            if std::io::stdin().read_to_string(&mut src).is_err() {
+                return ExitCode::from(2);
+            }
+            let dir = Path::new(file).parent().unwrap_or(Path::new(""));
+            println!("{}", quartile::complete(&src, dir));
             ExitCode::SUCCESS
         }
         ["new", name] => new(name),

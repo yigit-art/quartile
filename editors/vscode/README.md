@@ -6,6 +6,8 @@ script against your real data before running it.
 - Colors for `.qtl` files.
 - Errors are underlined when you open or save a script, with the help that comes with them. Quartile checks the
   script against its data, so this also finds misspelled columns and missing values.
+- Suggestions while you write: steps, functions, and the columns that your file has at that step, with their types.
+  After `city == "`, it suggests the cities in the file, and after `load "`, the data files in the folder.
 - A run button, and **Quartile: Run Tests** in the command palette.
 - Right-click a CSV file and choose **Quartile: Inspect Data** to see what looks wrong in it.
 

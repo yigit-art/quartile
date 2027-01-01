@@ -268,6 +268,10 @@ quartile run report.qtl --let orders=/data/orders.parquet --result out.parquet
 
 `--let` gives the script a table under that name, and `--result` saves the table of the pipeline at its end.
 
+An editor can ask what fits at a place in a script: `quartile complete report.qtl` reads the script up to the cursor from the
+standard input, and prints the steps, functions and columns that can stand there as JSON. The
+[VS Code extension](../editors/vscode) uses it.
+
 ## Programs that run without Quartile
 
 ```sh

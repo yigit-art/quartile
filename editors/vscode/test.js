@@ -2,6 +2,7 @@
 const assert = require("node:assert");
 const { readdirSync, readFileSync } = require("node:fs");
 const path = require("node:path");
+const { suggestions } = require("./complete.js");
 const { parseError } = require("./errors.js");
 
 const root = path.join(__dirname, "../..");
@@ -23,6 +24,17 @@ for (const file of readdirSync(path.join(root, "tests/errors")).filter((f) => f.
 }
 assert(count > 20);
 assert.equal(parseError("main.qtl is fine\n"), null);
+
+// Suggestions replace the word that is being written.
+const item = (name, insert) => ({ name, kind: "column", insert, detail: "int", about: "" });
+const offer = (replace, ...items) => JSON.stringify({ replace, items });
+let got = suggestions(offer(2, item("age", "age"), item("max", "max(")), "|> where ag", "");
+assert.deepEqual([got.start, got.end], [9, 11]);
+assert.deepEqual(got.items.map((i) => [i.filter, i.call]), [["age", false], ["max", true]]);
+got = suggestions(offer(5, item("unit price", "`unit price`")), "|> where `unit", "` > 3");
+assert.deepEqual([got.start, got.end, got.items[0].filter], [9, 15, "`unit price"]);
+got = suggestions(offer(2, item('"Oslo"', '"Oslo"')), '|> where a == "😀', '"');
+assert.deepEqual([got.start, got.end, got.items[0].filter], [14, 18, '"Oslo"']);
 
 // The steps are colored, all of them.
 const steps = /const STEPS[^=]*= &\[([^\]]*)\]/.exec(read("src/parser.rs"))[1].match(/\w+/g);

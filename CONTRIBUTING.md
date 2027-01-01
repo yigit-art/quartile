@@ -64,6 +64,7 @@ cargo fmt && cargo clippy --all-targets
 | `chart.rs` | `bars`, `histogram` and `plot` |
 | `window.rs`, `pivot.rs` | `window`; `pivot` and `unpivot` |
 | `stats.rs` | `correlate`, `regress` and `compare` |
+| `complete.rs` | suggestions for editors |
 | `inspect.rs`, `hints.rs` | `quartile inspect`; help for habits from other languages |
 | `host.rs` | the terminal and files, or the web page |
 | `editors/vscode/` | the VS Code extension; `node editors/vscode/test.js` checks it |

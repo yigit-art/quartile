@@ -1,7 +1,7 @@
 {
   "name": "quartile",
   "displayName": "Quartile",
-  "description": "Colors, error messages and a run button for Quartile, a compiled language for data",
+  "description": "Colors, error messages, column names from your data, and a run button for Quartile, a compiled language for data",
   "version": "0.6.0",
   "publisher": "quartile",
   "license": "MIT OR Apache-2.0",
@@ -56,6 +56,11 @@
           "type": "boolean",
           "default": true,
           "description": "Check a script against its data when it is opened or saved. Turn this off if the data takes long to read."
+        },
+        "quartile.suggest": {
+          "type": "boolean",
+          "default": true,
+          "description": "Suggest steps, functions, and the columns that the data has, while you write. This reads the data each time; turn it off if that takes long."
         }
       }
     }

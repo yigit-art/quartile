@@ -1,6 +1,7 @@
 const { execFile } = require("node:child_process");
 const path = require("node:path");
 const vscode = require("vscode");
+const { suggestions } = require("./complete.js");
 const { parseError } = require("./errors.js");
 
 const INSTALL = "https://github.com/yigit-art/quartile#try-it";
@@ -48,6 +49,46 @@ function check(document) {
   checks.set(uri.fsPath, job);
 }
 
+/** Asks `quartile` what can be written at a place, with the columns that the data has there. */
+function suggest(document, position, cancel) {
+  const { uri } = document;
+  const wanted = vscode.workspace.getConfiguration("quartile", uri).get("suggest");
+  if (uri.scheme !== "file" || !wanted || !vscode.workspace.isTrusted) return;
+  return new Promise((resolve) => {
+    const options = { cwd: path.dirname(uri.fsPath), maxBuffer: 16 * 1024 * 1024 };
+    const job = execFile(program(uri), ["complete", uri.fsPath], options, (error, stdout) => {
+      // Without `quartile`, or with one that is too old, there is nothing to suggest.
+      if (error || cancel.isCancellationRequested) return resolve(undefined);
+      const line = document.lineAt(position.line).text;
+      const { start, end, items } = suggestions(stdout, line.slice(0, position.character), line.slice(position.character));
+      const range = new vscode.Range(position.line, start, position.line, end);
+      resolve(items.map((item, i) => {
+        const out = new vscode.CompletionItem({ label: item.name, description: item.detail }, KINDS[item.kind]());
+        out.documentation = item.about;
+        out.insertText = item.call ? new vscode.SnippetString(`${item.insert}$0)`) : item.insert;
+        out.filterText = item.filter;
+        // Columns come before functions, in the order of the table.
+        out.sortText = String(i).padStart(6, "0");
+        out.range = range;
+        return out;
+      }));
+    });
+    cancel.onCancellationRequested(() => job.kill());
+    job.stdin.on("error", () => {});
+    job.stdin.end(document.getText(new vscode.Range(new vscode.Position(0, 0), position)));
+  });
+}
+
+const KINDS = {
+  column: () => vscode.CompletionItemKind.Field,
+  variable: () => vscode.CompletionItemKind.Variable,
+  table: () => vscode.CompletionItemKind.Struct,
+  function: () => vscode.CompletionItemKind.Function,
+  step: () => vscode.CompletionItemKind.Keyword,
+  value: () => vscode.CompletionItemKind.Value,
+  file: () => vscode.CompletionItemKind.File,
+};
+
 /** Runs `quartile` as a task, which shows its output in a terminal. */
 async function run(command, uri) {
   uri ??= vscode.window.activeTextEditor?.document.uri;
@@ -72,6 +113,7 @@ function activate(context) {
   problems = vscode.languages.createDiagnosticCollection("quartile");
   context.subscriptions.push(
     problems,
+    vscode.languages.registerCompletionItemProvider("quartile", { provideCompletionItems: suggest }, " ", "(", '"', "`"),
     vscode.workspace.onDidOpenTextDocument(check),
     vscode.workspace.onDidSaveTextDocument(check),
     vscode.workspace.onDidCloseTextDocument((d) => problems.delete(d.uri)),

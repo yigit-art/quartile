@@ -106,7 +106,8 @@ quartile run main.qtl
 
 New to this? [Ten short lessons](https://yigit-art.github.io/quartile/learn.html) run in your browser. Then read the [language guide](docs/guide.md), or [Quartile for pandas users](docs/from-pandas.md).
 
-For VS Code there is [an extension](editors/vscode) that underlines errors as you save, and runs scripts.
+For VS Code there is [an extension](editors/vscode) that suggests the columns of your files while you
+write, underlines errors as you save, and runs scripts.
 
 ## Speed
 
