@@ -1,4 +1,4 @@
-"""python python/test.py, after `cargo build --release`."""
+"""python python/test.py, after `cargo build --release`. With --installed, it tests the package that pip installed."""
 import contextlib
 import io
 import os
@@ -8,9 +8,10 @@ from datetime import date
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(root / "python"))
-name = "quartile.exe" if os.name == "nt" else "quartile"
-os.environ.setdefault("QUARTILE", str(root / "target/release" / name))
+if "--installed" not in sys.argv:
+    sys.path.insert(0, str(root / "python"))
+    name = "quartile.exe" if os.name == "nt" else "quartile"
+    os.environ.setdefault("QUARTILE", str(root / "target/release" / name))
 
 import re
 

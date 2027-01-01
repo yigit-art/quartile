@@ -1,11 +1,12 @@
 # Quartile for Python
 
-Runs [Quartile](https://github.com/yigit-art/quartile) scripts on tables that you have in Python. [Install
-Quartile](https://github.com/yigit-art/quartile#try-it) first, and then this package:
+Runs [Quartile](https://github.com/yigit-art/quartile) scripts on tables that you have in Python:
 
 ```sh
-pip install "git+https://github.com/yigit-art/quartile#subdirectory=python"
+pip install quartile
 ```
+
+This also installs the `quartile` command, for Linux (glibc 2.34 or newer), macOS and Windows.
 
 ```python
 import pandas as pd

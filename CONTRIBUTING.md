@@ -72,7 +72,7 @@ cargo fmt && cargo clippy --all-targets
 | `diff.rs` | `quartile diff` |
 | `host.rs` | the terminal and files, or the web page |
 | `editors/vscode/` | the VS Code extension; `node editors/vscode/test.js` checks it |
-| `python/` | the Python package; `python python/test.py` checks it |
+| `python/` | the Python package; `python python/test.py` checks it, and `python/wheels.py` packs it for PyPI |
 | `files.rs`, `csv.rs`, `pq.rs`, `table.rs`, `text.rs` | files, columns, and the text table |
 
 To test a change to the language, add a script to `tests/programs`, or to `tests/errors` if it should

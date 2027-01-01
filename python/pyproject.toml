@@ -10,9 +10,13 @@ readme = "README.md"
 license = "MIT OR Apache-2.0"
 requires-python = ">=3.9"
 dependencies = ["pyarrow"]
+keywords = ["data", "data-science", "language", "pandas", "polars", "csv", "parquet"]
+classifiers = ["Programming Language :: Rust", "Topic :: Scientific/Engineering :: Information Analysis"]
 
 [project.urls]
 Homepage = "https://github.com/yigit-art/quartile"
+Documentation = "https://github.com/yigit-art/quartile/blob/main/docs/guide.md"
+Playground = "https://yigit-art.github.io/quartile/"
 
 [tool.setuptools]
 packages = ["quartile"]

@@ -1,0 +1,58 @@
+# "Run workflow" on the Actions page puts the released version in Cargo.toml on
+# PyPI. It uses the programs of that release, after trying the packages on every
+# system. PyPI knows this file as a trusted publisher, so there is no password.
+name: PyPI
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          tag="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          gh release download "$tag" --pattern 'quartile-*-*-*' --dir archives
+          cd archives && sha256sum --check *.sha256 && rm *.sha256
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: pip install build wheel twine && python python/wheels.py archives dist && twine check --strict dist/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist
+
+  test:
+    needs: packages
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - run: pip install pandas polars pyarrow && pip install --no-index --find-links dist quartile
+      - run: quartile --version
+      - run: python python/test.py --installed
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

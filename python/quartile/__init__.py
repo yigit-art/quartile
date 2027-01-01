@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from importlib import metadata
 from pathlib import Path
 
 import pyarrow as pa
@@ -17,10 +18,16 @@ class Error(Exception):
 
 
 def _program():
-    """The installed program: $QUARTILE, the PATH, or where the installer puts it."""
+    """The program: $QUARTILE, the one in this package, the PATH, or where the installer puts it."""
     name = "quartile.exe" if os.name == "nt" else "quartile"
     if given := os.environ.get("QUARTILE"):
         return given
+    try:
+        for file in metadata.files("quartile") or []:
+            if file.name == name and file.locate().exists():
+                return str(file.locate())
+    except metadata.PackageNotFoundError:
+        pass
     if home := os.environ.get("QUARTILE_HOME"):
         home = Path(home)
     elif os.name == "nt":
