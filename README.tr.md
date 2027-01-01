@@ -51,7 +51,7 @@ quartile run main.qtl
   satırı (19 GB) süzüp gruplamak 4 çekirdekli bir bulut makinesinde 112 saniye ve 0,5 GB bellek tuttu.
 - **Sık kullanılan istatistikler birer adım.** `correlate`, `regress` ve `compare` (A/B testi) güven aralıklarıyla
   tablo verir; sonuçlar SciPy ve statsmodels ile karşılaştırılır.
-- **CSV, Excel, JSON ve Parquet.** Hepsi aynı şekilde denetlenir; `save` de hepsini yazar.
+- **CSV, Excel, JSON ve Parquet.** Hepsi aynı şekilde denetlenir; `save` de hepsini yazar. Dosya bir web adresinde de olabilir: `load "https://..."`.
 - **Kendi adımların.** Bir fonksiyon tablo alıp tablo verebilir ve diğer adımlar gibi kullanılır.
 - **Kurulum istemeyen programlar.** `quartile build rapor.qtl`, Quartile kurulu olmayan bilgisayarda da çalışan tek
   bir dosya üretir.

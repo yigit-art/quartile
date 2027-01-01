@@ -307,3 +307,79 @@ fn programs_interpreted() {
 fn errors_interpreted() {
     check("errors", "qtl", false, INTERPRETED);
 }
+
+/// Answers requests like a web server, and counts how many files it sent.
+fn serve(sent: std::sync::Arc<std::sync::atomic::AtomicUsize>) -> String {
+    use std::io::{BufRead, BufReader, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let request: Vec<String> =
+                lines.map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+            let Some(path) = request.first().and_then(|l| l.split(' ').nth(1)) else { continue };
+            let same = request.iter().any(|l| l.to_lowercase() == "if-none-match: \"one\"");
+            let (status, kind, body) = match path {
+                "/cities.csv" if same => ("304 Not Modified", "text/csv", ""),
+                "/cities.csv" => ("200 OK", "text/csv", "city,people\nLima,10\nOslo,1\n"),
+                "/api?all" => ("200 OK", "application/json", "[{\"city\": \"Lima\"}]"),
+                "/page.csv" => ("200 OK", "text/html", "<html></html>"),
+                "/short.csv" => ("200 OK", "text/csv", "city\nLi"),
+                "/secret.csv" => ("403 Forbidden", "text/html", ""),
+                _ => ("404 Not Found", "text/html", ""),
+            };
+            if status == "200 OK" {
+                sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            let length = body.len() + if path == "/short.csv" { 5 } else { 0 };
+            write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nETag: \"one\"\r\n\
+                 Content-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            )
+            .unwrap();
+        }
+    });
+    address
+}
+
+#[test]
+fn files_come_from_web_addresses() {
+    let sent = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let address = serve(sent.clone());
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("web");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |command: &str, script: &str| {
+        std::fs::write(dir.join("s.qtl"), script.replace("HERE", &address)).unwrap();
+        let mut quartile = Command::new(env!("CARGO_BIN_EXE_quartile"));
+        quartile.env("QUARTILE_CACHE", dir.join("copies")).env("NO_PROXY", "127.0.0.1");
+        let out = quartile.arg(command).arg(dir.join("s.qtl")).output().unwrap();
+        (String::from_utf8([out.stdout, out.stderr].concat()).unwrap(), out.status.success())
+    };
+    let count = || sent.load(std::sync::atomic::Ordering::SeqCst);
+
+    let cities = "print(load \"HERE/cities.csv\" |> compute sum(people))";
+    for _ in 0..3 {
+        assert_eq!(run("run", cities), ("11\n".into(), true));
+    }
+    assert_eq!(count(), 1, "a file that did not change is not sent again");
+    let (output, fine) = run("run", "load \"HERE/api?all\" |> show");
+    assert!(fine && output.contains("Lima"), "{output}");
+
+    for (script, message) in [
+        ("load \"HERE/none.csv\" |> show", "there is no file at this address"),
+        ("load \"HERE/secret.csv\" |> show", "does not let everyone read this file"),
+        ("load \"HERE/page.csv\" |> show", "this is the address of a web page"),
+        ("load \"HERE/short.csv\" |> show", "the download did not finish"),
+        ("load \"http://127.0.0.1:1/a.csv\" |> show", "cannot reach 127.0.0.1:1"),
+        ("load \"HERE/cities.csv\" |> save \"HERE/b.csv\"", "cannot be saved to a web address"),
+    ] {
+        let (output, fine) = run("run", script);
+        assert!(!fine && output.contains(message), "{message} is not in {output}");
+    }
+    let left = std::fs::read_dir(dir.join("copies")).unwrap().count();
+    assert_eq!(left, 4, "two copies and their notes");
+}

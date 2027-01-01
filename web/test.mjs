@@ -11,7 +11,11 @@ const wasm = join(root, "target/wasm32-unknown-unknown/release/quartile.wasm");
 
 // Give worker.js the parts of a browser it uses.
 let answer;
-globalThis.fetch = async () => ({ arrayBuffer: async () => readFileSync(wasm) });
+globalThis.fetch = async (address) => {
+  if (address === "https://example.org/cities.csv") return { ok: true, arrayBuffer: async () => new TextEncoder().encode("city\nLima\n") };
+  if (address !== "quartile.wasm") throw new TypeError("refused");
+  return { arrayBuffer: async () => readFileSync(wasm) };
+};
 WebAssembly.compileStreaming = undefined;
 globalThis.postMessage = (message) => answer(message);
 (0, eval)(readFileSync(join(root, "web/worker.js"), "utf8"));
@@ -44,6 +48,11 @@ for (const file of readdirSync(join(root, "tests/inspect")).filter((f) => f.ends
   const { output } = await run({ inspect: path, files: [[path, readFileSync(join(root, path))]] });
   same(path, output, readFileSync(join(root, path.replace(".csv", ".out")), "utf8"));
 }
+
+const { output: cities } = await run({ script: 'load "https://example.org/cities.csv" |> show' });
+same("a file from a web address", cities.includes("Lima"), true);
+const { output: refused } = await run({ script: 'load "https://example.org/other.csv" |> show' });
+same("a file that the page cannot read", refused.includes("this page cannot read it"), true);
 
 const shown = [];
 for (const { name, script, files } of examples) shown.push([name, (await run({ script, files: Object.entries(files) })).output]);

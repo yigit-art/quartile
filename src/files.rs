@@ -9,7 +9,9 @@ use crate::large;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pq;
 use crate::table::Table;
-use std::path::Path;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::web;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Format {
@@ -36,8 +38,29 @@ impl Format {
     }
 }
 
+pub fn is_address(file: &str) -> bool {
+    let start = file.split_once("://").map(|s| s.0.to_lowercase());
+    start.is_some_and(|s| s == "https" || s == "http")
+}
+
+/// Where a file is that a script in `folder` names.
+pub fn place(folder: &Path, file: &str) -> PathBuf {
+    if is_address(file) { file.into() } else { folder.join(file) }
+}
+
 /// Reads a table. Excel files can have several sheets; without a name it is the first one.
 pub fn read(path: &Path, sheet: Option<&str>) -> Result<Table, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(address) = path.to_str().filter(|p| is_address(p)) {
+        return read(&web::copy(address)?, sheet);
+    }
+    // The page that runs Quartile gets these before the script starts.
+    #[cfg(target_arch = "wasm32")]
+    if is_address(&path.to_string_lossy()) && host::read_file(path).is_err() {
+        return Err("this page cannot read it. Many servers only let their own pages do that; \
+                    download the file and add it here, or use the installed version of Quartile"
+            .into());
+    }
     let format = Format::of(path);
     if sheet.is_some() && format != Format::Excel {
         return Err("only Excel files have sheets".into());

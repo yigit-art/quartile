@@ -4,6 +4,20 @@ const code = WebAssembly.compileStreaming
   ? WebAssembly.compileStreaming(fetch("quartile.wasm"))
   : fetch("quartile.wasm").then((r) => r.arrayBuffer()).then(WebAssembly.compile);
 
+// The files at the web addresses in a script, if their servers let this page read them.
+async function download(script) {
+  const addresses = new Set([...script.matchAll(/\bload\s*"(https?:\/\/[^"\\]+)"/gi)].map((m) => m[1]));
+  const files = await Promise.all([...addresses].map(async (address) => {
+    try {
+      const answer = await fetch(address);
+      return answer.ok ? [[address, new Uint8Array(await answer.arrayBuffer())]] : [];
+    } catch {
+      return [];
+    }
+  }));
+  return files.flat();
+}
+
 onmessage = async ({ data }) => {
   const { id, script, files, tests, trace, inspect } = data;
   let output = "";
@@ -18,7 +32,8 @@ onmessage = async ({ data }) => {
       return [at, bytes.length];
     };
     const text = (at, length) => new TextDecoder().decode(new Uint8Array(q.memory.buffer, at, length));
-    for (const [name, content] of files) q.add_file(...give(name), ...give(content));
+    const downloaded = script ? await download(script) : [];
+    for (const [name, content] of [...files, ...downloaded]) q.add_file(...give(name), ...give(content));
     let crash = "";
     try {
       ok = (inspect ? q.inspect(...give(inspect)) : q.run(...give(script), tests ? 1 : 0, trace ? 1 : 0)) === 0;

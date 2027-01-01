@@ -74,7 +74,7 @@ Osaka          2     45.1    22.55
   knows the names of its new columns before anything runs.
 - **Everyday statistics are steps.** `correlate`, `regress` and `compare` (for A/B tests) give tables with confidence
   intervals, and CI checks them against SciPy and statsmodels.
-- **CSV, Excel, JSON and Parquet.** All of them are checked in the same way, and `save` writes them too.
+- **CSV, Excel, JSON and Parquet.** All of them are checked in the same way, and `save` writes them too. A file can also be at a web address: `load "https://..."`.
 - **The data can stay where it is.** `quartile schema` writes down the columns, types and gaps of your files. With that
   file, scripts are checked and tested without the data, and a run stops if the data has changed.
 - **Steps of your own.** A function can take a table and give one back, and is then used like any other step.

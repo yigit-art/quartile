@@ -22,6 +22,8 @@ cranelift-module = "0.139.1"
 cranelift-native = "0.139.1"
 parquet = { version = "60.3", default-features = false, features = ["snap", "flate2-rust_backend", "zstd", "lz4", "brotli"] }
 rust_xlsxwriter = "0.108"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "gzip", "platform-verifier"] }
 
 [profile.release]
 panic = "abort"

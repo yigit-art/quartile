@@ -259,6 +259,23 @@ changed: with a `?` after a type that has no gaps today, the script has to say w
 With `quartile run report.qtl --schema report.schema`, the data is read, and the script stops before it starts if a column is
 gone, has another type, or has missing values where the schema allows none. New columns are fine.
 
+## Files on the web
+
+```
+load "https://raw.githubusercontent.com/allisonhorst/palmerpenguins/main/inst/extdata/penguins.csv"
+    |> group species { penguins = count() }
+    |> show
+```
+
+An `https` or `http` address works like the name of a file, in all formats. The script is checked against that file, too, so a
+column that the publisher renames shows up before anything runs.
+
+Quartile keeps a copy and asks the server each time whether the file has changed, so a large file is only sent again when
+it is new. Copies that were not used for 30 days are deleted. They are in the cache folder of your system, or in the one that
+the variable `QUARTILE_CACHE` names. Addresses that need you to sign in do not work.
+
+In the playground, a file can only be read if its server allows that for other pages, as GitHub does for raw files.
+
 ## Files larger than memory
 
 There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more is not kept in memory: checking the script reads it

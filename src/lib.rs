@@ -44,6 +44,8 @@ mod stats;
 mod table;
 mod text;
 pub mod types;
+#[cfg(not(target_arch = "wasm32"))]
+mod web;
 pub mod window;
 
 use std::path::Path;
@@ -163,6 +165,8 @@ pub fn describe(file: &str, src: &str, dir: &Path) -> Option<String> {
 
 /// What can be written at the end of an unfinished script, as JSON.
 pub fn complete(src: &str, dir: &Path) -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    web::ANY_COPY.store(true, std::sync::atomic::Ordering::Relaxed);
     complete::complete(src, dir)
 }
 

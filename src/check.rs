@@ -735,7 +735,7 @@ impl Checker<'_> {
             }
             ExprKind::Load(file, sheet) => {
                 self.tables_allowed(e.span)?;
-                let path = self.dir.join(file);
+                let path = files::place(&self.dir, file);
                 let key = (path.clone(), sheet.clone());
                 let id = match self.files.get(&key) {
                     Some(id) => *id,
@@ -1832,6 +1832,13 @@ impl Checker<'_> {
                     out.push(PlanStep::Show);
                 }
                 StepKind::Save(file) => {
+                    if files::is_address(file) {
+                        return err_help(
+                            step.span,
+                            "a table cannot be saved to a web address",
+                            "give the name of a file, such as `save \"out.csv\"`",
+                        );
+                    }
                     self.flush(&mut kernel, &mut out);
                     out.push(PlanStep::Save(self.dir.join(file).to_string_lossy().into_owned()));
                 }
