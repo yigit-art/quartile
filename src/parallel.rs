@@ -6,6 +6,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// Below this many rows per core, starting a thread costs more than it saves.
 const MIN_ROWS: usize = 32 * 1024;
 
+/// Room for calls of functions inside each other, and for deeply nested scripts. The system only
+/// gives the part that is used.
+#[cfg(not(target_arch = "wasm32"))]
+pub const STACK: usize = 64 << 20;
+
 pub fn cores() -> usize {
     static CORES: OnceLock<usize> = OnceLock::new();
     *CORES.get_or_init(|| {
@@ -39,11 +44,15 @@ pub fn each<I: Send, T: Send>(items: Vec<I>, f: impl Fn(I) -> T + Sync) -> Vec<T
     let f = &f;
     std::thread::scope(|scope| {
         let work = |i: I| {
-            scope.spawn(move || {
+            let thread = std::thread::Builder::new();
+            #[cfg(not(target_arch = "wasm32"))]
+            let thread = thread.stack_size(STACK);
+            let work = move || {
                 #[cfg(not(target_arch = "wasm32"))]
                 crate::cell::enter(of);
                 f(i)
-            })
+            };
+            thread.spawn_scoped(scope, work).expect("a thread")
         };
         let threads: Vec<_> = items.into_iter().map(work).collect();
         threads.into_iter().map(|t| t.join().unwrap()).collect()

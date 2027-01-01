@@ -66,6 +66,15 @@ It looks for its files next to itself. Options:
 --result FILE      saves the table that a pipeline at its end gives";
 
 fn main() -> ExitCode {
+    // The stack that the system gives is small, above all on Windows.
+    let roomy = std::thread::Builder::new().stack_size(quartile::parallel::STACK);
+    match roomy.spawn(start) {
+        Ok(thread) => thread.join().unwrap_or(ExitCode::FAILURE),
+        Err(_) => start(),
+    }
+}
+
+fn start() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let trace = args.iter().any(|a| a == "--trace");
     let watch = args.iter().any(|a| a == "--watch");

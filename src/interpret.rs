@@ -4,9 +4,8 @@
 use crate::ast::Op;
 use crate::date;
 use crate::engine::{Engine, is_written};
-use crate::host::stop;
 use crate::ir::*;
-use crate::runtime::{self, DIVIDED_BY_ZERO, NO_SUCH_DATE, OVERFLOW};
+use crate::runtime::{self, DIVIDED_BY_ZERO, NO_SUCH_DATE, OVERFLOW, TOO_DEEP};
 use crate::types::*;
 use std::sync::Arc;
 
@@ -318,7 +317,7 @@ impl Interpreter<'_> {
             }
             TKind::Call(id, args) => {
                 let args = self.list(args)?;
-                self.call(*id, &args)
+                self.call(*id, &args, e.line)
             }
             TKind::Builtin(f, args) => f.code.call(&self.list(args)?),
             TKind::Print(args) => {
@@ -354,9 +353,9 @@ impl Interpreter<'_> {
         list.iter().map(|e| self.expr(e)).collect()
     }
 
-    fn call(&mut self, id: usize, args: &[i64]) -> i64 {
+    fn call(&mut self, id: usize, args: &[i64], line: usize) -> i64 {
         if self.depth == DEEPEST {
-            stop(&format!("functions called each other more than {DEEPEST} levels deep"));
+            fail(TOO_DEEP, line);
         }
         let f = &self.funcs[id];
         let outer = std::mem::take(&mut self.slots);

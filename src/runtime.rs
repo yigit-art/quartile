@@ -9,16 +9,24 @@ use crate::types::Base;
 pub const DIVIDED_BY_ZERO: i64 = 0;
 pub const OVERFLOW: i64 = 1;
 pub const NO_SUCH_DATE: i64 = 2;
+pub const TOO_DEEP: i64 = 3;
+
+/// How many calls of functions that call themselves can be open in compiled code. With the stack
+/// of `parallel::STACK`, each of them has more than 6000 bytes.
+#[cfg(not(target_arch = "wasm32"))]
+pub const DEEPEST: i64 = 10_000;
 
 pub extern "C" fn fail(what: i64, line: i64) {
     let message = match what {
         DIVIDED_BY_ZERO => "division by zero",
         NO_SUCH_DATE => "a date left the years 1 to 9999",
+        TOO_DEEP => "functions called each other too many levels deep",
         _ => "a whole number grew beyond 64 bits",
     };
     let help = match what {
         DIVIDED_BY_ZERO => "check first, such as `if b == 0 { missing } else { a / b }`",
         NO_SUCH_DATE => "check the number of days that is added",
+        TOO_DEEP => "check that the function stops calling itself at some point, or use a loop",
         _ => "use floats for very large numbers",
     };
     stop(&format!("{message} on line {line}\n = help: {help}"))

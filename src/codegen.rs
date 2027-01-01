@@ -33,6 +33,16 @@ fn clif(ty: Ty) -> Type_ {
 type Type_ = cranelift::prelude::Type;
 use crate::ir::Type as Kind;
 
+/// A function of the script.
+#[derive(Clone, Copy)]
+struct Callee {
+    id: FuncId,
+    /// Whether it takes the engine, too, as its first argument.
+    on_tables: bool,
+    /// Whether it can call itself, and takes the depth as its last argument.
+    deep: bool,
+}
+
 struct Unit {
     id: FuncId,
     func: ir::Function,
@@ -54,44 +64,24 @@ pub fn compile(m: &Module, stoppable: bool) -> Compiled {
     let mut module = JITModule::new(builder);
     let mut builder_ctx = FunctionBuilderContext::new();
 
-    let mut ids = Vec::new();
-    for f in &m.funcs {
-        let mut sig = module.make_signature();
-        if f.on_tables {
-            sig.params.push(AbiParam::new(types::I64));
+    // Functions that can call themselves count how deep they are. Which ones they are is only
+    // known when the code of all is there, so if there are any, it is made again.
+    let mut deep = vec![false; m.funcs.len()];
+    let (ids, mut units, inlinable) = loop {
+        let (ids, units) = functions(&mut module, &mut builder_ctx, m, &deep, stoppable);
+        // A function can be inlined unless it is part of a recursive cycle.
+        let mut inlinable = vec![false; ids.len()];
+        while let Some(i) =
+            (0..ids.len()).find(|i| !inlinable[*i] && units[*i].calls.iter().all(|c| inlinable[*c]))
+        {
+            inlinable[i] = true;
         }
-        sig.params.extend(f.params.iter().map(|(_, ty)| AbiParam::new(clif(*ty))));
-        sig.returns.extend(f.ret.map(|ty| AbiParam::new(clif(ty))));
-        ids.push((module.declare_anonymous_function(&sig).unwrap(), f.on_tables));
-    }
-
-    let mut units: Vec<Unit> = Vec::new();
-    for (i, f) in m.funcs.iter().enumerate() {
-        units.push(build(
-            &mut module,
-            &mut builder_ctx,
-            &ids,
-            Some(ids[i].0),
-            None,
-            stoppable,
-            |g| {
-                if f.on_tables {
-                    g.engine = Some(g.params.remove(0));
-                }
-                for (n, (slot, ty)) in f.params.iter().enumerate() {
-                    let v = g.params[n];
-                    g.set(*slot, clif(*ty), v);
-                }
-                let result = g.block(&f.body);
-                let result: Vec<Value> = match (result, f.ret) {
-                    (Some(v), _) => vec![v],
-                    (None, Some(ty)) => vec![g.zero(ty)],
-                    (None, None) => vec![],
-                };
-                g.b.ins().return_(&result);
-            },
-        ));
-    }
+        let found: Vec<bool> = inlinable.iter().map(|i| !i).collect();
+        if found == deep {
+            break (ids, units, inlinable);
+        }
+        deep = found;
+    };
     let mut tops = Vec::new();
     for body in std::iter::once(&m.main).chain(m.tests.iter().map(|t| &t.1)) {
         let mut sig = module.make_signature();
@@ -126,18 +116,11 @@ pub fn compile(m: &Module, stoppable: bool) -> Compiled {
         kernels.push(of_plan);
     }
 
-    // A function can be inlined unless it is part of a recursive cycle.
-    let mut inlinable = vec![false; ids.len()];
-    while let Some(i) = (0..ids.len()).find(|i| {
-        !inlinable[*i] && !m.funcs[*i].on_tables && units[*i].calls.iter().all(|c| inlinable[*c])
-    }) {
-        inlinable[i] = true;
-    }
     let mut bodies = HashMap::new();
-    for i in (0..ids.len()).filter(|i| inlinable[*i]) {
+    for i in (0..ids.len()).filter(|i| inlinable[*i] && !m.funcs[*i].on_tables) {
         let ctx = Context::for_function(units[i].func.clone());
         if ctx.func.dfg.num_insts() <= 400 {
-            bodies.insert(ids[i].0.as_u32(), ctx.func);
+            bodies.insert(ids[i].id.as_u32(), ctx.func);
         }
     }
 
@@ -170,6 +153,53 @@ pub fn compile(m: &Module, stoppable: bool) -> Compiled {
     }
 }
 
+/// Declares all functions of the script, and builds their code.
+fn functions(
+    module: &mut JITModule,
+    builder_ctx: &mut FunctionBuilderContext,
+    m: &Module,
+    deep: &[bool],
+    stoppable: bool,
+) -> (Vec<Callee>, Vec<Unit>) {
+    let mut ids = Vec::new();
+    for (f, deep) in m.funcs.iter().zip(deep) {
+        let mut sig = module.make_signature();
+        if f.on_tables {
+            sig.params.push(AbiParam::new(types::I64));
+        }
+        sig.params.extend(f.params.iter().map(|(_, ty)| AbiParam::new(clif(*ty))));
+        if *deep {
+            sig.params.push(AbiParam::new(types::I64));
+        }
+        sig.returns.extend(f.ret.map(|ty| AbiParam::new(clif(ty))));
+        let id = module.declare_anonymous_function(&sig).unwrap();
+        ids.push(Callee { id, on_tables: f.on_tables, deep: *deep });
+    }
+    let units = m.funcs.iter().enumerate().map(|(i, f)| {
+        build(module, builder_ctx, &ids, Some(ids[i].id), None, stoppable, |g| {
+            if f.on_tables {
+                g.engine = Some(g.params.remove(0));
+            }
+            if deep[i] {
+                g.depth = g.params.pop();
+            }
+            for (n, (slot, ty)) in f.params.iter().enumerate() {
+                let v = g.params[n];
+                g.set(*slot, clif(*ty), v);
+            }
+            let result = g.block(&f.body);
+            let result: Vec<Value> = match (result, f.ret) {
+                (Some(v), _) => vec![v],
+                (None, Some(ty)) => vec![g.zero(ty)],
+                (None, None) => vec![],
+            };
+            g.b.ins().return_(&result);
+        })
+    });
+    let units = units.collect();
+    (ids, units)
+}
+
 struct Inliner<'a> {
     bodies: &'a HashMap<u32, ir::Function>,
     budget: usize,
@@ -200,7 +230,7 @@ impl Inline for Inliner<'_> {
 fn build(
     module: &mut JITModule,
     builder_ctx: &mut FunctionBuilderContext,
-    ids: &[(FuncId, bool)],
+    ids: &[Callee],
     id: Option<FuncId>,
     sig: Option<Signature>,
     stoppable: bool,
@@ -223,6 +253,7 @@ fn build(
         vars: HashMap::new(),
         loops: Vec::new(),
         engine: None,
+        depth: None,
         row: None,
         calls: Vec::new(),
         stoppable,
@@ -245,13 +276,15 @@ struct Row {
 struct Gen<'a, 'b> {
     b: FunctionBuilder<'b>,
     module: &'a mut JITModule,
-    /// All functions, and whether they take the engine too.
-    ids: &'a [(FuncId, bool)],
+    /// All functions.
+    ids: &'a [Callee],
     params: Vec<Value>,
     vars: HashMap<usize, Variable>,
     /// The blocks that `break` and `continue` go to.
     loops: Vec<(Block, Block)>,
     engine: Option<Value>,
+    /// How many calls of functions like this one are open, in functions that can call themselves.
+    depth: Option<Value>,
     row: Option<Row>,
     calls: Vec<usize>,
     stoppable: bool,
@@ -630,11 +663,28 @@ impl Gen<'_, '_> {
             }
             TKind::Call(id, args) => {
                 let mut args = self.values(args);
-                if self.ids[*id].1 {
+                let Callee { id: callee, on_tables, deep } = self.ids[*id];
+                if on_tables {
                     args.insert(0, self.engine.unwrap());
                 }
+                if deep {
+                    let depth = match self.depth {
+                        None => self.int(1),
+                        Some(d) => {
+                            let d = self.b.ins().iadd_imm_s(d, 1);
+                            let bad = self.b.ins().icmp_imm_s(
+                                IntCC::SignedGreaterThan,
+                                d,
+                                runtime::DEEPEST,
+                            );
+                            self.fail_if(bad, runtime::TOO_DEEP, e.line);
+                            d
+                        }
+                    };
+                    args.push(depth);
+                }
                 self.calls.push(*id);
-                let f = self.module.declare_func_in_func(self.ids[*id].0, self.b.func);
+                let f = self.module.declare_func_in_func(callee, self.b.func);
                 let call = self.b.ins().call(f, &args);
                 return self.b.inst_results(call).first().copied();
             }

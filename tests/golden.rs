@@ -165,6 +165,29 @@ fn watch() {
     assert!(more.is_err(), "it ran without a change: {more:?}");
 }
 
+/// Scripts that are nested too deeply need an error, and not a crash. Others need to run.
+#[test]
+fn nested() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("nested");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (open, middle, close) in [
+        ("(", "1", ")"),
+        ("1 + ", "1", ""),
+        ("", "1", " + 1"),
+        ("abs(", "1", ")"),
+        ("if true { ", "1", " } else { 2 }"),
+        ("if false { 2 } else ", "{ 1 }", ""),
+    ] {
+        let script = |n| format!("print({}{middle}{})", open.repeat(n), close.repeat(n));
+        for settings in [&[][..], INTERPRETED] {
+            let (output, fine) = run(&dir, &script(400), settings, &[]);
+            assert!(fine, "{open}: {output}");
+            let (output, fine) = run(&dir, &script(20_000), settings, &[]);
+            assert!(!fine && output.contains("1000 levels deep"), "{open}: {output}");
+        }
+    }
+}
+
 /// Every Quartile example in the guide for pandas users has to run.
 #[test]
 fn guide_for_pandas_users() {

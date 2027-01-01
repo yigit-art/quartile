@@ -98,9 +98,6 @@ impl Running {
     }
 }
 
-/// Room for deep calls. It is only used if it is needed.
-const STACK: usize = 64 << 20;
-
 impl Session {
     pub fn new(dir: PathBuf) -> Session {
         Session { dir, now: After { vars: Vec::new(), funcs: Vec::new() } }
@@ -121,7 +118,10 @@ impl Session {
                 Err(message) => Event::Failed(message),
             });
         };
-        std::thread::Builder::new().stack_size(STACK).spawn(work).expect("a thread");
+        std::thread::Builder::new()
+            .stack_size(crate::parallel::STACK)
+            .spawn(work)
+            .expect("a thread");
         let own = src_lines;
         let others = self.now.funcs.iter().map(|f| (f.0.clone(), f.1.lines().count())).collect();
         Running { events, own, others }

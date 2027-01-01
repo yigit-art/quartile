@@ -41,7 +41,7 @@ mod large;
 mod lexer;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod page;
-mod parallel;
+pub mod parallel;
 mod parser;
 mod pivot;
 #[cfg(not(target_arch = "wasm32"))]

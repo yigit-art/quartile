@@ -38,11 +38,19 @@ pub const STEPS: &[&str] = &[
     "save",
 ];
 
+/// How deep expressions and blocks can be inside each other. More would need too much stack in the
+/// checker and the compiler.
+const DEEPEST: usize = if cfg!(target_arch = "wasm32") { 200 } else { 1000 };
+
 struct Parser {
     toks: Vec<(Tok, Span)>,
     pos: usize,
     /// The names of all functions in the file, which can be steps too.
     funcs: Vec<String>,
+    /// How many expressions and blocks are open.
+    depth: usize,
+    /// The height of the tree that was made since this was last set to 0.
+    height: usize,
 }
 
 pub fn parse(src: &str) -> Result<Program> {
@@ -58,7 +66,7 @@ pub fn parse_with(src: &str, known: &[String]) -> Result<Program> {
     };
     let own = toks.windows(2).filter_map(named);
     let funcs = own.chain(known.iter().cloned()).collect();
-    let mut p = Parser { toks, pos: 0, funcs };
+    let mut p = Parser { toks, pos: 0, funcs, depth: 0, height: 0 };
     let mut program = Program::default();
     loop {
         p.newlines();
@@ -92,6 +100,32 @@ fn describe(tok: &Tok) -> String {
 }
 
 impl Parser {
+    /// Parses something that is inside something else.
+    fn inside<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let before = std::mem::take(&mut self.height);
+        self.depth += 1;
+        self.fits(self.depth)?;
+        let out = parse(self)?;
+        self.depth -= 1;
+        self.taller()?;
+        self.height = self.height.max(before);
+        Ok(out)
+    }
+    /// Puts one more node on top of what was parsed.
+    fn taller(&mut self) -> Result<()> {
+        self.height += 1;
+        self.fits(self.height)
+    }
+    fn fits(&self, levels: usize) -> Result<()> {
+        if levels <= DEEPEST {
+            return Ok(());
+        }
+        err_help(
+            self.prev_span(),
+            format!("this is more than {DEEPEST} levels deep"),
+            "give a part of it a name with `let` or `derive`, and use that",
+        )
+    }
     fn peek(&self) -> &Tok {
         &self.toks[self.pos].0
     }
@@ -283,6 +317,10 @@ impl Parser {
     }
 
     fn block(&mut self) -> Result<Block> {
+        self.inside(Self::statements)
+    }
+
+    fn statements(&mut self) -> Result<Block> {
         self.need("{")?;
         let mut out = Vec::new();
         loop {
@@ -363,6 +401,7 @@ impl Parser {
                 }
                 let span = name.span.to(self.prev_span());
                 source = Expr { kind: ExprKind::Call(name, args), span };
+                self.taller()?;
             } else {
                 steps.push(self.step()?);
             }
@@ -617,10 +656,20 @@ impl Parser {
 
     /// Levels, loosest first: or, and, not, comparison, ??, + -, * / // %.
     fn binary(&mut self, level: u8) -> Result<Expr> {
+        if level == 0 {
+            return self.inside(|p| p.level(0));
+        }
+        let before = std::mem::take(&mut self.height);
+        let e = self.level(level)?;
+        self.height = self.height.max(before);
+        Ok(e)
+    }
+
+    fn level(&mut self, level: u8) -> Result<Expr> {
         let start = self.span();
         if level == 2 {
             if self.word("not") {
-                let e = self.binary(2)?;
+                let e = self.inside(|p| p.binary(2))?;
                 let span = start.to(e.span);
                 return Ok(Expr { kind: ExprKind::Not(Box::new(e)), span });
             }
@@ -636,6 +685,7 @@ impl Parser {
                 let right = self.binary(5)?;
                 let span = left.span.to(right.span);
                 left = Expr { kind: ExprKind::Default(Box::new(left), Box::new(right)), span };
+                self.taller()?;
             }
             return Ok(left);
         }
@@ -679,6 +729,7 @@ impl Parser {
             let right = self.binary(level + 1)?;
             let span = left.span.to(right.span);
             left = Expr { kind: ExprKind::Bin(op, Box::new(left), Box::new(right)), span };
+            self.taller()?;
             if level == 3 {
                 if self.op(3).is_some() || self.membership().is_some() {
                     return err_help(
@@ -696,7 +747,7 @@ impl Parser {
     fn unary(&mut self) -> Result<Expr> {
         let start = self.span();
         if self.sym("-") {
-            let e = self.unary()?;
+            let e = self.inside(Self::unary)?;
             let span = start.to(e.span);
             let kind = match e.kind {
                 ExprKind::Int(v) => ExprKind::Int(-v),
@@ -797,7 +848,7 @@ impl Parser {
         }
         let start = self.span();
         let other = if self.word("if") {
-            let kind = self.if_rest()?;
+            let kind = self.inside(Self::if_rest)?;
             let span = start.to(self.prev_span());
             vec![Stmt { kind: StmtKind::Expr(Expr { kind, span }), span }]
         } else {
