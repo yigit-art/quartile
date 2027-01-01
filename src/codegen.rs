@@ -812,10 +812,7 @@ impl Gen<'_, '_> {
             Op::Sub => self.b.ins().ssub_overflow(x, y),
             _ => self.b.ins().smul_overflow(x, y),
         };
-        // The lowest number stands for a missing value, so it is out of range as well.
-        let lowest = self.b.ins().icmp_imm_s(IntCC::Equal, v, MISSING);
-        let bad = self.b.ins().bor(overflow, lowest);
-        self.fail_if(bad, runtime::OVERFLOW, line);
+        self.fail_if(overflow, runtime::OVERFLOW, line);
         v
     }
 
