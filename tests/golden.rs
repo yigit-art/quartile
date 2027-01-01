@@ -735,3 +735,18 @@ fn files_come_from_web_addresses() {
     let left = std::fs::read_dir(dir.join("copies")).unwrap().count();
     assert_eq!(left, 6, "three copies and their notes");
 }
+
+/// A calculation without an answer is a missing value, also in a file.
+#[test]
+fn no_answers_are_saved() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("no_answer");
+    std::fs::create_dir_all(&dir).unwrap();
+    for ending in ["parquet", "csv", "json", "jsonl", "xlsx"] {
+        let save =
+            format!("table {{ n = [4.0, -1.0] }} |> derive r = sqrt(n) |> save \"r.{ending}\"");
+        assert_eq!(run(&dir, &save, &[], &[]), (String::new(), true), "{ending}");
+        let load = format!("print(load \"r.{ending}\" |> where r is missing |> compute sum(n))");
+        let (out, ok) = run(&dir, &load, &[], &[]);
+        assert!(ok && out.trim().parse() == Ok(-1.0), "{ending}: {out}");
+    }
+}
