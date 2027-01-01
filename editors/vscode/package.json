@@ -8,6 +8,8 @@
   "repository": { "type": "git", "url": "https://github.com/yigit-art/quartile", "directory": "editors/vscode" },
   "engines": { "vscode": "^1.75.0" },
   "categories": ["Programming Languages", "Data Science"],
+  "keywords": ["quartile", "qtl", "data", "csv", "parquet"],
+  "icon": "icon.png",
   "main": "./extension.js",
   "capabilities": {
     "untrustedWorkspaces": {
