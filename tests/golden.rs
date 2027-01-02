@@ -1327,3 +1327,71 @@ fn pipelines_read_a_file_together() {
     let left: Vec<_> = left.filter(|n| n.to_string_lossy().starts_with("never")).collect();
     assert!(left.is_empty(), "{left:?}");
 }
+
+#[test]
+fn formatting_changes_only_spaces() {
+    let (dir, quartile) = workshop("formatting");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let messy =
+        std::fs::read_to_string(tests.join("format/messy.qtl")).unwrap().replace("\r\n", "\n");
+    let want = tests.join("format/messy.out");
+    std::fs::write(dir.join("messy.qtl"), &messy).unwrap();
+    std::fs::write(dir.join("windows.qtl"), messy.replace('\n', "\r\n")).unwrap();
+    let before = quartile(&["run", "messy.qtl"]);
+    assert!(before.1, "{}", before.0);
+    let said = quartile(&["fmt", "--check", "messy.qtl", "report.qtl"]);
+    assert_eq!(said, ("messy.qtl is not formatted\n".into(), false));
+    assert_eq!(std::fs::read_to_string(dir.join("messy.qtl")).unwrap(), messy);
+    assert_eq!(quartile(&["fmt", "messy.qtl"]), ("formatted messy.qtl\n".into(), true));
+    assert_eq!(quartile(&["run", "messy.qtl"]), before);
+    let got = std::fs::read_to_string(dir.join("messy.qtl")).unwrap();
+    if std::env::var_os("BLESS").is_some() {
+        std::fs::write(&want, &got).unwrap();
+    }
+    assert_eq!(got, std::fs::read_to_string(want).unwrap().replace("\r\n", "\n"));
+    // The ends of lines stay those of the file.
+    assert!(quartile(&["fmt", "windows.qtl"]).1);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("windows.qtl")).unwrap(),
+        got.replace('\n', "\r\n")
+    );
+
+    assert_eq!(quartile(&["fmt", "--check", "m*.qtl"]), (String::new(), true));
+    assert!(!quartile(&["fmt", "nothing*.qtl"]).1);
+
+    // A script with a mistake stays as it is.
+    std::fs::write(dir.join("half.qtl"), "let  a = (1").unwrap();
+    let (said, fine) = quartile(&["fmt", "half.qtl"]);
+    assert!(!fine && said.contains("half.qtl:1:"), "{said}");
+    assert_eq!(std::fs::read_to_string(dir.join("half.qtl")).unwrap(), "let  a = (1");
+
+    // Once is enough, for every script here.
+    for folder in ["tests/programs", "tests/errors", "examples", "examples/gallery"] {
+        for entry in std::fs::read_dir(tests.parent().unwrap().join(folder)).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "qtl") {
+                continue;
+            }
+            std::fs::copy(&path, dir.join("one.qtl")).unwrap();
+            let (said, fine) = quartile(&["fmt", "one.qtl"]);
+            assert!(!said.contains("bug"), "{}: {said}", path.display());
+            if fine {
+                assert_eq!(
+                    quartile(&["fmt", "one.qtl"]),
+                    (String::new(), true),
+                    "{}",
+                    path.display()
+                );
+            } else {
+                assert!(folder == "tests/errors", "{}: {said}", path.display());
+            }
+        }
+    }
+
+    // What Quartile writes itself has this form already.
+    std::fs::write(dir.join("people.csv"), "name,city\n Ann,Lima\nBo ,LIMA\nCy,Lima\nCy,Lima\n")
+        .unwrap();
+    let _ = std::fs::remove_file(dir.join("people_clean.qtl"));
+    assert!(quartile(&["fix", "people.csv"]).1);
+    assert_eq!(quartile(&["fmt", "--check", "people_clean.qtl"]), (String::new(), true));
+}

@@ -83,6 +83,25 @@ function suggest(document, position, cancel) {
   });
 }
 
+/** The whole script with the usual spaces, from `quartile fmt`. */
+function format(document, _, cancel) {
+  const { uri } = document;
+  if (!vscode.workspace.isTrusted) return;
+  return new Promise((resolve) => {
+    const options = { maxBuffer: 16 * 1024 * 1024 };
+    const job = execFile(program(uri), ["fmt", "-"], options, (error, stdout) => {
+      if (error?.code === "ENOENT") notFound();
+      // A script with a mistake stays as it is; the mistake is underlined on saving.
+      if (error || cancel.isCancellationRequested) return resolve(undefined);
+      const all = new vscode.Range(new vscode.Position(0, 0), document.lineAt(document.lineCount - 1).range.end);
+      resolve([vscode.TextEdit.replace(all, stdout)]);
+    });
+    cancel.onCancellationRequested(() => job.kill());
+    job.stdin.on("error", () => {});
+    job.stdin.end(document.getText());
+  });
+}
+
 const KINDS = {
   column: () => vscode.CompletionItemKind.Field,
   variable: () => vscode.CompletionItemKind.Variable,
@@ -118,6 +137,7 @@ function activate(context) {
   context.subscriptions.push(
     problems,
     vscode.languages.registerCompletionItemProvider("quartile", { provideCompletionItems: suggest }, " ", "(", '"', "`"),
+    vscode.languages.registerDocumentFormattingEditProvider("quartile", { provideDocumentFormattingEdits: format }),
     vscode.workspace.onDidOpenTextDocument(check),
     vscode.workspace.onDidSaveTextDocument(check),
     vscode.workspace.onDidCloseTextDocument((d) => problems.delete(d.uri)),

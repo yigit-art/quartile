@@ -747,6 +747,19 @@ Steps that did not change are not run again, so a new result is there almost at 
 same folder as copies of [files from the web](#files-from-the-web), at most 2 GB, and removed afterwards, at the latest when Quartile runs again. It is only used for the same steps on the same files;
 `--trace` tells which ones.
 
+## The same form for every script
+
+`quartile fmt report.qtl` gives a script the usual spaces and indents. Several files can follow, and `quartile fmt -` reads a
+script from its input and prints it, for editors. In CI, `quartile fmt --check *.qtl` changes nothing and fails if a script
+is not in this form.
+
+- A step that starts a line is indented by four spaces, and so is what stands between `{` and `}`.
+- Comments stay where they are, and several empty lines become one.
+- Where a line ends stays your choice: no line is split or joined.
+
+Only spaces can change. Before it writes a file, Quartile compares all words and comments with those of the old one. A script with a
+mistake in its syntax is left as it is.
+
 ## What changed between two files
 
 `quartile diff` compares two versions of a file, such as last week's export and today's:

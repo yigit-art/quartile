@@ -29,6 +29,8 @@ Quartile, a compiled language for data
                                 sheet of an Excel file or a table of a database
   quartile fix FILE [NAME]      write a script that cleans a file, for you to read and change;
                                 the file itself stays as it is
+  quartile fmt FILE...          give scripts the usual spaces and indents; `-` reads a script from
+                                the input and prints it
   quartile diff OLD NEW [NAME]  show which rows, columns and values changed between two files;
                                 ends with 1 if something did, and with 2 if it cannot tell
   quartile functions            list the built-in functions, aggregates and window functions
@@ -53,6 +55,11 @@ Quartile, a compiled language for data
 For `diff`:
 
 --by COLUMNS       what tells the rows apart, such as `id` or `city,day`, if the guess is wrong
+
+For `fmt`:
+
+--check            changes nothing, names the files that would change, and ends with 1 if there
+                   are any
 
 For `report`, `schema` and `fix`:
 
@@ -88,6 +95,7 @@ fn start() -> ExitCode {
     let trace = args.iter().any(|a| a == "--trace");
     let rules = args.iter().any(|a| a == "--rules");
     let watch = args.iter().any(|a| a == "--watch");
+    let only_check = args.iter().any(|a| a == "--check");
     let no_script = args.iter().any(|a| a == "--no-script");
     let mut folder = None;
     let (mut out, mut base, mut schema) = (None, None, None);
@@ -103,7 +111,7 @@ fn start() -> ExitCode {
     let mut words = args
         .iter()
         .map(String::as_str)
-        .filter(|a| !["--trace", "--rules", "--no-script", "--watch"].contains(a));
+        .filter(|a| !["--trace", "--rules", "--no-script", "--watch", "--check"].contains(a));
     while let Some(word) = words.next() {
         match word {
             "--let" => match words.next().and_then(|t| t.split_once('=')) {
@@ -248,6 +256,7 @@ fn start() -> ExitCode {
                 Err(_) => ExitCode::from(2),
             }
         }
+        ["fmt", ref files @ ..] if !files.is_empty() => format(files, only_check),
         ["functions"] => {
             list();
             ExitCode::SUCCESS
@@ -406,6 +415,56 @@ fn describe(file: &str, folder: Option<&str>, out: Option<&Path>) -> ExitCode {
 fn read(file: &str) -> Option<String> {
     let src = std::fs::read_to_string(file);
     src.inspect_err(|e| eprintln!("error: cannot read {file}: {e}")).ok()
+}
+
+fn format(files: &[&str], only_check: bool) -> ExitCode {
+    let (mut changed, mut failed) = (false, false);
+    let mut all = Vec::new();
+    for file in files {
+        let mut found = quartile::named(file);
+        if found.is_empty() {
+            eprintln!("error: there is no file {file}");
+            failed = true;
+        }
+        all.append(&mut found);
+    }
+    for file in &all {
+        let mut src = String::new();
+        if file == "-" {
+            if let Err(e) = std::io::stdin().read_to_string(&mut src) {
+                eprintln!("error: cannot read the input: {e}");
+                return ExitCode::from(2);
+            }
+        } else {
+            match read(file) {
+                Some(text) => src = text,
+                None => {
+                    failed = true;
+                    continue;
+                }
+            }
+        }
+        match quartile::format(file, &src) {
+            Ok(new) if file == "-" && !only_check => quartile::host::print(&new),
+            Ok(new) if new == src => {}
+            Ok(_) if only_check => {
+                say!("{file} is not formatted");
+                changed = true;
+            }
+            Ok(new) => match std::fs::write(file, new) {
+                Ok(()) => say!("formatted {file}"),
+                Err(e) => {
+                    eprintln!("error: cannot write {file}: {e}");
+                    failed = true;
+                }
+            },
+            Err(e) => {
+                eprint!("{e}");
+                failed = true;
+            }
+        }
+    }
+    ExitCode::from(if failed { 2 } else { changed as u8 })
 }
 
 /// Writes what was made from a script, to `out` or a file with its name.

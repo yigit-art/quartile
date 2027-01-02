@@ -8,6 +8,7 @@ script against your real data before running it.
   script against its data, so this also finds misspelled columns and missing values.
 - Suggestions while you write: steps, functions, and the columns that your file has at that step, with their types.
   After `city == "`, it suggests the cities in the file, and after `load "`, the data files in the folder.
+- **Format Document** gives a script the usual spaces and indents. Switch on `editor.formatOnSave` to do it on each save.
 - A run button, and **Quartile: Run Tests** in the command palette.
 - Right-click a CSV file and choose **Quartile: Inspect Data** to see what looks wrong in it.
 

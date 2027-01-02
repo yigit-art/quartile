@@ -36,6 +36,7 @@ mod few;
 mod files;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod fix;
+mod fmt;
 mod forms;
 pub mod functions;
 mod gaps;
@@ -348,6 +349,20 @@ pub fn explain(file: &str, src: &str, dir: &Path, options: Options, column: Opti
     }
     host::print("\n");
     true
+}
+
+/// The files that a name such as `*.qtl` stands for, as not every shell replaces it itself.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn named(file: &str) -> Vec<String> {
+    if !many::is_pattern(Path::new(file)) {
+        return vec![file.into()];
+    }
+    many::find(Path::new(file)).iter().map(|f| f.to_string_lossy().into_owned()).collect()
+}
+
+/// The script with the usual spaces and indents, or the error that it has, ready to print.
+pub fn format(file: &str, src: &str) -> Result<String, String> {
+    fmt::format(src).map_err(|e| e.render(file, src))
 }
 
 /// What can be written at the end of an unfinished script, as JSON.

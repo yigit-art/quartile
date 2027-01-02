@@ -1,0 +1,38 @@
+
+
+#Spaces and indents
+fn   share( part:float ,whole : float? )->float{
+if whole is missing or(whole??1.0)==0.0{0.0}
+else   {part/(whole??1.0)   # never zero
+}
+}
+unit bottle
+unit crate=24 bottle
+let trips=table{km=[12.0,-3.0,8.5]
+hours=[0.5,1.0,0.25]
+city=["Lima","Oslo",   "Lima"]} |>units km:km,hours : hour
+
+
+
+let speed=((trips|>compute mean(km))/(trips|>compute mean(hours)))as(km / hour)
+trips
+|>where(km>0.0 as km)and not(city=="Oslo" )
+      # the fastest first
+|>derive v=km/hours,
+back=-km,
+less=km- -km
+  |>group city{
+n=count()
+
+  # of all trips
+top=max( v )
+}|>sort -top|>take 3
+|>show
+let long=
+trips|>select km
+for i in 0 .. 2{print(i,speed*
+2)}
+test "shares"{
+assert share(1.0,2.0)==0.5 and
+-1<0
+}
