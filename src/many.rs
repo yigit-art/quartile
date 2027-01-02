@@ -1,12 +1,13 @@
 //! Many files as one table: `load "sales-*.csv"`.
 use crate::ast::Part;
 use crate::date::DAY;
-use crate::files;
+use crate::files::{self, Format, Wish};
 use crate::host;
+use crate::json::quote;
 use crate::large::{self, Large};
 use crate::table::{Column, Table};
+use crate::typed::{self, Problem};
 use crate::types::*;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -63,7 +64,7 @@ pub fn find(path: &Path) -> Vec<PathBuf> {
 
 /// Reads all files that fit, one after the other. Columns go by name. One that a file does not
 /// have is missing in its rows.
-pub fn read(path: &Path, part: &Part, words: Option<&HashSet<String>>) -> Result<Table, String> {
+pub fn read(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
     let found: Vec<PathBuf> =
         find(path).into_iter().filter(|f| cfg!(target_arch = "wasm32") || f.is_file()).collect();
     if found.is_empty() {
@@ -77,8 +78,8 @@ pub fn read(path: &Path, part: &Part, words: Option<&HashSet<String>>) -> Result
     for (i, file) in found.iter().enumerate() {
         let fails = |e: String| format!("{}: {e}", name(file));
         let table = match in_batches && large::can_batch(file) {
-            true => large::open(file, words),
-            false => files::read(file, part),
+            true => large::open(file, wish),
+            false => files::read_for(file, part, wish),
         };
         let table = table.map_err(fails)?;
         for new in table.schema.iter() {
@@ -101,8 +102,34 @@ pub fn read(path: &Path, part: &Part, words: Option<&HashSet<String>>) -> Result
                 (Base::Int, Base::Float) | (Base::Float, Base::Int) => Base::Float,
                 (Base::Date, Base::Time) | (Base::Time, Base::Date) => Base::Time,
                 (a, b) => {
+                    let want = wish.types.iter().find(|w| w.0 == new.name).map(|w| w.1);
+                    for (table, file) in [(&*tables[first[c]], &found[first[c]]), (&table, file)] {
+                        let column = table.schema.iter().position(|f| f.name == new.name).unwrap();
+                        if let Some(Problem::Text(row, text, _)) =
+                            want.and_then(|want| typed::problem(table, column, want))
+                        {
+                            return Err(format!(
+                                "`{}` should be {}, but {} of {} it is {}",
+                                new.name,
+                                want.unwrap().sure(),
+                                typed::place(file, row),
+                                name(file),
+                                quote(&text)
+                            ));
+                        }
+                    }
+                    let text = [&found[first[c]], file].iter().all(|f| {
+                        let plain = files::gzip_name(f).ok().flatten().unwrap_or(f);
+                        Format::of(plain) == Format::Csv
+                    });
+                    let tip = match text {
+                        true => {
+                            format!("; `with {}: str` after the name reads all as text", new.name)
+                        }
+                        false => String::new(),
+                    };
                     return Err(format!(
-                        "`{}` is {} in {}, but {} in {}",
+                        "`{}` is {} in {}, but {} in {}{tip}",
                         new.name,
                         Ty { base: a, maybe: false },
                         name(&found[first[c]]),
@@ -148,6 +175,12 @@ fn name(file: &Path) -> String {
 }
 
 impl Piece {
+    /// A table as it is.
+    pub fn whole(table: Arc<Table>) -> Piece {
+        let from = (0..table.schema.len()).map(Some).collect();
+        Piece { table, from }
+    }
+
     /// Which columns of this file are needed, if these are needed of the whole.
     pub fn needed(&self, of_all: &[bool]) -> Vec<bool> {
         let mut out = vec![false; self.table.schema.len()];

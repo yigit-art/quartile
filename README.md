@@ -68,6 +68,8 @@ Osaka          2     45.1    22.55
 - **Errors before results.** Misspelled columns, mixed-up types and unhandled missing values are
   compile errors. Integer overflow and division by zero stop the program instead of giving a wrong number.
 - **You can see where rows go.** `quartile run --trace` prints how many rows every filter and join kept.
+- **Say what has to be true.** `expect price > 0, id is unique` shows the rows that are wrong before anything is
+  saved, and `join cities on city expect one` stops when a join would repeat rows.
 - **See what is wrong with a file first.** `quartile inspect file.csv` lists missing and repeated values,
   numbers far from the rest, numbers stored as text, and different spellings of the same thing.
 - **Get a script that cleans it.** `quartile fix file.csv` turns these findings into steps that you read and change. Whatever
@@ -115,7 +117,7 @@ quartile new hello && cd hello
 quartile run main.qtl
 ```
 
-New to this? [Ten short lessons](https://yigit-art.github.io/quartile/learn.html) run in your browser. Then read the [language guide](docs/guide.md), or Quartile [for pandas users](docs/from-pandas.md) or [for SQL users](docs/from-sql.md).
+New to this? [Ten short lessons](https://yigit-art.github.io/quartile/learn.html) run in your browser. Then read the [language guide](docs/guide.md), or Quartile [for pandas users](docs/from-pandas.md) or [for SQL users](docs/from-sql.md). [What the language decides](docs/decisions.md) answers questions about missing values, rounding and joins.
 
 For VS Code there is [an extension](editors/vscode) that suggests the columns of your files while you
 write, underlines errors as you save, and runs scripts.

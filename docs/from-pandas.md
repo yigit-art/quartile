@@ -246,6 +246,18 @@ orders |> left_join cities on city |> show
 
 After a `left_join` the new columns may be missing, and the compiler knows it.
 
+```python
+orders.merge(cities, on="city", how="left", validate="many_to_one")
+assert orders["price"].gt(0).all()
+```
+
+```quartile
+let cities = load "cities.csv"
+orders |> left_join cities on city expect one |> expect price > 0 |> show
+```
+
+`expect one` also stops a `join` if a row finds no match.
+
 ## Statistics
 
 ```python

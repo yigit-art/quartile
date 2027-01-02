@@ -1,0 +1,6 @@
+error: this is int, but the other side is str
+ --> tests/errors/one_bad_cell.qtl:1:46
+  |
+1 | load "../data/one_bad.csv" |> where amount > 5 |> show
+  |                                              ^
+  = help: `amount` is text because 1 of its 4 values is not a number, such as "n/a" on line 4

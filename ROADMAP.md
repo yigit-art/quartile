@@ -11,6 +11,7 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 | 0.9 | Jupyter notebooks, the Python package on PyPI, the extension in the VS Code Marketplace, times of day |
 | 0.10 | `quartile fix`, which suggests code that cleans a file; a mode that runs a script again whenever it changes; what users ask for most |
 | 0.11 | Hard tests on random data, a security review, and decisions on the final syntax |
+| 0.12 | `expect`, which states what has to be true of the data; joins that stop when they would repeat rows; types written by hand for the columns of a file |
 | 1.0 candidate | Fixes only |
 | 1.0 | Scripts that run with 1.0 keep working in every later 1.x version |
 
@@ -22,5 +23,7 @@ Not on a date, but when all of this is true:
 - a few people use Quartile for real work
 - the documentation covers the whole language
 - the syntax is settled
+
+[What the language decides](docs/decisions.md) has the details that are easy to get wrong.
 
 Until then, a new version can change the language. The release notes say what changed and how to adapt a script.

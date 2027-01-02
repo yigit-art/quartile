@@ -1,0 +1,5 @@
+error: expected `one`, found `two`
+ --> tests/errors/expect_two.qtl:2:54
+  |
+2 | load "../data/shop.csv" |> join towns on city expect two |> show
+  |                                                      ^^^

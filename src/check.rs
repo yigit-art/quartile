@@ -4,12 +4,13 @@ use crate::ast::{self, *};
 use crate::chart::Chart;
 use crate::complete::{MARKER, Offer};
 use crate::date;
-use crate::diag::{Result, Span, closest, err, err_help, line_of};
+use crate::diag::{Error, Result, Span, closest, err, err_help, line_of};
 use crate::expect::{Rule, RuleKind};
-use crate::files::{self, Format};
+use crate::files::{self, Format, Wish};
 use crate::functions;
 use crate::hints;
 use crate::ir::*;
+use crate::json::quote;
 use crate::large;
 use crate::lexer::{Tok, lex};
 use crate::schema::{self, Described, Load};
@@ -17,6 +18,7 @@ use crate::stats::Stat;
 use crate::table;
 use crate::table::Table;
 use crate::text;
+use crate::typed::{self, Problem};
 use crate::types::*;
 use crate::window::{self, Fold, WindowCall};
 use std::collections::{HashMap, HashSet};
@@ -69,7 +71,7 @@ struct Checker<'a> {
     rows: Option<Rows>,
     plans: Vec<Plan>,
     tables: Vec<Arc<Table>>,
-    files: HashMap<(PathBuf, Part), usize>,
+    files: HashMap<FileKey, usize>,
     /// Checked functions. Those on tables come after the others, once for
     /// each kind of table they are used with.
     done: Vec<TFunc>,
@@ -94,6 +96,9 @@ struct Checker<'a> {
     given: Option<&'a [Given]>,
     kept: Vec<(String, bool, Type)>,
 }
+
+/// A file, the part of it, and the types that the script gives to its columns.
+type FileKey = (PathBuf, Part, Vec<(String, Ty)>);
 
 /// A function on tables, checked for tables with these columns.
 struct Copy {
@@ -897,18 +902,20 @@ impl Checker<'_> {
                 b.ty = ty.clone();
                 TExpr { ty, kind: TKind::If(Box::new(cond), a, Some(b)), line }
             }
-            ExprKind::Load(file, part) => {
+            ExprKind::Load(file, part, types) => {
                 self.tables_allowed(e.span)?;
                 let path = files::place(&self.dir, file);
-                let key = (path.clone(), part.clone());
+                let wanted: Vec<_> = types.iter().map(|(n, ty)| (n.text.clone(), *ty)).collect();
+                let key = (path.clone(), part.clone(), wanted.clone());
                 let id = match self.files.get(&key) {
                     Some(id) => *id,
                     None => {
                         let id = self.tables.len();
+                        let wish = Wish { words: self.words.as_ref(), types: &wanted };
                         // Tests run, so they need the data itself.
                         let table = match self.described.filter(|_| !self.in_test) {
                             Some(all) => self.described(all, file, part, e.span)?,
-                            None => match files::read_for(&path, part, self.words.as_ref()) {
+                            None => match files::read_for(&path, part, &wish) {
                                 Ok(t) => t,
                                 Err(message) => {
                                     let message = format!("cannot load \"{file}\": {message}");
@@ -926,6 +933,7 @@ impl Checker<'_> {
                                 }
                             },
                         };
+                        let table = self.typed(table, types, &path)?;
                         if let Some(files) = self.expected {
                             let wrong = schema::differences(files, file, part, &table.schema);
                             if !wrong.is_empty() {
@@ -940,7 +948,8 @@ impl Checker<'_> {
                         self.tables.push(Arc::new(table));
                         self.files.insert(key, id);
                         let (file, part) = (file.clone(), part.clone());
-                        self.loads.push(Load { file, part, table: id });
+                        let typed = wanted.into_iter().map(|w| w.0).collect();
+                        self.loads.push(Load { file, part, typed, table: id });
                         id
                     }
                 };
@@ -957,6 +966,104 @@ impl Checker<'_> {
                 self.pipe(source, steps, line)?
             }
         })
+    }
+
+    /// A table with the types that the script gives to its columns.
+    fn typed(&self, table: Table, types: &[(Name, Ty)], path: &Path) -> Result<Table> {
+        let mut columns: Vec<(usize, Ty)> = Vec::new();
+        for (n, ty) in types {
+            let Some(c) = table.schema.iter().position(|f| f.name == n.text) else {
+                let near = closest(&n.text, table.schema.iter().map(|f| f.name.as_str()));
+                let help = no_column_help(&n.text, &inputs(&table.schema), near);
+                return err_help(n.span, format!("the file has no column `{}`", n.text), help);
+            };
+            if columns.iter().any(|(other, _)| *other == c) {
+                return err(n.span, format!("`{}` is listed twice", n.text));
+            }
+            columns.push((c, *ty));
+        }
+        let rows = table.rows;
+        typed::apply(table, &columns).or_else(|(column, problem)| {
+            let (name, ty) = &types[columns.iter().position(|c| c.0 == column).unwrap()];
+            let n = &name.text;
+            let (message, help) = match problem {
+                Problem::Type(have) if ty.base == Base::Str => (
+                    format!("`{n}` is {have} in the file, not text"),
+                    format!("turn it into text with `|> derive {n} = str({n})`"),
+                ),
+                Problem::Type(have) => (
+                    format!("`{n}` is {have} in the file, not {ty}"),
+                    format!("write `{n}: {have}`, or leave it out"),
+                ),
+                Problem::Text(row, text, count) => (
+                    format!(
+                        "`{n}` should be {}, but {} it is {}",
+                        ty.sure(),
+                        typed::place(path, row),
+                        quote(&text)
+                    ),
+                    format!(
+                        "{count} of {rows} rows are like that; correct them in the file, or load \
+                         the column with `{n}: str` and turn it into what you need"
+                    ),
+                ),
+                Problem::Missing(row, count) => (
+                    format!("`{n}` should be {ty}, but {} it is missing", typed::place(path, row)),
+                    format!(
+                        "{count} of {rows} rows have no `{n}`; write `{n}: {ty}?` if that is fine"
+                    ),
+                ),
+            };
+            err_help(name.span, message, help)
+        })
+    }
+
+    /// Adds to an error that a text column has almost only numbers, if that may be the cause.
+    fn with_cause(&self, mut e: Error, steps: &[Step]) -> Error {
+        let about_types = ["str", "text"].iter().any(|w| e.message.contains(w));
+        let inside = |s: &&Step| s.span.start <= e.span.start && e.span.end <= s.span.end;
+        let (Some(step), Some(rows)) = (steps.iter().find(inside), &self.rows) else { return e };
+        if !about_types || self.offers.is_some() {
+            return e;
+        }
+        for (token, _) in lex(&self.src[step.span.start..step.span.end]).unwrap_or_default() {
+            let (Tok::Ident(name) | Tok::Quoted(name)) = token else { continue };
+            let Some((id, c)) = rows
+                .cols
+                .iter()
+                .find(|c| c.field.name == name && c.field.ty.base == Base::Str)
+                .and_then(|c| c.field.origin)
+            else {
+                continue;
+            };
+            let Some(load) = self.loads.iter().find(|l| l.table == id) else { continue };
+            // Then the script itself says so.
+            if load.typed.contains(&name) {
+                continue;
+            }
+            let Some((what, row, text, n, all)) = typed::mostly(&self.tables[id], c) else {
+                continue;
+            };
+            let place = typed::place(&files::place(&self.dir, &load.file), row);
+            let cause = if crate::csv::is_code(&text) {
+                format!(
+                    "`{name}` is text because values such as {} would lose their zeros",
+                    quote(&text)
+                )
+            } else {
+                format!(
+                    "`{name}` is text because {n} of its {all} values {} not {what}, such as {} {place}",
+                    if n == 1 { "is" } else { "are" },
+                    quote(&text)
+                )
+            };
+            e.help = Some(match e.help {
+                Some(help) => format!("{cause}; {help}"),
+                None => cause,
+            });
+            break;
+        }
+        e
     }
 
     /// A file that is not read, as an empty table.
@@ -1565,7 +1672,7 @@ impl Checker<'_> {
             first_slot: self.slots,
             active: false,
         });
-        let result = self.steps(steps, schema);
+        let result = self.steps(steps, schema).map_err(|e| self.with_cause(e, steps));
         let rows = self.rows.take().unwrap();
         let (plan_steps, ty) = result?;
         self.plans.push(Plan::new(plan_steps, line, false));

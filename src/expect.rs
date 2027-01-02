@@ -1,7 +1,7 @@
 //! The `expect` step, and `expect one` of a join: they stop the script if the data is not as it
 //! says. All rows are looked at first, so that the message can say how many are wrong.
-use crate::engine::check_size;
 use crate::diag::Error;
+use crate::engine::check_size;
 use crate::import;
 use crate::ir::{JoinLook, PlanStep};
 use crate::keys::group_ids;
@@ -95,8 +95,12 @@ impl<'a> Check<'a> {
                         continue;
                     }
                     let schema = columns.iter().map(|c| table.schema[*c].clone()).collect();
-                    let keys =
-                        Table { schema: Arc::new(schema), columns: keys, rows: table.rows, large: None };
+                    let keys = Table {
+                        schema: Arc::new(schema),
+                        columns: keys,
+                        rows: table.rows,
+                        large: None,
+                    };
                     found.groups.get_or_insert_with(|| Groups::new(columns.len(), &[])).add(&keys);
                 }
             }
@@ -106,11 +110,7 @@ impl<'a> Check<'a> {
         let broken = self.found.iter().any(|f| f.wrong > 0);
         Table {
             schema: self.schema.clone(),
-            columns: if broken {
-                vec![Column::default(); columns.len()]
-            } else {
-                columns.to_vec()
-            },
+            columns: if broken { vec![Column::default(); columns.len()] } else { columns.to_vec() },
             rows: if broken { 0 } else { table.rows },
             large: None,
         }
@@ -140,7 +140,8 @@ impl<'a> Check<'a> {
                 RuleKind::Unique(_) => "is false".into(),
             };
             let examples = found.examples.join(", ");
-            let examples = if examples.is_empty() { examples } else { format!(": {examples}{more}") };
+            let examples =
+                if examples.is_empty() { examples } else { format!(": {examples}{more}") };
             wrong.push(format!("\n  `{}` {what}{examples}", rule.text));
         }
         if wrong.is_empty() {
@@ -239,7 +240,9 @@ pub fn note_on(join: &JoinLook, tables: &[Arc<Table>]) -> Option<Error> {
             values(table, &columns, again)
         ),
         span: join.span,
-        help: Some("if each should match one row, add `expect one` to stop when it does not".into()),
+        help: Some(
+            "if each should match one row, add `expect one` to stop when it does not".into(),
+        ),
         notes: Vec::new(),
     })
 }

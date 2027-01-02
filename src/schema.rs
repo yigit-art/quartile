@@ -21,6 +21,8 @@ use std::sync::Arc;
 pub struct Load {
     pub file: String,
     pub part: Part,
+    /// The columns to which the script gives a type.
+    pub typed: Vec<String>,
     pub table: usize,
 }
 
@@ -54,7 +56,11 @@ pub fn write(
         "# What the files of the script look like. A type with `?` may be missing; add it where\n\
          # the data could have gaps one day, even if it has none now.\n",
     );
-    for load in loads {
+    for (i, load) in loads.iter().enumerate() {
+        // The same file can be loaded with several types.
+        if loads[..i].iter().any(|l| l.file == load.file && l.part == load.part) {
+            continue;
+        }
         out += &format!("\n{}\n", title(&load.file, &load.part));
         for (c, field) in tables[load.table].schema.iter().enumerate() {
             let name = match is_plain(&field.name) {

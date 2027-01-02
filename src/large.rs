@@ -8,7 +8,7 @@ use crate::engine::{
     stop_at_no_rows,
 };
 use crate::expect::{Check, Matches};
-use crate::files::{self, Format};
+use crate::files::{self, Format, Wish};
 use crate::host::stop;
 use crate::ir::{AggCall, Kernel, Plan, PlanStep};
 use crate::json;
@@ -20,7 +20,6 @@ use crate::text::{self, FastMap};
 use crate::types::*;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{excel, pq};
-use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -80,13 +79,11 @@ pub fn weight(path: &Path) -> u64 {
 }
 
 /// Reads a file for its schema.
-pub fn open(path: &Path, words: Option<&HashSet<String>>) -> Result<Table, String> {
-    #[cfg(target_arch = "wasm32")]
-    let _ = words;
+pub fn open(path: &Path, wish: &Wish) -> Result<Table, String> {
     #[cfg(not(target_arch = "wasm32"))]
     if Format::of(path) == Format::Parquet {
         let size = std::fs::metadata(path).map_or(0, |m| m.len());
-        let (schema, rows) = pq::scan(path, words)?;
+        let (schema, rows) = pq::scan(path, wish.words)?;
         let large = Large { path: path.into(), layout: None, bases: vec![], size, pieces: vec![] };
         let large = Some(Arc::new(large));
         return Ok(Table { schema: Arc::new(schema), columns: vec![], rows, large });
@@ -95,7 +92,7 @@ pub fn open(path: &Path, words: Option<&HashSet<String>>) -> Result<Table, Strin
     let size = batches.file.metadata().map_err(|e| batches.failed(e))?.len();
     let Some(first) = batches.next()? else { return Err("the file is empty".into()) };
     let (layout, start) = Layout::read(first, csv::separator(path))?;
-    let mut scan = csv::Scan::new(&layout);
+    let mut scan = csv::Scan::new(&layout, wish.types);
     scan.add(&first[start..], 1 + csv::lines(&first[..start]), &layout)?;
     loop {
         let line = batches.line;
@@ -177,7 +174,7 @@ impl<'a> Batches<'a> {
 
 /// Calls `f` with every batch until it returns false. Columns that are not
 /// needed are left empty.
-fn each_batch(table: &Table, needed: &[bool], f: &mut dyn FnMut(Table) -> bool) {
+pub fn each_batch(table: &Table, needed: &[bool], f: &mut dyn FnMut(Table) -> bool) {
     let Some(large) = &table.large else {
         f(table.clone());
         return;
@@ -330,10 +327,9 @@ impl Engine {
         let needs = |i| plan.needs.as_ref().is_none_or(|n| n.contains(&i));
         let needed: Vec<bool> = (0..table.schema.len()).map(needs).collect();
         // These work on any rows, so they can be done for each batch.
-        let first = plan
-            .steps
-            .iter()
-            .take_while(|s| matches!(s, PlanStep::Kernel(_) | PlanStep::Join { .. } | PlanStep::Expect { .. }));
+        let first = plan.steps.iter().take_while(|s| {
+            matches!(s, PlanStep::Kernel(_) | PlanStep::Join { .. } | PlanStep::Expect { .. })
+        });
         let mut compiled = self.kernels.iter().flat_map(|k| &k[number]);
         let mut works: Vec<Work> = first
             .map(|step| match step {
@@ -357,9 +353,9 @@ impl Engine {
         };
         let schema = schema.clone();
         // What has to be true of all rows needs a look at all of them.
-        let look_at_all = plan.steps[..steps].iter().any(|s| {
-            matches!(s, PlanStep::Expect { .. } | PlanStep::Join { one: Some(_), .. })
-        });
+        let look_at_all = plan.steps[..steps]
+            .iter()
+            .any(|s| matches!(s, PlanStep::Expect { .. } | PlanStep::Join { one: Some(_), .. }));
         let mut read = 0;
         let mut checked = Vec::new();
         let mut each = |f: &mut dyn FnMut(Table) -> bool| {
@@ -670,6 +666,7 @@ impl Output {
                     .map(|w| Target::Excel(Box::new(w)))
             };
             let to = to.unwrap_or_else(|e| failed(&path, e));
+            files::is_unfinished(&unfinished);
             return Output { path, unfinished, to };
         }
         let start = || {
@@ -687,6 +684,7 @@ impl Output {
             })
         };
         let to = start().unwrap_or_else(|e: std::io::Error| failed(&path, e));
+        files::is_unfinished(&unfinished);
         Output { path, unfinished, to }
     }
 
@@ -723,6 +721,7 @@ impl Output {
         let done = done
             .and_then(|_| std::fs::rename(&self.unfinished, &self.path).map_err(|e| e.to_string()));
         done.unwrap_or_else(|e| failed(&self.path, e));
+        files::is_finished(&self.unfinished);
     }
 }
 

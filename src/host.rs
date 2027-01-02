@@ -47,6 +47,7 @@ mod inner {
 
     /// Ends the program because of an error in the data or the script.
     pub fn stop(message: &str) -> ! {
+        crate::files::remove_unfinished();
         if cell::is_on() {
             cell::fail(message);
         }

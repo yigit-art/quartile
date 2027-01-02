@@ -1,0 +1,5 @@
+error: this number is too large for a float
+ --> tests/errors/float_too_large.qtl:1:7
+  |
+1 | print(1e999)
+  |       ^^^^^

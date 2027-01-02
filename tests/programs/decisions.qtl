@@ -1,0 +1,10 @@
+# Each line is an answer in docs/decisions.md.
+let t = table { a = ["Zebra", "apple", missing, missing]  x = [1e308, 1.0, -1e308, 2.0]  m = [3, missing, 1, missing] }
+t |> sort m |> select m |> show
+t |> sort -m |> select m |> show
+t |> group a { n = count() } |> show
+t |> drop missing a |> sort a |> select a |> show
+let big = t |> derive b = x * 10.0, c = b - b |> select b, c
+big |> sort -b |> show
+print(7 / 2, 7 // 2, -7 // 2, round(2.5), round(-2.5))
+print(lower("İSTANBUL IĞDIR", "tr"), upper("istanbul ığdır", "tr"), lower("Lima") == "Lima")

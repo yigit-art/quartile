@@ -97,6 +97,12 @@ pub fn to_int(s: &str) -> Option<i64> {
 }
 
 pub fn to_float(s: &str) -> Option<f64> {
+    // That is how a result that is too large for a float gets written.
+    match s {
+        "inf" => return Some(f64::INFINITY),
+        "-inf" => return Some(f64::NEG_INFINITY),
+        _ => {}
+    }
     let first = s.bytes().find(|b| !matches!(b, b'-' | b'+'))?;
     if !(first.is_ascii_digit() || first == b'.') || is_code(s) {
         return None;
@@ -197,13 +203,13 @@ pub fn common(a: Option<Base>, b: Option<Base>) -> Option<Base> {
     }
 }
 
-pub fn from_bytes(bytes: Vec<u8>, sep: u8) -> Result<Table, String> {
+pub fn from_bytes(bytes: Vec<u8>, sep: u8, types: &[(String, Ty)]) -> Result<Table, String> {
     let src = String::from_utf8(bytes).map_err(|e| {
         let line =
             e.as_bytes()[..e.utf8_error().valid_up_to()].iter().filter(|b| **b == b'\n').count();
         format!("the file is not UTF-8 text (first bad character on line {})", line + 1)
     })?;
-    parse(&src, sep)
+    parse(&src, sep, types)
 }
 
 /// The header of a file.
@@ -238,6 +244,39 @@ impl Layout {
         let width = names.len();
         Ok((Layout { names, width, sep }, cells.pos.min(src.len())))
     }
+}
+
+impl Layout {
+    fn first_types(&self, types: &[(String, Ty)]) -> Vec<Option<Base>> {
+        let is_text = |n| types.iter().any(|(name, ty)| name == n && ty.base == Base::Str);
+        self.names.iter().map(|n| is_text(n).then_some(Base::Str)).collect()
+    }
+}
+
+/// Whether a cell with this text can have a type.
+pub fn reads_as(base: Base, text: &str) -> bool {
+    fits(base, &Cell { text: text.into(), last: true })
+}
+
+/// The line on which a row starts.
+pub fn line_of_row(src: &str, sep: u8, row: usize) -> Option<usize> {
+    let (layout, start) = Layout::read(src, sep).ok()?;
+    let mut cells = Cells { src, pos: start, sep };
+    let mut rows = 0;
+    while cells.pos < src.len() {
+        let rest = &src[cells.pos..];
+        let blank = [("\n", 1), ("\r\n", 2)].iter().find(|(end, _)| rest.starts_with(end));
+        if let Some((_, length)) = blank.filter(|_| layout.width > 1) {
+            cells.pos += length;
+            continue;
+        }
+        if rows == row {
+            return Some(crate::diag::line_of(src, cells.pos));
+        }
+        rows += 1;
+        while cells.next().ok()?.is_some_and(|cell| !cell.last) {}
+    }
+    None
 }
 
 /// Splits rows between cores.
@@ -295,18 +334,21 @@ pub fn whole_rows(bytes: &[u8], sep: u8) -> usize {
 pub struct Scan {
     seen: Vec<(Option<Base>, usize)>,
     rows: usize,
+    /// The types that are known from the start.
+    first: Vec<Option<Base>>,
 }
 
 impl Scan {
-    pub fn new(layout: &Layout) -> Scan {
-        Scan { seen: vec![(None, 0); layout.width], rows: 0 }
+    pub fn new(layout: &Layout, types: &[(String, Ty)]) -> Scan {
+        let first = layout.first_types(types);
+        Scan { seen: first.iter().map(|base| (*base, 0)).collect(), rows: 0, first }
     }
 
     /// `line` is where the text starts in the file.
     pub fn add(&mut self, text: &str, line: usize, layout: &Layout) -> Result<(), String> {
         let (width, sep) = (layout.width, layout.sep);
         let parts = parallel::each(split(text), |chunk| -> Result<_, String> {
-            let mut seen = vec![(None, 0); width];
+            let mut seen: Vec<_> = self.first.iter().map(|base| (*base, 0)).collect();
             let mut rows = 0;
             each_cell(chunk, sep, width, |c, cell| {
                 rows += (c == 0) as usize;
@@ -380,15 +422,18 @@ pub fn read_known(
     Some((all.into_iter().map(|c| Arc::new(c.concat())).collect(), rows))
 }
 
-pub fn parse(src: &str, sep: u8) -> Result<Table, String> {
+/// Of `types`, only the columns that are text matter here.
+pub fn parse(src: &str, sep: u8, types: &[(String, Ty)]) -> Result<Table, String> {
     let (layout, start) = Layout::read(src, sep)?;
+    let first = layout.first_types(types);
     let (names, width) = (layout.names, layout.width);
     let body = &src[start..];
     let chunks = split(body);
     let read = parallel::each(chunks.clone(), |chunk| -> Result<_, (usize, Option<usize>)> {
         let mut ids = Reader::default();
-        let mut part: Vec<Part> = (0..width)
-            .map(|_| Part { base: None, values: Vec::new(), missing: 0, stale: false })
+        let mut part: Vec<Part> = first
+            .iter()
+            .map(|base| Part { base: *base, values: Vec::new(), missing: 0, stale: false })
             .collect();
         each_cell(chunk, sep, width, |c, cell| part[c].see(cell, &mut ids))?;
         Ok(part)
@@ -569,6 +614,7 @@ mod tests {
         let table = parse(
             "a,b,c,d,e,f,g\n,1,1,true,,2026-01-02,\n1,2.5,x,,,2026-02-30,2026-01-02\n2,,3,7,,,\n",
             b',',
+            &[],
         )
         .unwrap();
         let types: Vec<String> = table.schema.iter().map(|f| f.ty.to_string()).collect();

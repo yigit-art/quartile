@@ -15,10 +15,12 @@ use crate::postgres;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pq;
 use crate::table::Table;
+use crate::types::Ty;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::web;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Format {
@@ -133,18 +135,24 @@ fn read_gzip(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Reads a table.
-pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
-    read_for(path, part, None)
+/// What a script says about a table that it loads.
+#[derive(Default)]
+pub struct Wish<'a> {
+    /// All names in the script. Of a large file, columns that it does not name may count as having
+    /// missing values without a look at them.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub words: Option<&'a HashSet<String>>,
+    /// The types that it gives to columns. Those that are to be text are not read as numbers.
+    pub types: &'a [(String, Ty)],
 }
 
-/// Reads a table for a script with these names. Of a large file, columns that it does not name may
-/// then count as having missing values without a look at them.
-pub fn read_for(
-    path: &Path,
-    part: &Part,
-    words: Option<&HashSet<String>>,
-) -> Result<Table, String> {
+/// Reads a table.
+pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
+    read_for(path, part, &Wish::default())
+}
+
+/// Reads a table for a script.
+pub fn read_for(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(address) = path.to_str().filter(|p| is_server(p)) {
         return postgres::read(address, part);
@@ -155,10 +163,10 @@ pub fn read_for(
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(address) = path.to_str().filter(|p| is_address(p)) {
-        return read(&web::copy(address)?, part);
+        return read_for(&web::copy(address)?, part, wish);
     }
     if many::is_pattern(path) {
-        return many::read(path, part, words);
+        return many::read(path, part, wish);
     }
     // The page that runs Quartile gets these before the script starts.
     #[cfg(target_arch = "wasm32")]
@@ -182,14 +190,14 @@ pub fn read_for(
         _ => {}
     }
     if gzip.is_none() && large::is_large(path) {
-        return large::open(path, words);
+        return large::open(path, wish);
     }
     let bytes = || match gzip {
         Some(_) => read_gzip(path),
         None => host::read_file(path).map_err(|e| cannot_read(path, e)),
     };
     match format {
-        Format::Csv => csv::from_bytes(bytes()?, csv::separator(name)),
+        Format::Csv => csv::from_bytes(bytes()?, csv::separator(name), wish.types),
         Format::Json | Format::JsonLines => json::read(bytes()?),
         #[cfg(not(target_arch = "wasm32"))]
         Format::Parquet => {
@@ -244,6 +252,26 @@ pub fn write(table: &Table, path: &Path) -> Result<(), String> {
         Format::Database => unreachable!(),
         #[cfg(target_arch = "wasm32")]
         Format::Parquet | Format::Excel | Format::Database => Err(NOT_HERE.into()),
+    }
+}
+
+/// The files that are being written in batches.
+static UNFINISHED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// From now on, an error removes this file.
+pub fn is_unfinished(path: &Path) {
+    UNFINISHED.lock().unwrap().push(path.to_path_buf());
+}
+
+pub fn is_finished(path: &Path) {
+    UNFINISHED.lock().unwrap().retain(|p| p != path);
+}
+
+/// Removes what an error leaves behind.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn remove_unfinished() {
+    for path in UNFINISHED.lock().unwrap().drain(..) {
+        let _ = std::fs::remove_file(path);
     }
 }
 

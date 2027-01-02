@@ -1,0 +1,6 @@
+error: there is no step `assert`
+ --> tests/errors/habit_assert.qtl:1:28
+  |
+1 | load "../data/shop.csv" |> assert id > 0 |> show
+  |                            ^^^^^^
+  = help: use `expect`, such as `|> expect price > 0, order is unique`

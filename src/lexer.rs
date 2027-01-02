@@ -73,7 +73,11 @@ pub fn lex(src: &str) -> Result<Vec<(Tok, Span)>> {
             let text = src[start..i].replace('_', "");
             let span = Span { start, end: i };
             if float {
-                Tok::Float(text.parse().unwrap())
+                let v: f64 = text.parse().unwrap();
+                if v.is_infinite() {
+                    return err(span, "this number is too large for a float");
+                }
+                Tok::Float(v)
             } else {
                 match text.parse() {
                     Ok(v) => Tok::Int(v),

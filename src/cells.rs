@@ -42,6 +42,7 @@ impl Cell {
             (Cell::Missing, _) => base.missing(),
             (Cell::Text(id), Base::Date) => date::parse(text::get(id)).unwrap(),
             (Cell::Text(id), Base::Time) => date::parse_time(text::get(id)).unwrap(),
+            (Cell::Text(id), Base::Float) => float(csv::to_float(text::get(id)).unwrap()),
             (Cell::Text(id), _) => id,
             (Cell::Int(v), Base::Float) => float(v as f64),
             (Cell::Int(v), Base::Str) => text::intern(&v.to_string()),
@@ -69,7 +70,13 @@ fn common(cells: &[Cell]) -> Base {
         Cell::Text(id) => date::parse_time(text::get(*id)).is_some(),
         c => matches!(c, Cell::Missing | Cell::Date(_) | Cell::Time(_)),
     };
+    // Excel has no such number, so it is saved as a text.
+    let is_float = |c: &Cell| match c {
+        Cell::Text(id) => matches!(text::get(*id), "inf" | "-inf"),
+        c => matches!(c, Cell::Missing | Cell::Int(_) | Cell::Float(_)),
+    };
     match base {
+        Some(Base::Str) if cells.iter().all(is_float) => Base::Float,
         Some(Base::Str) if cells.iter().all(is_date) => Base::Date,
         Some(Base::Str) if cells.iter().all(is_time) => Base::Time,
         base => base.unwrap_or(Base::Str),

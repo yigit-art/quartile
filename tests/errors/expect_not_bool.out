@@ -1,0 +1,5 @@
+error: a rule must be bool, but this is int
+ --> tests/errors/expect_not_bool.qtl:1:35
+  |
+1 | load "../data/shop.csv" |> expect id |> show
+  |                                   ^^

@@ -1,0 +1,11 @@
+tests/inspect/turkish.csv: 5 rows, 2 columns
+
+column  type  missing  distinct  lowest    middle  highest
+───────────────────────────────────────────────────────────
+city    str         0         4  ISTANBUL          İstanbul
+n       int         0         5  1         3       5
+
+Worth a look (rows are counted without the header):
+  • `city` spells the same thing in several ways: "İstanbul" (2), "ISTANBUL" (1), "istanbul" (1).
+
+`quartile fix` writes a script that cleans this.

@@ -1,0 +1,3 @@
+error: the data is not as `join towns on city expect one` on line 2 says
+  several matches for 2 of 5 rows, such as city = Lima
+  no match for 1 of 5 rows, such as city = Bern

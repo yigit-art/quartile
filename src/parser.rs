@@ -1070,7 +1070,18 @@ impl Parser {
                     } else {
                         Part::Only
                     };
-                    ExprKind::Load(file, part)
+                    let types = match self.word("with") {
+                        false => Vec::new(),
+                        true => {
+                            self.newlines();
+                            self.list(|p| {
+                                let name = p.name("a column name")?;
+                                p.need(":")?;
+                                Ok((name, p.ty()?))
+                            })?
+                        }
+                    };
+                    ExprKind::Load(file, part, types)
                 }
                 "table" => {
                     self.pos += 1;

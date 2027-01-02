@@ -814,3 +814,114 @@ fn no_answers_are_saved() {
         assert!(ok && out.trim().parse() == Ok(-1.0), "{ending}: {out}");
     }
 }
+
+/// A broken rule leaves the files alone that come after it, also in batches.
+#[test]
+fn rules_come_before_files() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("rules");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.csv"), "id,city\n1,Lima\n2,Oslo\n3,Lima\n4,Rome\n5,Lima\n1,Oslo\n")
+        .unwrap();
+    std::fs::write(dir.join("b.csv"), "city,pop\nLima,1\nOslo,2\nOslo,3\nRome,4\n").unwrap();
+    std::fs::write(dir.join("old.csv"), "old\n").unwrap();
+    for settings in [&[][..], INTERPRETED, &[("QUARTILE_BATCH", "10")]] {
+        for (step, message) in [
+            ("expect id < 5", "row 5 (id = 5)"),
+            ("expect id is unique", "id = 1 (2 rows)"),
+            ("join b on city expect one", "several matches for 2 of 6 rows, such as city = Oslo"),
+        ] {
+            for ending in ["csv", "parquet", "jsonl", "csv.gz"] {
+                for end in ["", "|> take 1 ", "|> group city { n = count() } ", "|> sort -id "] {
+                    let script = format!(
+                        "let b = load \"b.csv\"\nload \"a.csv\" |> {step} {end}|> save \"new.{ending}\""
+                    );
+                    let (output, fine) = run(&dir, &script, settings, &[]);
+                    assert!(!fine && output.contains(message), "{script}\n{output}");
+                    assert!(!dir.join(format!("new.{ending}")).exists(), "{script}");
+                    assert!(!dir.join(format!("new.{ending}.unfinished")).exists(), "{script}");
+                }
+            }
+            let script = format!(
+                "let b = load \"b.csv\"\nload \"a.csv\" |> {step} |> select city |> save \"old.csv\""
+            );
+            assert!(!run(&dir, &script, settings, &[]).1);
+            assert_eq!(std::fs::read_to_string(dir.join("old.csv")).unwrap(), "old\n");
+        }
+    }
+}
+
+/// `check` tells when a join repeats rows, and only then.
+#[test]
+fn notes_on_joins() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("join-notes");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.csv"), "id,city\n1,Lima\n2,Lima\n3,Oslo\n").unwrap();
+    std::fs::write(dir.join("b.csv"), "city,pop\nLima,1\nOslo,2\nOslo,3\n").unwrap();
+    std::fs::write(dir.join("c.csv"), "city,x\nLima,1\nOslo,2\n").unwrap();
+    for (script, noted) in [
+        ("load \"a.csv\" |> join b on city |> show", true),
+        ("load \"a.csv\" |> join b on city expect one |> show", false),
+        ("load \"a.csv\" |> join c on city |> show", false),
+        // One row for many is what such a join is for.
+        ("c |> join b on city |> show", false),
+        ("let d = b |> distinct city\nload \"a.csv\" |> join d on city |> show", false),
+    ] {
+        let script = format!("let b = load \"b.csv\"\nlet c = load \"c.csv\"\n{script}");
+        std::fs::write(dir.join("s.qtl"), &script).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_quartile"))
+            .current_dir(&dir)
+            .args(["check", "s.qtl"])
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        let notes = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(notes.contains("note: several rows of `b` have city = Oslo"), noted, "{script}");
+    }
+}
+
+/// Types written by hand work for every kind of file, and for many files as one.
+#[test]
+fn types_by_hand() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("types-by-hand");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("t.csv"), "a,d\n1,2026-01-01\n2,2026-01-02\n").unwrap();
+    std::fs::write(dir.join("m-1.csv"), "a,d\n1,2026-01-01\n").unwrap();
+    std::fs::write(dir.join("m-2.csv"), "a,d\nx,2026-01-02\n").unwrap();
+    for ending in ["parquet", "jsonl", "xlsx"] {
+        let script = format!("load \"t.csv\" |> save \"t.{ending}\"");
+        assert_eq!(run(&dir, &script, &[], &[]), (String::new(), true));
+    }
+    for settings in [&[][..], &[("QUARTILE_BATCH", "10")]] {
+        for ending in ["csv", "parquet", "jsonl", "xlsx"] {
+            let script = format!(
+                "load \"t.{ending}\" with a: float?, d: datetime |> where d > @2026-01-01 |> \
+                 derive b = (a ?? 0) / 4 |> select b, d |> save \"out.csv\""
+            );
+            assert_eq!(run(&dir, &script, settings, &[]), (String::new(), true));
+            let out = std::fs::read_to_string(dir.join("out.csv")).unwrap();
+            assert_eq!(out, "b,d\n0.5,2026-01-02 00:00:00\n");
+        }
+        let (output, fine) = run(&dir, "load \"m-*.csv\" with a: str |> show", settings, &[]);
+        assert!(fine && output.contains("x  2026-01-02"), "{output}");
+        let (output, fine) = run(&dir, "load \"m-*.csv\" with a: int |> show", settings, &[]);
+        assert!(
+            !fine && output.contains("`a` should be int, but on line 2 of m-2.csv it is \"x\"")
+        );
+    }
+}
+
+/// `inf` comes back from a file as it was.
+#[test]
+fn infinite_values_are_kept() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("infinite");
+    std::fs::create_dir_all(&dir).unwrap();
+    let make = "table { a = [1e308, 1.5, -1e308] } |> derive a = a * 10.0";
+    for ending in ["csv", "parquet", "xlsx"] {
+        let save = format!("{make} |> save \"t.{ending}\"");
+        assert_eq!(run(&dir, &save, &[], &[]), (String::new(), true));
+        // Excel does not say whether 15 is a whole number.
+        let show = format!("load \"t.{ending}\" with a: float? |> show");
+        assert_eq!(run(&dir, &show, &[], &[]), run(&dir, &format!("{make} |> show"), &[], &[]));
+    }
+}

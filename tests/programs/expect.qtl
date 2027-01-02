@@ -1,0 +1,30 @@
+let shop = load "../data/shop.csv"
+let towns = load "../data/towns.csv"
+
+shop |> expect id > 0, (id, city) is unique, price is not missing or city == "Rome" |> take 2 |> show
+
+# From here on, `m` is there.
+shop |> drop missing m |> expect m is not missing, m * 2 > 7 |> derive twice = m * 2 |> select id, twice |> show
+print(shop |> where id != 2 |> expect m is not missing, m > 3 |> derive twice = m * 2 |> compute sum(twice))
+
+# A rule that needs no column, and one on a column of its own.
+shop |> derive ok = id > 0 |> expect ok, 1 + 1 == 2 |> group city { n = count() } |> show
+shop |> where id > 100 |> expect id < 0, city is unique |> summarize { n = count() } |> show
+
+let first = towns |> distinct city
+shop |> left_join first on city expect one |> select id, pop |> show
+shop |> where city == "Oslo" or city == "Rome" |> join towns on city expect one |> select id, pop |> show
+
+# Columns called like the new words.
+let odd = table { unique = [1, 2]  expect = [3, 4]  one = [5, 6]  with = [7, 8] }
+odd |> expect unique is unique, expect > 2 |> derive s = one + with |> show
+
+# Types written by hand.
+load "../data/shop.csv" with code: str, price: float?, day: datetime, m: float?, id: float |> show
+load "../data/towns.csv" with
+    pop: float
+    |> take 1 |> show
+
+test "a test can use it" {
+    assert (load "../data/shop.csv" |> expect id > 0 |> compute count()) == 5
+}

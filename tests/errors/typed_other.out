@@ -1,0 +1,6 @@
+error: `id` is int in the file, not date
+ --> tests/errors/typed_other.qtl:1:30
+  |
+1 | load "../data/shop.csv" with id: date |> show
+  |                              ^^
+  = help: write `id: int`, or leave it out

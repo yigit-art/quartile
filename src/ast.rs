@@ -55,7 +55,8 @@ pub enum ExprKind {
     Call(Name, Vec<Expr>),
     If(Box<Expr>, Block, Option<Block>),
     /// A file or a database, and which table in it.
-    Load(String, Part),
+    /// With the types that it gives to columns.
+    Load(String, Part, Vec<(Name, Ty)>),
     Table(Vec<(Name, Vec<Expr>)>),
     Pipe(Box<Expr>, Vec<Step>),
 }

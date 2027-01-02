@@ -60,7 +60,8 @@ mod sort;
 mod stats;
 mod table;
 mod text;
-pub mod types;
+pub mod typed;
+mod types;
 #[cfg(not(target_arch = "wasm32"))]
 mod web;
 pub mod window;
@@ -101,7 +102,7 @@ fn extend(program: &mut ast::Program, options: &Options) {
         kind: StmtKind::Let {
             name: Name { text: name.clone(), span },
             mutable: false,
-            value: Expr { kind: ExprKind::Load(file.clone(), Part::Only), span },
+            value: Expr { kind: ExprKind::Load(file.clone(), Part::Only, Vec::new()), span },
         },
         span,
     };

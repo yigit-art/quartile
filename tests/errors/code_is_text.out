@@ -3,3 +3,4 @@ error: this is int, but the other side is str
   |
 1 | load "../data/people.csv" |> where zip > 5 |> show
   |                                          ^
+  = help: `zip` is text because values such as "007" would lose their zeros

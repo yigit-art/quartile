@@ -80,6 +80,7 @@ signatures! {
     StrToStr: (a: &'static str = STR) -> String = STR;
     StrToBool: (a: &'static str = STR) -> bool = BOOL;
     StrToInt: (a: &'static str = STR) -> i64 = INT;
+    Str2ToStr: (a: &'static str = STR, b: &'static str = STR) -> String = STR;
     Str2ToBool: (a: &'static str = STR, b: &'static str = STR) -> bool = BOOL;
     Str3ToStr: (a: &'static str = STR, b: &'static str = STR, c: &'static str = STR) -> String = STR;
     StrIntToStr: (a: &'static str = STR, b: i64 = INT) -> String = STR;

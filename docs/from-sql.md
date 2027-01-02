@@ -157,7 +157,8 @@ orders |> left_join cities on city |> where country is missing |> show
 ```
 
 If the columns have different names, `rename` one first. After a `left_join`, the compiler knows that the new columns may be
-missing.
+missing. With `expect one` at the end, such as `left_join cities on city expect one`, the script stops if a city is in the other
+table twice, which would otherwise repeat orders.
 
 ## Look at other rows
 

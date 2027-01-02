@@ -1,0 +1,1 @@
+load "../data/shop.csv" with price: float |> show

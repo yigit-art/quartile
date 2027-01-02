@@ -396,7 +396,7 @@ fn texts(
     let mut spellings: HashMap<String, Vec<(i64, usize)>> = HashMap::new();
     for c in counts {
         let words: Vec<&str> = text::get(c.0).split_whitespace().collect();
-        spellings.entry(words.join(" ").to_lowercase()).or_default().push(*c);
+        spellings.entry(same_case(&words.join(" "))).or_default().push(*c);
     }
     let mut mixed: Vec<Vec<(i64, usize)>> = spellings
         .into_values()
@@ -427,6 +427,12 @@ fn texts(
     }
 }
 
+/// Small letters, with one `i` for the four that there are in Turkish: `İstanbul`, `ISTANBUL` and
+/// `istanbul` are the same.
+fn same_case(s: &str) -> String {
+    s.to_lowercase().replace("i\u{307}", "i").replace('ı', "i")
+}
+
 /// Steps that write each value in its most frequent way.
 fn one_spelling(column: &str, maybe: bool, mixed: &[Vec<(i64, usize)>]) -> Fix {
     const MOST: usize = 20;
@@ -453,7 +459,11 @@ fn one_spelling(column: &str, maybe: bool, mixed: &[Vec<(i64, usize)>]) -> Fix {
             "There are {} such values, so this writes all of them in small letters.",
             grouped(steps.len())
         );
-        return Fix::ask(Order::Spelling, vec![fix::lower(column, maybe)], &note);
+        // That has to give one spelling for each value, which for Turkish letters it may not.
+        let small = |c: &(i64, usize)| text::get(c.0).trim().to_lowercase();
+        if mixed.iter().all(|g| g.iter().all(|c| small(c) == small(&g[0]))) {
+            return Fix::ask(Order::Spelling, vec![fix::lower(column, maybe)], &note);
+        }
     }
     Fix::on(Order::Spelling, steps)
 }

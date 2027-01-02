@@ -62,7 +62,8 @@ age is missing      # or: age is not missing
 
 `missing` can also be a result: `if b == 0 { missing } else { a / b }`.
 In a file, an empty cell, `NA`, `N/A`, `NaN` and `null` are missing. A float calculation that has no
-answer, such as `sqrt(-1.0)`, gives NaN, which is stored and shown as missing.
+answer, such as `sqrt(-1.0)`, gives NaN, which is stored and shown as missing. One whose result is too large for a float,
+such as `1e308 * 10.0`, gives `inf`.
 
 ## Variables, functions, loops
 
@@ -114,6 +115,20 @@ have is missing in its rows, and a whole number in one file and a fraction in an
 text in one file and a number in another, the error names both files. Do not save into a name that fits the pattern,
 or the next run reads that file too.
 
+### Types written by hand
+
+The type of a column in a CSV file is the one that fits all its values, so a single bad cell makes a column of numbers text.
+If you know better, say so:
+
+```
+load "sales.csv" with amount: float, day: date, code: str, discount: float?
+```
+
+- If a cell does not fit, the script does not start, and the error shows the cell and its line.
+- Without a `?`, no value may be missing. With one, the column counts as one that can have gaps, even if this file has none.
+- `str` keeps the text just as it is in a CSV file, such as `1.50`.
+- Columns that are not listed get their type from the file as always. It works with every kind of file, and with many files as one.
+
 ### What files say about their types
 
 In a JSON file, an object inside an object becomes columns with a dot: `` `place.city` ``. Lists stay as text. A file
@@ -143,6 +158,7 @@ A pipeline passes a table through steps. It gives a new table and never changes 
 | `unpivot jan, feb to month, paid` | the reverse: one row for each of the columns |
 | `join rates on country` | adds the columns of matching rows; rows without a match are left out |
 | `left_join rates on country` | keeps rows without a match; the new columns may be missing |
+| `expect price > 0, id is unique` | stops the script if the data is not like this; see [Rules for the data](#rules-for-the-data) |
 | `correlate price, size` | how strongly each pair of columns goes together, from -1 to 1 |
 | `regress price on size, rooms` | a linear model: what each column adds to the price |
 | `compare revenue by variant` | the mean of each group, and its difference from the first one |
@@ -162,6 +178,37 @@ can calculate with several of them:
 ```
 trips |> group month { speed = sum(miles) / sum(hours), share = sum(tip) / sum(price) * 100 }
 ```
+
+### Rules for the data
+
+`expect` says what has to be true. If it is, the table goes on unchanged. If it is not, the script stops, and nothing after that
+step is saved:
+
+```
+load "orders.csv"
+    |> expect price is not missing, price > 0, id is unique, (customer, day) is unique
+    |> save "checked.csv"
+```
+
+```
+error: the data is not as `expect` on line 2 says
+  `price > 0` is false for 2 of 5 rows: row 2 (price = -3.0), row 3 (price = 0.0)
+  `id is unique` is false: id = 3 (2 rows)
+```
+
+A rule is anything that is true or false for a row, or `is unique`, for which two missing values count as the same. After
+`price is not missing`, the compiler knows that there are no gaps, as after `drop missing price`. To go on without the wrong
+rows, use `where` instead.
+
+`join` gives a row for every match, so a second row for Lima in `cities` doubles the orders from Lima, and every sum after
+that is too large. `expect one` rules that out:
+
+```
+orders |> join cities on city expect one
+```
+
+The script stops if a row finds several rows in `cities`, or, except with `left_join`, if it finds none. Without `expect one`,
+`quartile check` tells you when a file has such rows, and `--trace` shows how many rows had several matches.
 
 `quartile functions` lists every built-in function, aggregate and window function with an example.
 

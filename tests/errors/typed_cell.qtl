@@ -1,0 +1,1 @@
+load "../data/one_bad.csv" with amount: float |> show

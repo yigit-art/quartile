@@ -1,0 +1,3 @@
+load "../data/shop.csv"
+    |> expect price is not missing, id > 1, (id, day) is unique, 1 > 2
+    |> show

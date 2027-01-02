@@ -1,0 +1,6 @@
+error: `price` is a float, so equal-looking values may not group together
+ --> tests/errors/expect_float.qtl:1:35
+  |
+1 | load "../data/shop.csv" |> expect price is unique |> show
+  |                                   ^^^^^
+  = help: turn it into whole numbers first, such as `derive g = round(price)`
