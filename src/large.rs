@@ -145,6 +145,9 @@ impl<'a> Batches<'a> {
             if self.ended && self.buffer.is_empty() {
                 return Ok(None);
             }
+            if self.line == 1 {
+                self.sep = csv::separator_in(&self.buffer, csv::separator(self.path));
+            }
             let end = if self.ended {
                 self.buffer.len()
             } else {
