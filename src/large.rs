@@ -2,6 +2,7 @@
 //! once for its schema; every pipeline on it then reads it again, a batch of
 //! rows at a time, and only the columns that it uses.
 use crate::aggregates::Running;
+use crate::ast::Promise;
 use crate::csv::{self, Layout};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::disk;
@@ -9,7 +10,7 @@ use crate::engine::{
     Engine, KernelFn, filter_notes, join, join_note, pick, run_kernel, show, stop_at_matches,
     stop_at_no_rows,
 };
-use crate::expect::{Check, Matches};
+use crate::expect::{Check, Matches, RuleKind};
 use crate::few;
 use crate::files::{self, Format, Wish};
 use crate::host::{Clock, stop};
@@ -437,14 +438,14 @@ fn each_file(
 
 /// Puts batches together again.
 #[derive(Default)]
-struct Collected {
+pub struct Collected {
     /// What each batch had.
     columns: Vec<Vec<Column>>,
     rows: usize,
 }
 
 impl Collected {
-    fn add(&mut self, batch: &Table, limit: usize) {
+    pub fn add(&mut self, batch: &Table, limit: usize) {
         self.columns.resize_with(batch.columns.len(), Vec::new);
         let n = batch.rows.min(limit);
         for (all, new) in self.columns.iter_mut().zip(&batch.columns) {
@@ -452,7 +453,7 @@ impl Collected {
         }
         self.rows += n;
     }
-    fn table(self, schema: Arc<Schema>) -> Table {
+    pub fn table(self, schema: Arc<Schema>) -> Table {
         let join = |(parts, field): (Vec<Column>, &Field)| Column::join(parts, field.ty.base);
         let mut columns: Vec<Column> = self.columns.into_iter().zip(&*schema).map(join).collect();
         // Without any batch there are no columns yet.
@@ -511,7 +512,7 @@ enum Work<'a> {
     Kernel(&'a Kernel, Option<&'a KernelFn>, Vec<i64>, usize),
     /// A join with this table, and how many rows it gave.
     Join(&'a PlanStep, Arc<Table>, Matches, usize),
-    Expect(Check<'a>, usize),
+    Expect(Check<'a>),
 }
 
 /// The first steps of a pipeline on a large file.
@@ -540,7 +541,15 @@ impl Start {
 
 /// Whether a step works on any rows, so that it can be done for each batch.
 pub fn is_for_any_rows(step: &PlanStep) -> bool {
-    matches!(step, PlanStep::Kernel(_) | PlanStep::Join { .. } | PlanStep::Expect { .. })
+    match step {
+        PlanStep::Kernel(_) | PlanStep::Join { .. } => true,
+        // Only the end shows which rows are not unique, and then they are needed again.
+        PlanStep::Expect { rules, save: Some(_), .. } => {
+            !rules.iter().any(|r| matches!(r.kind, RuleKind::Unique(_)))
+        }
+        PlanStep::Expect { .. } => true,
+        _ => false,
+    }
 }
 
 pub fn is_output(step: &PlanStep) -> bool {
@@ -549,8 +558,11 @@ pub fn is_output(step: &PlanStep) -> bool {
 
 /// What has to be true of all rows needs a look at all of them.
 fn looks_at_all(steps: &[PlanStep]) -> bool {
-    let all =
-        |s: &PlanStep| matches!(s, PlanStep::Expect { .. } | PlanStep::Join { one: Some(_), .. });
+    let all = |s: &PlanStep| match s {
+        PlanStep::Expect { .. } => true,
+        PlanStep::Join { promise, .. } => *promise != Promise::default(),
+        _ => false,
+    };
     steps.iter().take_while(|s| is_for_any_rows(s)).any(all)
 }
 
@@ -634,7 +646,7 @@ impl<'a> Stream<'a> {
                 PlanStep::Join { capture: c, .. } => {
                     Work::Join(step, whole(&other(capture(*c))), Matches::default(), 0)
                 }
-                PlanStep::Expect { line, .. } => Work::Expect(Check::new(step), *line),
+                PlanStep::Expect { .. } => Work::Expect(Check::new(step, &|c| other(capture(c)))),
                 _ => unreachable!(),
             })
             .collect();
@@ -716,11 +728,13 @@ impl<'a> Stream<'a> {
                 }
                 Work::Join(step, other, all, after) => {
                     let (t, matches) = join(&batch, other, step);
-                    all.add(matches);
+                    if let PlanStep::Join { left, .. } = step {
+                        all.add(matches, &batch, left);
+                    }
                     *after += t.rows;
                     t
                 }
-                Work::Expect(check, _) => check.add(&batch, false),
+                Work::Expect(check) => check.add(&batch, false),
             };
         }
         let more = match &mut self.end {
@@ -754,8 +768,8 @@ impl<'a> Stream<'a> {
         for work in &mut self.works {
             match work {
                 Work::Join(step, _, matches, _) => stop_at_matches(step, matches),
-                Work::Expect(check, line) => {
-                    checked.push(check.finish(*line).unwrap_or_else(|e| stop(&e)));
+                Work::Expect(check) => {
+                    checked.push(check.finish().unwrap_or_else(|e| stop(&e)));
                 }
                 _ => {}
             }

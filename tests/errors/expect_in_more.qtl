@@ -1,0 +1,2 @@
+let towns = load "../data/towns.csv"
+load "../data/shop.csv" |> expect city in towns and id > 0 |> show

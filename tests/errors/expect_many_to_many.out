@@ -1,0 +1,6 @@
+error: `many to many` is true of every join
+ --> tests/errors/expect_many_to_many.qtl:2:54
+  |
+2 | load "../data/shop.csv" |> join towns on city expect many to many |> show
+  |                                                      ^^^^^^^^^^^^
+  = help: leave it out

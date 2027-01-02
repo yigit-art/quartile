@@ -1,0 +1,3 @@
+let towns = load "../data/towns.csv"
+let first = towns |> distinct city
+load "../data/shop.csv" |> left_join first on city expect one to many |> show

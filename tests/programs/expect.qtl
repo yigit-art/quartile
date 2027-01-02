@@ -15,9 +15,18 @@ let first = towns |> distinct city
 shop |> left_join first on city expect one |> select id, pop |> show
 shop |> where city == "Oslo" or city == "Rome" |> join towns on city expect one |> select id, pop |> show
 
+# Values that another table has, and how the rows of a join go together.
+let known = table { id = [1, 2, 3, 4, 5, 6], city = ["Lima", "Oslo", "Rome", "Bern", "Lima", "x"] }
+shop |> expect city in known, (city) in known, id in [1, 2, 3, 4, 5] |> take 1 |> show
+let one_each = known |> rename town = city
+shop |> distinct id |> select id, city |> join one_each on id expect one to one |> show
+first |> join shop on city expect one to many |> group city { n = count() } |> show
+shop |> select id, city |> left_join first on city expect many to one |> show
+
 # Columns called like the new words.
+let many = table { one = [5] }
 let odd = table { unique = [1, 2]  expect = [3, 4]  one = [5, 6]  with = [7, 8] }
-odd |> expect unique is unique, expect > 2 |> derive s = one + with |> show
+odd |> expect unique is unique, expect > 2, with > 6 and one in [5, 6] |> take 1 |> expect one in many |> derive s = one + with |> show
 
 # Types written by hand.
 load "../data/shop.csv" with code: str, price: float?, day: datetime, m: float?, id: float |> show

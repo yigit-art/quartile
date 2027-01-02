@@ -1,4 +1,4 @@
-error: expected `one`, found `two`
+error: expected `one`, `one to one`, `one to many` or `many to one`, found `two`
  --> tests/errors/expect_two.qtl:2:54
   |
 2 | load "../data/shop.csv" |> join towns on city expect two |> show

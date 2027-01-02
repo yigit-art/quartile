@@ -468,6 +468,55 @@ fn many_different_texts() {
     }
 }
 
+/// The rows that break a rule go to a file, and `--rules` counts what was looked at.
+#[test]
+fn rows_that_break_a_rule_are_saved() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wrong");
+    std::fs::create_dir_all(&dir).unwrap();
+    let row = |i: usize| match i % 700 {
+        5 => format!("{i},Lma,2\n"),
+        6 => format!("{i},,2\n"),
+        // The number of the next row.
+        7 => format!("{},Oslo,0\n", i + 1),
+        _ => format!("{i},Oslo,3\n"),
+    };
+    let file = |keep: &dyn Fn(&usize) -> bool| {
+        "id,city,n\n".to_string() + &(0..3000).filter(keep).map(row).collect::<String>()
+    };
+    std::fs::write(dir.join("t.csv"), file(&|_| true)).unwrap();
+    std::fs::write(dir.join("c.csv"), "city\nOslo\nLima\n").unwrap();
+    let wrong = |lines: &[usize]| file(&|i| lines.contains(&(i % 700)));
+    for (rules, rows, lines) in [
+        ("city is not missing", "3000", &[6][..]),
+        ("n > 0, id >= 0", "3000", &[7]),
+        ("city in c, n > 0", "2995", &[5, 7]),
+        ("n > 0, id is unique", "3000", &[7, 8]),
+        ("n >= 0", "3000", &[]),
+    ] {
+        let clean = if rows == "2995" { "|> drop missing city " } else { "" };
+        let script = format!(
+            "let c = load \"c.csv\"
+            load \"t.csv\" {clean}|> expect {rules} else save \"wrong.csv\" |> save \"good.csv\""
+        );
+        for settings in [&[][..], &[("QUARTILE_BATCH", "1000")], INTERPRETED] {
+            for name in ["wrong.csv", "good.csv"] {
+                let _ = std::fs::remove_file(dir.join(name));
+            }
+            let (message, ok) = run(&dir, &script, settings, &["--rules"]);
+            assert_eq!(ok, lines.is_empty(), "{message}");
+            assert_eq!(dir.join("good.csv").exists(), ok);
+            let saved = std::fs::read_to_string(dir.join("wrong.csv")).unwrap();
+            assert_eq!(saved, wrong(lines), "{rules}");
+            assert!(message.contains(&format!("  {rows}  ")), "{message}");
+        }
+    }
+    let script = "print(1)
+        load \"t.csv\" |> expect n > 5 |> show
+        load \"t.csv\" |> expect n > 6 |> show";
+    let (message, _) = run(&dir, script, &[], &["--rules"]);
+    assert!(message.contains("n > 6  line 3               0  not reached"), "{message}");
+}
+
 fn gzip(bytes: &[u8]) -> Vec<u8> {
     use std::io::Write;
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), Default::default());

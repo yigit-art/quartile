@@ -160,6 +160,8 @@ If the columns have different names, `rename` one first. After a `left_join`, th
 missing. With `expect one` at the end, such as `left_join cities on city expect one`, the script stops if a city is in the other
 table twice, which would otherwise repeat orders.
 
+What a foreign key and a unique key promise in a database, `orders |> expect city in cities, order is unique` checks for a file.
+
 For the latest rate that is not after an order, which SQL writes with a `lateral` join or, in some databases, `asof join`:
 
 ```quartile

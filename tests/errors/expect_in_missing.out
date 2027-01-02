@@ -1,0 +1,6 @@
+error: `m` may be missing
+ --> tests/errors/expect_in_missing.qtl:2:35
+  |
+2 | load "../data/shop.csv" |> expect m in shop |> show
+  |                                   ^
+  = help: add the rule `m is not missing` before this one

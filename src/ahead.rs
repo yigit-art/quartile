@@ -166,11 +166,22 @@ impl Finder<'_> {
 
 /// Whether a pipeline needs all rows once, and little memory for the result.
 fn can_follow(plan: &Plan) -> bool {
+    if saves_wrong(plan).next().is_some() {
+        return false;
+    }
     let rest = plan.steps.iter().position(|s| !large::is_for_any_rows(s));
     match &plan.steps[rest.unwrap_or(plan.steps.len())..] {
         [PlanStep::Group { .. } | PlanStep::Compute(_), ..] => true,
         rest => plan.unused && !rest.is_empty() && rest.iter().all(large::is_output),
     }
+}
+
+/// The files for rows that break a rule.
+fn saves_wrong(plan: &Plan) -> impl Iterator<Item = &String> {
+    plan.steps.iter().filter_map(|s| match s {
+        PlanStep::Expect { save, .. } => save.as_ref(),
+        _ => None,
+    })
 }
 
 fn saves(plan: &Plan) -> impl Iterator<Item = &String> {
@@ -318,7 +329,7 @@ impl Engine {
         // Two pipelines must not write the same file at once, whatever way its name is written.
         let name = |path: &String| path.rsplit(['/', '\\']).next().unwrap_or("").to_lowercase();
         let mut names = HashSet::new();
-        let all = self.plans.iter().flat_map(|p| saves(p).map(name));
+        let all = self.plans.iter().flat_map(|p| saves(p).chain(saves_wrong(p)).map(name));
         let twice: HashSet<String> = all.filter(|n| !names.insert(n.clone())).collect();
         let same = |t: &Table| match (&t.large, &table.large) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),

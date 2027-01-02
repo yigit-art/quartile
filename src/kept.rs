@@ -324,21 +324,38 @@ impl Describer<'_> {
                 self.add(format_args!("{stat:?}"));
                 schema
             }
-            PlanStep::Join { kind, capture, left, right, take, schema, label: _, one, latest } => {
+            PlanStep::Join {
+                kind,
+                capture,
+                left,
+                right,
+                take,
+                schema,
+                label: _,
+                promise,
+                line: _,
+                latest,
+            } => {
                 match (self.tables)((self.captures)(*capture)) {
                     Some(key) => self.add(format_args!("join {:x}", key.0)),
                     None => self.unsure = true,
                 }
-                let one = one.is_some();
-                self.add(format_args!("{kind:?} {left:?} {right:?} {take:?} {one} {latest}"));
+                self.add(format_args!("{kind:?} {left:?} {right:?} {take:?} {promise:?} {latest}"));
                 schema
             }
-            PlanStep::Expect { rules, schema, numbered, line: _ } => {
-                self.add(format_args!("expect {numbered}"));
+            PlanStep::Expect { rules, schema, numbered, line: _, save } => {
+                self.add(format_args!("expect {numbered} {save:?}"));
                 for rule in rules {
                     match &rule.kind {
                         RuleKind::True(column, _) => self.add(format_args!("true {column}")),
                         RuleKind::Unique(columns) => self.add(format_args!("unique {columns:?}")),
+                        RuleKind::In(columns, capture, right) => {
+                            match (self.tables)((self.captures)(*capture)) {
+                                Some(key) => self.add(format_args!("in {:x}", key.0)),
+                                None => self.unsure = true,
+                            }
+                            self.add(format_args!("{columns:?} {right:?}"));
+                        }
                     }
                 }
                 schema

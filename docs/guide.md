@@ -203,6 +203,33 @@ A rule is anything that is true or false for a row, or `is unique`, for which tw
 `price is not missing`, the compiler knows that there are no gaps, as after `drop missing price`. To go on without the wrong
 rows, use `where` instead.
 
+**Values that another table has.** `city in cities` says that every city is also in the column `city` of the table `cities`, and
+`(city, day) in prices` that both are there in the same row. The message counts the rows for each value that is not:
+
+```
+let cities = load "cities.csv"
+load "orders.csv" |> expect city in cities |> show
+```
+
+```
+error: the data is not as `expect` on line 2 says
+  `city in cities` is false for 3 of 800 rows: city = Lma (2 rows), city = Osaka (1 row)
+```
+
+If the columns have different names, `rename` one first. If a city can be missing, the rule `city is not missing` has to come before.
+
+**Keeping the wrong rows.** With `else save "wrong.csv"` after the last rule, the rows that break one of them go to that file, in
+any format that `save` knows. The script still stops. If no row is wrong, the file has none, so nothing old stays in it:
+
+```
+orders |> expect price > 0, id is unique else save "wrong.csv" |> save "checked.csv"
+```
+
+Rules after `price is not missing` only run if that one is true, since they can use `price` without a gap. Then the file has the
+rows that the message is about.
+
+### What a join may find
+
 `join` gives a row for every match, so a second row for Lima in `cities` doubles the orders from Lima, and every sum after
 that is too large. `expect one` rules that out:
 
@@ -210,10 +237,40 @@ that is too large. `expect one` rules that out:
 orders |> join cities on city expect one
 ```
 
-The script stops if a row finds several rows in `cities`, or, except with `left_join`, if it finds none. Without `expect one`,
+The script stops if a row finds several rows in `cities`, or, except with `left_join`, if it finds none. Three other endings say
+only how the rows go together, and rows without a match are fine:
+
+| | the script stops if |
+|---|---|
+| `expect many to one` | a row finds several rows in the other table |
+| `expect one to many` | two rows find the same row in the other table |
+| `expect one to one` | either of these happens |
+
+Without them,
 `quartile check` tells you when a file has such rows, and `--trace` shows how many rows had several matches.
 
 `quartile functions` lists every built-in function, aggregate and window function with an example.
+
+### What is checked when
+
+| When | What | What it means |
+|---|---|---|
+| Before the script runs, also without the data | names, types, missing values, units, patterns | With `--schema`, this is about the schema file. If the data is different, `run` says so before it starts. |
+| Before the script runs, with the data | the types of the columns, whether they have gaps, and the values that `pivot` turns into columns | All of a file is read for this, except large Parquet files: what they say about their columns is believed here. If a part that is read later is different, the script stops. |
+| While it runs | the rules of `expect` and of joins, whole numbers that get too large, divisions by zero, texts that are no number or date, files that change | Only the rows that get there are looked at. |
+
+So `quartile check` does not say that a rule is true. It says that the script fits the data, and the rules are for the values. And a
+rule after a `where` says nothing about the rows that the `where` left out, which may not even have been read.
+
+`quartile run file.qtl --rules` shows at the end what each rule looked at, also if the script stopped:
+
+```
+rule            on      rows looked at  result
+──────────────────────────────────────────────────────────
+price > 0       line 2             800  fine
+id is unique    line 2             800  1 value more than once
+city in cities  line 5               0  not reached
+```
 
 ### The latest value before
 

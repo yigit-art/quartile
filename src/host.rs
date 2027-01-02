@@ -57,6 +57,7 @@ mod inner {
         let _first = ONLY_ONE.lock();
         let _ = std::io::stdout().flush();
         eprintln!("error: {}", harmless(message, std::io::stderr().is_terminal()));
+        crate::expect::tell();
         crate::kept::finish();
         std::process::exit(1)
     }
@@ -206,6 +207,7 @@ mod inner {
         let options = crate::Options {
             mode,
             trace: trace != 0,
+            rules: false,
             interpret: true,
             tables: vec![],
             result: None,

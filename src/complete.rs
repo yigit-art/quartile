@@ -100,7 +100,7 @@ pub const STEPS: &[(&str, &str, &str)] = &[
     ("left_join", "left_join cities on city", "Like `join`, but keeps rows without a match."),
     (
         "expect",
-        "expect price > 0, order is unique",
+        "expect price > 0, order is unique, city in cities",
         "Stops the script if the data is not like this, and shows the rows that are not.",
     ),
     ("show", "show", "Prints the first 20 rows."),

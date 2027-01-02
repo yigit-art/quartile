@@ -37,6 +37,8 @@ Quartile, a compiled language for data
   quartile version              print the version
 
 --trace            shows how many rows every step kept, and how long it took
+--rules            shows for every rule of `expect` and of joins how many rows were looked at,
+                   and whether they were fine
 --watch            runs it again whenever the script or its data is saved; also with `check`,
                    `test` and `report`
 --let NAME=FILE    gives the script a table, as `let NAME = load ...` would
@@ -64,6 +66,7 @@ const PROGRAM_HELP: &str = "\
 It looks for its files next to itself. Options:
 
 --trace            shows how many rows every step kept, and how long it took
+--rules            shows for every rule how many rows were looked at, and whether they were fine
 --let NAME=FILE    gives it a table, as `let NAME = load ...` would
 --folder PATH      looks for its files there
 --result FILE      saves the table that a pipeline at its end gives";
@@ -80,6 +83,7 @@ fn main() -> ExitCode {
 fn start() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let trace = args.iter().any(|a| a == "--trace");
+    let rules = args.iter().any(|a| a == "--rules");
     let watch = args.iter().any(|a| a == "--watch");
     let no_script = args.iter().any(|a| a == "--no-script");
     let mut folder = None;
@@ -96,7 +100,7 @@ fn start() -> ExitCode {
     let mut words = args
         .iter()
         .map(String::as_str)
-        .filter(|a| !["--trace", "--no-script", "--watch"].contains(a));
+        .filter(|a| !["--trace", "--rules", "--no-script", "--watch"].contains(a));
     while let Some(word) = words.next() {
         match word {
             "--let" => match words.next().and_then(|t| t.split_once('=')) {
@@ -159,6 +163,7 @@ fn start() -> ExitCode {
         Options {
             mode,
             trace,
+            rules,
             interpret,
             tables: tables.clone(),
             result: result.clone(),

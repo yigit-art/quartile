@@ -2,11 +2,11 @@
 //! this file splits it between cores and does the whole-table steps.
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ahead::Later;
-use crate::ast::JoinKind;
+use crate::ast::{JoinKind, Promise};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::cell;
 use crate::column::{Code, Codes, How, Narrow, Values, each_size};
-use crate::expect::{Check, Matches};
+use crate::expect::{self, Check, Matches};
 use crate::few;
 use crate::host::{self, Clock, stop};
 use crate::import;
@@ -292,14 +292,19 @@ impl Engine {
                     }
                     let other = &other;
                     let (t, matches) = join(&table, other, step);
+                    let mut all = Matches::default();
+                    if let PlanStep::Join { left, .. } = step {
+                        all.add(matches, &table, left);
+                    }
+                    let matches = all;
                     stop_at_matches(step, &matches);
                     notes.push(join_note(label, step, t.rows, &matches));
                     Arc::new(t)
                 }
-                PlanStep::Expect { line, .. } => {
-                    let mut check = Check::new(step);
+                PlanStep::Expect { .. } => {
+                    let mut check = Check::new(step, &|c| self.tables[capture(c) as usize].clone());
                     let t = check.add(&table, true);
-                    notes.push(check.finish(*line).unwrap_or_else(|e| stop(&e)));
+                    notes.push(check.finish().unwrap_or_else(|e| stop(&e)));
                     Arc::new(t)
                 }
                 PlanStep::Chart(chart, file) => {
@@ -392,12 +397,17 @@ fn is_left_join(step: &PlanStep) -> bool {
     matches!(step, PlanStep::Join { kind: JoinKind::Left, .. })
 }
 
-/// Stops if a join with `expect one` did not find that.
+/// Stops if a join does not keep its promise.
 pub fn stop_at_matches(step: &PlanStep, matches: &Matches) {
-    if let PlanStep::Join { label, one: Some(line), .. } = step
-        && matches.broken(is_left_join(step))
-    {
-        stop(&matches.message(label, is_left_join(step), *line));
+    let PlanStep::Join { label, promise, line, .. } = step else { return };
+    if *promise == Promise::default() {
+        return;
+    }
+    let broken = matches.broken(*promise, is_left_join(step));
+    let result = if broken { "broken" } else { "fine" };
+    expect::note_rule(*line, label, matches.rows, result.into());
+    if broken {
+        stop(&matches.message(label, *promise, is_left_join(step), *line));
     }
 }
 
@@ -1012,8 +1022,9 @@ fn join_direct(
 
 /// Also returns how many left rows had no match.
 pub fn join(left: &Table, right: &Table, step: &PlanStep) -> (Table, Matches) {
-    let PlanStep::Join { kind, left: on_left, right: on_right, take, schema, one, latest, .. } =
-        step
+    let PlanStep::Join {
+        kind, left: on_left, right: on_right, take, schema, promise, latest, ..
+    } = step
     else {
         unreachable!()
     };
@@ -1032,7 +1043,7 @@ pub fn join(left: &Table, right: &Table, step: &PlanStep) -> (Table, Matches) {
             (on_right.iter().collect(), right.rows),
         ]);
         if left.rows / 4 > right.rows
-            && one.is_none()
+            && *promise == Promise::default()
             && let Some(found) = keys::Direct::new(&keys[1], exact)
             && let Some(done) = join_direct(left, right, step, &keys[0], &found)
         {
@@ -1050,7 +1061,10 @@ pub fn join(left: &Table, right: &Table, step: &PlanStep) -> (Table, Matches) {
         None => 0,
     };
     let mut matches = Matches { rows: left.rows, unmatched, repeated, ..Default::default() };
-    if one.is_some() && matches.broken(kind == JoinKind::Left) {
+    if promise.found_once {
+        matches.found = first.clone();
+    }
+    if *promise != Promise::default() && matches.broken(*promise, kind == JoinKind::Left) {
         // This ends with a message, so the rows are of no use.
         for (row, r) in first.iter().enumerate().filter(|(_, r)| **r == NONE || has_several(**r)) {
             matches.example(left, on, row, *r != NONE);

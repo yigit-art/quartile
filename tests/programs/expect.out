@@ -35,10 +35,34 @@ id  pop
  2    4
  5    3
 
+id  code  city  price  day         m
+────────────────────────────────────
+ 1  1.50  Lima    3.5  2026-01-01  4
+
+id  city  town
+──────────────
+ 1  Lima  Lima
+ 2  Oslo  Oslo
+ 3  Lima  Rome
+ 5  Rome  Lima
+
+city  n
+───────
+Lima  2
+Oslo  1
+Rome  1
+
+id  city      pop
+─────────────────
+ 1  Lima       10
+ 2  Oslo        4
+ 3  Lima       10
+ 3  Bern  missing
+ 5  Rome        3
+
 unique  expect  one  with   s
 ─────────────────────────────
      1       3    5     7  12
-     2       4    6     8  14
 
  id  code  city    price  day                        m
 ──────────────────────────────────────────────────────

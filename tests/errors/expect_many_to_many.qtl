@@ -1,0 +1,2 @@
+let towns = load "../data/towns.csv"
+load "../data/shop.csv" |> join towns on city expect many to many |> show

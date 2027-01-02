@@ -892,15 +892,20 @@ impl Parser {
                     self.newlines();
                 }
                 if self.word("expect") {
-                    if !self.word("one") {
-                        return self.expected("`one`");
-                    }
-                    how.one = true;
+                    how.promise = self.promise()?;
                 }
                 self.only_names(&names)?;
                 StepKind::Join(kind, table, names, how)
             }
-            "expect" => StepKind::Expect(self.list(Self::rule)?),
+            "expect" => {
+                let rules = self.list(Self::rule)?;
+                let file = match self.word("else") {
+                    true if !self.word("save") => return self.expected("`save`"),
+                    true => Some(self.string("a file name in quotes")?),
+                    false => None,
+                };
+                StepKind::Expect(rules, file)
+            }
             "correlate" => StepKind::Stat(Stat::Correlate, self.names("a column name")?),
             "covariance" => StepKind::Stat(Stat::Covariance, self.names("a column name")?),
             "describe" => {
@@ -987,14 +992,61 @@ impl Parser {
             false => self.name("").map(|n| vec![n]),
             true => self.list(|p| p.name("")).and_then(|n| self.need(")").map(|_| n)),
         };
+        let after = self.pos;
         let kind = match names {
             Ok(names) if self.word("is") && self.word("unique") => RuleKind::Unique(names),
+            Ok(names) if self.pos == after && self.is_in_table() => {
+                self.pos += 1;
+                let table = self.name("a table name")?;
+                let next = self.span();
+                if self.word("and") || self.word("or") {
+                    return err_help(
+                        next,
+                        "a rule about another table stands alone",
+                        "put a comma between two rules that both have to be true",
+                    );
+                }
+                RuleKind::In(names, table)
+            }
             _ => {
                 self.pos = at;
                 RuleKind::True(self.binary(0)?)
             }
         };
         Ok(Rule { kind, span: start.to(self.prev_span()) })
+    }
+
+    /// Whether `in` and the name of a table come next. Values to choose from are in brackets.
+    fn is_in_table(&self) -> bool {
+        let is_in = matches!(self.peek(), Tok::Ident(w) if w == "in");
+        let next = self.toks.get(self.pos + 1).map(|t| &t.0);
+        is_in && matches!(next, Some(Tok::Ident(_) | Tok::Quoted(_)))
+    }
+
+    /// What follows `expect` after a join.
+    fn promise(&mut self) -> Result<Promise> {
+        let side = |p: &mut Self| match p.word("one") {
+            true => Ok(true),
+            false if p.word("many") => Ok(false),
+            false => p.expected("`one`, `one to one`, `one to many` or `many to one`"),
+        };
+        let start = self.span();
+        let left = side(self)?;
+        if !self.word("to") {
+            return match left {
+                true => Ok(Promise { finds_one: true, finds_any: true, found_once: false }),
+                false => self.expected("`to one`"),
+            };
+        }
+        let right = side(self)?;
+        if !left && !right {
+            return err_help(
+                start.to(self.prev_span()),
+                "`many to many` is true of every join",
+                "leave it out",
+            );
+        }
+        Ok(Promise { finds_one: right, found_once: left, finds_any: false })
     }
 
     /// The columns of a `group`. One like `sum(a) / sum(b)` is calculated from aggregates that get

@@ -1,0 +1,1 @@
+load "../data/shop.csv" |> expect id > 2 else "wrong.csv" |> show

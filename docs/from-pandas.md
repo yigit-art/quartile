@@ -257,7 +257,8 @@ let cities = load "cities.csv"
 orders |> left_join cities on city expect one |> expect price > 0 |> show
 ```
 
-`expect one` also stops a `join` if a row finds no match.
+`expect one` also stops a `join` if a row finds no match. `expect many to one`, `one to many` and `one to one` do just what
+`validate` does, but look only at keys that match.
 
 ```python
 pd.merge_asof(orders.sort_values("day"), rates.sort_values("day"), on="day", by="currency")

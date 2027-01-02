@@ -1,0 +1,5 @@
+error: expected `save`, found text
+ --> tests/errors/expect_else.qtl:1:47
+  |
+1 | load "../data/shop.csv" |> expect id > 2 else "wrong.csv" |> show
+  |                                               ^^^^^^^^^^^

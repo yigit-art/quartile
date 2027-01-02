@@ -24,7 +24,7 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 | 0.15 | Speed: small values take less memory, two or four rows are calculated at once, all cores write Parquet files |
 | 0.16 | Speed: one pass over a large file for several results, `--watch` keeps what did not change, faster Parquet files, filters, groups by text and first rows |
 | 0.17 | `quantile`, `describe`, `covariance`, paired t-tests and tests against a number, regular expressions |
-| 0.18 | [Stricter rules and joins](#018-stricter-rules-and-joins) |
+| 0.18 | Rules about values in another table, joins that say how rows go together, files for the rows that break a rule, `--rules` |
 | 0.19 | [Files as they come](#019-files-as-they-come) |
 | 0.20 | [Tools for writing scripts](#020-tools-for-writing-scripts) |
 | 0.21 | [Charts](#021-charts) |
@@ -35,16 +35,6 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 ## What comes next
 
 A task is done when what stands behind it is true, the guide describes it, and tests hold it.
-
-### 0.18 Stricter rules and joins
-
-| Task | Done when |
-|---|---|
-| A rule that values exist in another table | the error shows which values do not, and in how many rows |
-| A join that states its relationship: one to one, one to many, many to one | each of them stops for a second row on a side that may have only one |
-| Rows that break a rule can be saved to a file | the file holds exactly those rows, and the script still stops |
-| A report on the quality of the data | it lists every rule with the number of rows that were looked at |
-| The guide says what is checked when: before the run without data, before the run with data, or during the run | each kind of error names its time, and no skipped rows count as checked |
 
 ### 0.19 Files as they come
 

@@ -105,6 +105,8 @@ pub struct Options {
     pub mode: Mode,
     /// Show how many rows every step kept.
     pub trace: bool,
+    /// Tell for every rule how many rows were looked at, and whether they were fine.
+    pub rules: bool,
     /// Run without making machine code.
     pub interpret: bool,
     /// Names for tables in files, as if the script started with
@@ -429,6 +431,7 @@ fn check_and_run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
         failed_assert: None,
         kept: Vec::new(),
     };
+    let engine_plans = engine.plans.clone();
     // `test` is the number of a test, or `None` for the script itself.
     let mut start = |test: Option<usize>| {
         #[cfg(not(target_arch = "wasm32"))]
@@ -439,8 +442,12 @@ fn check_and_run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
         interpret::run(&mut engine, test.map_or(&module.main, |i| &module.tests[i].1));
         engine.failed_assert.take()
     };
+    if options.mode == Mode::Run && options.rules {
+        expect::start_report(&engine_plans);
+    }
     if options.mode == Mode::Run {
         start(None);
+        expect::tell();
         return true;
     }
     let mut failed = 0;

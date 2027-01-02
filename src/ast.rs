@@ -97,11 +97,21 @@ pub enum JoinKind {
     Left,
 }
 
+/// What `expect` after a join says about it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Promise {
+    /// No row finds several rows in the other table.
+    pub finds_one: bool,
+    /// No row of the other table is found by several rows.
+    pub found_once: bool,
+    /// Every row finds one, except in a left join.
+    pub finds_any: bool,
+}
+
 /// Which rows a join brings together.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Matching {
-    /// Every row has to find exactly one.
-    pub one: bool,
+    pub promise: Promise,
     /// For the last key, the latest value that is not later: `latest day`.
     pub latest: bool,
 }
@@ -138,7 +148,8 @@ pub enum StepKind {
     Unpivot(Vec<Name>, Name, Name),
     Join(JoinKind, Name, Vec<Name>, Matching),
     /// What has to be true of the data.
-    Expect(Vec<Rule>),
+    /// The file is for the rows that break a rule.
+    Expect(Vec<Rule>, Option<String>),
     Stat(Stat, Vec<Name>),
     /// With the file to draw it to, if any.
     Chart(Chart, Vec<Name>, Option<String>),
@@ -157,6 +168,8 @@ pub struct Rule {
 pub enum RuleKind {
     /// True for every row.
     True(Expr),
+    /// `(city, day) in prices`: a row of that table has these values.
+    In(Vec<Name>, Name),
     /// `(city, day) is unique`
     Unique(Vec<Name>),
 }

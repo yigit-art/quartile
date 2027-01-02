@@ -789,7 +789,7 @@ impl Checker<'_> {
                         StepKind::Show
                             | StepKind::Save(_)
                             | StepKind::Chart(..)
-                            | StepKind::Expect(_)
+                            | StepKind::Expect(..)
                     ) {
                         return err_help(
                             last.span,
@@ -2495,103 +2495,15 @@ impl Checker<'_> {
                     out.push(PlanStep::Compute(call));
                     return Ok((out, Type::Value(ty)));
                 }
-                StepKind::Expect(rules) => self.expect(rules, line, &mut kernel, &mut out)?,
+                StepKind::Expect(rules, save) => {
+                    self.expect(rules, save, line, &mut kernel, &mut out)?
+                }
                 StepKind::Join(kind, name, keys, how) => {
-                    self.offer(&name.text, |c| {
-                        let mut all = c.variable_offers(true);
-                        all.retain(|o| o.kind == "table");
-                        all
-                    });
-                    let right = match self.lookup(&name.text) {
-                        Some(Var { ty: Type::Table(schema), slot, .. }) => (schema, slot),
-                        _ => {
-                            return err_help(
-                                name.span,
-                                format!("there is no table `{}`", name.text),
-                                "load it first, such as `let cities = load \"cities.csv\"`",
-                            );
-                        }
-                    };
-                    let (schema, slot) = right;
-                    let right_cols = inputs(&schema);
-                    let (mut on_left, mut on_right) = (Vec::new(), Vec::new());
-                    for n in keys {
-                        self.offer(&n.text, |c| {
-                            let mut both = c.column_offers();
-                            both.retain(|o| schema.iter().any(|f| f.name == o.name));
-                            both
-                        });
-                        if n.text == MARKER {
-                            return err(n.span, "a column name is missing here");
-                        }
-                        let l = self.col(n)?;
-                        let Some(r) = schema.iter().position(|f| f.name == n.text) else {
-                            let near = closest(&n.text, schema.iter().map(|f| f.name.as_str()));
-                            return err_help(
-                                n.span,
-                                format!("`{}` has no column `{}`", name.text, n.text),
-                                no_column_help(&n.text, &right_cols, near),
-                            );
-                        };
-                        let (lt, rt) = (self.cols()[l].field.ty, schema[r].ty);
-                        if lt.base != rt.base {
-                            return err(
-                                n.span,
-                                format!(
-                                    "`{}` is {lt} on the left and {rt} in `{}`",
-                                    n.text, name.text
-                                ),
-                            );
-                        }
-                        if lt.unit != rt.unit {
-                            return err_help(
-                                n.span,
-                                format!(
-                                    "`{}` is {lt} on the left and {rt} in `{}`",
-                                    n.text, name.text
-                                ),
-                                "the keys have to be in the same unit",
-                            );
-                        }
-                        let latest = how.latest && on_left.len() + 1 == keys.len();
-                        if latest && matches!(lt.base, Base::Str | Base::Bool) {
-                            return err_help(
-                                n.span,
-                                format!(
-                                    "`latest` needs a date, a datetime or a number, but `{}` is {lt}",
-                                    n.text
-                                ),
-                                match lt.base {
-                                    Base::Str => format!(
-                                        "turn it into a date first: `|> derive {0} = to_date({0})`",
-                                        n.text
-                                    ),
-                                    _ => "the last key is the one that says when".to_string(),
-                                },
-                            );
-                        }
-                        if lt.base == Base::Float && !latest {
-                            return err(
-                                n.span,
-                                "tables cannot be joined on a float, because floats are not exact",
-                            );
-                        }
-                        if lt.maybe || rt.maybe {
-                            let side =
-                                if lt.maybe { "on the left" } else { "in the table being joined" };
-                            return err_help(
-                                n.span,
-                                format!("`{}` may be missing {side}", n.text),
-                                format!(
-                                    "remove those rows first with `|> drop missing {}`",
-                                    n.text
-                                ),
-                            );
-                        }
-                        on_left.push(l);
-                        on_right.push(r);
-                    }
-                    if let (false, Some(id)) = (how.one || how.latest, self.as_loaded.get(&slot)) {
+                    let (schema, slot) = self.table(name)?;
+                    let (on_left, on_right) = self.keys(keys, name, &schema, Some(*how))?;
+                    if let (false, Some(id)) =
+                        (how.promise != Promise::default() || how.latest, self.as_loaded.get(&slot))
+                    {
                         let cols = &self.rows.as_ref().unwrap().cols;
                         self.joins.push(JoinLook {
                             left: on_left.iter().map(|l| cols[*l].field.origin).collect(),
@@ -2633,7 +2545,8 @@ impl Checker<'_> {
                         take,
                         schema: fields,
                         label: self.src[step.span.start..step.span.end].to_string(),
-                        one: how.one.then_some(line),
+                        promise: how.promise,
+                        line,
                         latest: how.latest,
                     });
                 }
@@ -3126,6 +3039,7 @@ impl Checker<'_> {
     fn expect(
         &mut self,
         rules: &[ast::Rule],
+        save: &Option<String>,
         line: usize,
         kernel: &mut Building,
         out: &mut Vec<PlanStep>,
@@ -3158,6 +3072,14 @@ impl Checker<'_> {
                         }
                         RuleKind::Unique(columns)
                     }
+                    ast::RuleKind::In(names, table) => {
+                        let (other, slot) = self.table(table)?;
+                        let (on_left, on_right) = self.keys(names, table, &other, None)?;
+                        let other =
+                            TExpr { ty: Type::Table(other), kind: TKind::Local(slot), line };
+                        let capture = self.rows.as_mut().unwrap().capture(other);
+                        RuleKind::In(on_left, capture, on_right)
+                    }
                     ast::RuleKind::True(e) => {
                         let cond = self.row_expr(e.span, |c| c.want(e, BOOL, "a rule"))?;
                         let text = &self.src[e.span.start..e.span.end];
@@ -3189,9 +3111,121 @@ impl Checker<'_> {
                 PlanStep::Expect { .. } | PlanStep::Window { .. } => true,
                 _ => false,
             });
-            out.push(PlanStep::Expect { rules: made, schema, numbered, line });
+            out.push(PlanStep::Expect { rules: made, schema, numbered, line, save: save.clone() });
         }
         Ok(())
+    }
+
+    /// The table with this name, and where it is.
+    fn table(&mut self, name: &Name) -> Result<(Arc<Schema>, usize)> {
+        self.offer(&name.text, |c| {
+            let mut all = c.variable_offers(true);
+            all.retain(|o| o.kind == "table");
+            all
+        });
+        match self.lookup(&name.text) {
+            Some(Var { ty: Type::Table(schema), slot, .. }) => Ok((schema, slot)),
+            _ => err_help(
+                name.span,
+                format!("there is no table `{}`", name.text),
+                "load it first, such as `let cities = load \"cities.csv\"`",
+            ),
+        }
+    }
+
+    /// The columns with these names here and in another table, for values that have to be equal, or
+    /// `latest` for the last one. Without `how`, this is for a rule and not for a join.
+    fn keys(
+        &mut self,
+        names: &[Name],
+        table: &Name,
+        schema: &Arc<Schema>,
+        how: Option<Matching>,
+    ) -> Result<(Vec<usize>, Vec<usize>)> {
+        let here = if how.is_some() { "on the left" } else { "here" };
+        let right_cols = inputs(schema);
+        let (mut on_left, mut on_right) = (Vec::new(), Vec::new());
+        for n in names {
+            self.offer(&n.text, |c| {
+                let mut both = c.column_offers();
+                both.retain(|o| schema.iter().any(|f| f.name == o.name));
+                both
+            });
+            if n.text == MARKER {
+                return err(n.span, "a column name is missing here");
+            }
+            let l = self.col(n)?;
+            let Some(r) = schema.iter().position(|f| f.name == n.text) else {
+                let near = closest(&n.text, schema.iter().map(|f| f.name.as_str()));
+                return err_help(
+                    n.span,
+                    format!("`{}` has no column `{}`", table.text, n.text),
+                    no_column_help(&n.text, &right_cols, near),
+                );
+            };
+            let (lt, rt) = (self.cols()[l].field.ty, schema[r].ty);
+            if lt.base != rt.base {
+                return err(
+                    n.span,
+                    format!("`{}` is {lt} {here} and {rt} in `{}`", n.text, table.text),
+                );
+            }
+            if lt.unit != rt.unit {
+                return err_help(
+                    n.span,
+                    format!("`{}` is {lt} {here} and {rt} in `{}`", n.text, table.text),
+                    "the keys have to be in the same unit",
+                );
+            }
+            let latest = how.is_some_and(|h| h.latest) && on_left.len() + 1 == names.len();
+            if latest && matches!(lt.base, Base::Str | Base::Bool) {
+                return err_help(
+                    n.span,
+                    format!(
+                        "`latest` needs a date, a datetime or a number, but `{}` is {lt}",
+                        n.text
+                    ),
+                    match lt.base {
+                        Base::Str => format!(
+                            "turn it into a date first: `|> derive {0} = to_date({0})`",
+                            n.text
+                        ),
+                        _ => "the last key is the one that says when".to_string(),
+                    },
+                );
+            }
+            if lt.base == Base::Float && !latest {
+                return err(
+                    n.span,
+                    match how {
+                        Some(_) => {
+                            "tables cannot be joined on a float, because floats are not exact"
+                        }
+                        None => {
+                            "a float cannot be looked up in another table, because floats are not exact"
+                        }
+                    },
+                );
+            }
+            if how.is_none() && lt.maybe {
+                return err_help(
+                    n.span,
+                    format!("`{}` may be missing", n.text),
+                    format!("add the rule `{} is not missing` before this one", n.text),
+                );
+            }
+            if how.is_some() && (lt.maybe || rt.maybe) {
+                let side = if lt.maybe { "on the left" } else { "in the table being joined" };
+                return err_help(
+                    n.span,
+                    format!("`{}` may be missing {side}", n.text),
+                    format!("remove those rows first with `|> drop missing {}`", n.text),
+                );
+            }
+            on_left.push(l);
+            on_right.push(r);
+        }
+        Ok((on_left, on_right))
     }
 
     /// Floats cannot be used to tell which rows belong together.

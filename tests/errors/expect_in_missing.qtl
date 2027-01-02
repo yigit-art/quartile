@@ -1,0 +1,2 @@
+let shop = load "../data/shop.csv"
+load "../data/shop.csv" |> expect m in shop |> show

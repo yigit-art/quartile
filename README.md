@@ -69,7 +69,8 @@ Osaka          2     45.1    22.55
   compile errors. Integer overflow and division by zero stop the program instead of giving a wrong number.
 - **You can see where rows go.** `quartile run --trace` prints how many rows every filter and join kept.
 - **Say what has to be true.** `expect price > 0, id is unique` shows the rows that are wrong before anything is
-  saved, and `join cities on city expect one` stops when a join would repeat rows.
+  saved, and `join cities on city expect one` stops when a join would repeat rows. `city in cities` is a
+  rule, too, and `else save "wrong.csv"` keeps the rows that break one.
 - **Units.** Say that a price is in USD and a distance in km, and adding them is an error before anything runs. `as mile` converts,
   and it costs nothing at run time.
 - **The rate of that day.** `join rates on currency, latest day` finds the last rate on or before each order.

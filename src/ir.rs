@@ -1,6 +1,6 @@
 //! The typed program: what the checker hands to the code generator.
 use crate::aggregates::Starter;
-use crate::ast::{JoinKind, Op};
+use crate::ast::{JoinKind, Op, Promise};
 use crate::chart::Chart;
 use crate::diag::Span;
 use crate::expect::{Rule, RuleKind};
@@ -175,8 +175,9 @@ pub enum PlanStep {
         take: Vec<Option<usize>>,
         schema: Arc<Schema>,
         label: String,
-        /// For `expect one`: the line.
-        one: Option<usize>,
+        /// What is checked, and the line.
+        promise: Promise,
+        line: usize,
         /// For the last key, the latest value in the other table that is not later.
         latest: bool,
     },
@@ -186,6 +187,8 @@ pub enum PlanStep {
         schema: Arc<Schema>,
         numbered: bool,
         line: usize,
+        /// The file for the rows that break a rule.
+        save: Option<String>,
     },
     /// Draws all columns of the table before it, to a file if there is one.
     Chart(Chart, Option<String>),
@@ -254,12 +257,14 @@ impl Plan {
                     let needs = needs.map(|n| n.into_iter().filter(|i| *i < kept).collect());
                     also(needs, inputs.chain(keys.iter().copied()))
                 }
+                // The file gets all columns.
+                PlanStep::Expect { save: Some(_), .. } => None,
                 PlanStep::Expect { rules, schema, .. } => {
                     let needs =
                         needs.map(|n| n.into_iter().filter(|i| *i < schema.len()).collect());
                     let used = rules.iter().flat_map(|r| match &r.kind {
                         RuleKind::True(rule, shown) => [&[*rule], &shown[..]].concat(),
-                        RuleKind::Unique(columns) => columns.clone(),
+                        RuleKind::Unique(columns) | RuleKind::In(columns, ..) => columns.clone(),
                     });
                     also(needs, used)
                 }
