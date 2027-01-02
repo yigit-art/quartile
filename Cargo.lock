@@ -1366,6 +1366,7 @@ dependencies = [
  "flate2",
  "hmac",
  "jiff",
+ "memchr",
  "parquet",
  "postgres",
  "regex",

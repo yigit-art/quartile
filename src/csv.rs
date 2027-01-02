@@ -15,6 +15,7 @@ use crate::text::Reader;
 use crate::typed::Wanted;
 use crate::types::*;
 use encoding_rs::Encoding;
+use memchr::{memchr, memchr2};
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
@@ -66,16 +67,16 @@ impl<'a> Cells<'a> {
 
     fn quoted(&mut self) -> Result<Cell<'a>, ()> {
         let b = self.src.as_bytes();
-        let mut text = String::new();
+        let mut text = Cow::Borrowed("");
         let mut i = self.pos + 1;
         loop {
-            let len = b[i..].iter().position(|c| *c == b'"').ok_or(())?;
+            let len = memchr(b'"', &b[i..]).ok_or(())?;
             text += &self.src[i..i + len];
             i += len + 1;
             if b.get(i) != Some(&b'"') {
                 break;
             }
-            text.push('"');
+            text += "\"";
             i += 1;
         }
         let rest = i;
@@ -84,7 +85,7 @@ impl<'a> Cells<'a> {
         }
         text += self.src[rest..i].trim_end_matches('\r');
         self.pos = i + 1;
-        Ok(Cell { text: Cow::Owned(text), last: i >= b.len() || b[i] == b'\n' })
+        Ok(Cell { text, last: i >= b.len() || b[i] == b'\n' })
     }
 }
 
@@ -330,26 +331,65 @@ pub fn line_of_row(src: &str, sep: u8, row: usize) -> Option<usize> {
     None
 }
 
-/// Splits rows between cores.
-fn split(body: &str) -> Vec<&str> {
-    // A quoted cell can contain line ends, so only quote-free files are split.
-    let parts =
-        if body.contains('"') { 1 } else { parallel::cores().min(body.len() / 200_000).max(1) };
-    let mut chunks = Vec::new();
-    let mut start = 0;
-    for i in 1..=parts {
-        let mut end = body.len() * i / parts;
-        if i < parts {
-            end = end.max(start);
-            end += body.as_bytes()[end..]
-                .iter()
-                .position(|b| *b == b'\n')
-                .map_or(body.len() - end, |n| n + 1);
+/// Where the first row after the byte `to` begins, if one begins at `from`. An unclosed quote goes
+/// on to the end.
+fn next_row(b: &[u8], sep: u8, from: usize, to: usize) -> usize {
+    let (mut row, mut at) = (from, from);
+    while row < to {
+        match memchr2(b'\n', b'"', &b[at..]) {
+            None => return b.len(),
+            Some(n) if b[at + n] == b'\n' => {
+                at += n + 1;
+                row = at;
+            }
+            Some(n) => {
+                at += n + 1;
+                // Elsewhere in a cell, a quote is like any other character.
+                if at - 1 == row || b[at - 2] == sep {
+                    loop {
+                        let Some(n) = memchr(b'"', &b[at..]) else { return b.len() };
+                        at += n + 1;
+                        if b.get(at) != Some(&b'"') {
+                            break;
+                        }
+                        at += 1;
+                    }
+                }
+            }
         }
-        chunks.push(&body[start..end]);
-        start = end;
     }
-    chunks
+    row
+}
+
+/// Splits rows between cores. Nobody can see at a line end whether it is in a quoted cell, so each
+/// core assumes that it is not, and where the one before it ends shows whether that was right.
+fn split(body: &str, sep: u8) -> Vec<&str> {
+    let parts = parallel::cores().min(body.len() / 200_000).max(1);
+    let b = body.as_bytes();
+    let guesses: Vec<usize> = (0..=parts)
+        .map(|i| match body.len() * i / parts {
+            at if i == 0 || i == parts => at,
+            at => memchr(b'\n', &b[at..]).map_or(b.len(), |n| at + n + 1),
+        })
+        .collect();
+    if parts == 1 || memchr(b'"', b).is_none() {
+        return guesses.windows(2).map(|w| &body[w[0]..w[1].max(w[0])]).collect();
+    }
+    let ends = parallel::each((0..parts).collect(), |i| {
+        next_row(b, sep, guesses[i], guesses[i + 1])
+    });
+    let mut start = 0;
+    (0..parts)
+        .map(|i| {
+            let end = match start == guesses[i] {
+                true => ends[i],
+                false => next_row(b, sep, start, guesses[i + 1]),
+            };
+            let chunk = &body[start..end];
+            start = end;
+            chunk
+        })
+        .collect()
 }
 
 fn bad_row(line: usize, found: Option<usize>, width: usize) -> String {
@@ -398,7 +438,7 @@ impl Scan {
     /// `line` is where the text starts in the file.
     pub fn add(&mut self, text: &str, line: usize, layout: &Layout) -> Result<(), String> {
         let (width, sep) = (layout.width, layout.sep);
-        let parts = parallel::each(split(text), |chunk| -> Result<_, String> {
+        let parts = parallel::each(split(text, sep), |chunk| -> Result<_, String> {
             let mut seen: Vec<_> = self.first.iter().map(|base| (*base, 0)).collect();
             let mut rows = 0;
             each_cell(chunk, sep, width, |c, cell| {
@@ -452,7 +492,7 @@ pub fn read_known(
     bases: &[Base],
     needed: &[bool],
 ) -> Option<(Vec<Column>, usize)> {
-    let parts = parallel::each(split(text), |chunk| {
+    let parts = parallel::each(split(text, layout.sep), |chunk| {
         let mut ids = Reader::default();
         let mut columns: Vec<Vec<i64>> = vec![Vec::new(); layout.width];
         let (mut rows, mut fit) = (0, true);
@@ -487,7 +527,7 @@ pub fn parse(src: &str, sep: u8, types: &[Wanted]) -> Result<Table, String> {
     let first = layout.first_types(types);
     let (names, width, forms) = (layout.names, layout.width, layout.forms);
     let body = &src[start..];
-    let chunks = split(body);
+    let chunks = split(body, sep);
     let read = parallel::each(chunks.clone(), |chunk| -> Result<_, (usize, Option<usize>)> {
         let mut ids = Reader::default();
         let mut part: Vec<Part> = first
@@ -652,6 +692,33 @@ pub fn rows(table: &Table, path: &Path) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_are_split_where_they_end() {
+        // Quotes in all places, also at line ends where a core could begin.
+        let cells = ["1", "", "\"a\nb\"", "5\" pipe", "\"x\"\"\n\"", "\"\"", "\"q\"r", "\"\n\n,\"", "é"];
+        let mut n = 7u64;
+        for round in 0..30 {
+            let mut body = String::new();
+            let mut rows = 0;
+            while body.len() < 900_000 {
+                for c in 0..3 {
+                    n = n.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+                    let odds = if round % 3 == 0 { 2 } else { cells.len() as u64 };
+                    body += cells[((n >> 40) % odds) as usize];
+                    body.push(if c < 2 { ',' } else { '\n' });
+                }
+                rows += 1;
+            }
+            let chunks = split(&body, b',');
+            assert_eq!(chunks.concat(), body);
+            let mut found = 0;
+            for chunk in chunks {
+                each_cell(chunk, b',', 3, |c, _| found += (c == 0) as usize).unwrap();
+            }
+            assert_eq!(found, rows);
+        }
+    }
 
     #[test]
     fn short_floats_are_exact() {
