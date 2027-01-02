@@ -237,8 +237,8 @@ impl Describer<'_> {
     }
 
     fn aggregate(&mut self, agg: &AggCall) {
-        let AggCall { start: _, input, name, gives } = agg;
-        self.add(format_args!("{name} {input:?} {gives:?}"));
+        let AggCall { start: _, share, input, name, gives } = agg;
+        self.add(format_args!("{name} {share} {input:?} {gives:?}"));
     }
 
     /// `before` is the schema of the table that the step gets, and the result is the next one.

@@ -63,6 +63,7 @@ mod page;
 mod pages;
 pub mod parallel;
 mod parser;
+mod pattern;
 mod pivot;
 #[cfg(not(target_arch = "wasm32"))]
 mod postgres;

@@ -22,6 +22,10 @@ pub trait Aggregator: Default + Clone + Send + 'static {
     fn merge(&mut self, later: Self);
     /// Called after at least one `add`.
     fn finish(self) -> Self::Out;
+    /// For `quantile`, which also needs to know the share of the values that are below its result.
+    fn finish_at(self, _share: f64) -> Self::Out {
+        self.finish()
+    }
 }
 
 /// The sum of floats. Many are added in several sums at once, which takes much less time, and then
@@ -53,6 +57,17 @@ pub struct Aggregate {
     pub gives: &'static str,
     /// One entry for each input type that is supported.
     pub kinds: &'static [Kind],
+}
+
+impl Aggregate {
+    /// How it is called.
+    pub fn form(&self) -> String {
+        match self.name {
+            "count" => "count()".into(),
+            WITH_SHARE => "quantile(column, 0.9)".into(),
+            name => format!("{name}(column)"),
+        }
+    }
 }
 
 /// An aggregate at work, with a state for each group.
@@ -87,7 +102,11 @@ pub trait Running: Send {
 /// Makes the values of a range of rows, and passes them on in pieces.
 pub type Read<'a> = dyn Fn(Range<usize>, &mut dyn FnMut(&[i64])) + Sync + 'a;
 
-pub type Starter = fn() -> Box<dyn Running>;
+/// The argument is the second one of `quantile`, and means nothing to the others.
+pub type Starter = fn(f64) -> Box<dyn Running>;
+
+/// The aggregate that is called with a second argument.
+pub const WITH_SHARE: &str = "quantile";
 
 pub struct Kind {
     pub input: Ty,
@@ -97,7 +116,11 @@ pub struct Kind {
 
 /// Registers an aggregator for its input type.
 pub const fn kind<A: Aggregator>() -> Kind {
-    Kind { input: A::In::TY, output: A::Out::TY, start: || Box::new(States::<A>(Vec::new())) }
+    Kind {
+        input: A::In::TY,
+        output: A::Out::TY,
+        start: |share| Box::new(States::<A>(Vec::new(), share)),
+    }
 }
 
 /// A Rust type that can be read from and written to a column.
@@ -190,7 +213,7 @@ impl Raw for Option<f64> {
     }
 }
 
-struct States<A>(Vec<A>);
+struct States<A>(Vec<A>, f64);
 
 impl<A: Aggregator> Running for States<A> {
     fn add(&mut self, values: Values, groups: &[u32], n: usize) {
@@ -300,11 +323,13 @@ impl<A: Aggregator> Running for States<A> {
     }
 
     fn finish(self: Box<Self>) -> Vec<i64> {
-        self.0.into_iter().map(|s| s.finish().write()).collect()
+        let share = self.1;
+        self.0.into_iter().map(|s| s.finish_at(share).write()).collect()
     }
 }
 
 include!(concat!(env!("OUT_DIR"), "/aggregates.rs"));
+pub use quantile::between;
 
 pub fn all() -> impl Iterator<Item = &'static Aggregate> {
     ALL.iter().flat_map(|a| a.iter())

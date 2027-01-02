@@ -430,7 +430,7 @@ fn compute_made(
         total.0 += rows;
         total.1.iter_mut().zip(passed).for_each(|(a, b)| *a += b);
     };
-    let mut states = agg.input.map(|_| (agg.start)());
+    let mut states = agg.input.map(|_| (agg.start)(agg.share));
     match &mut states {
         Some(states) => {
             if !states.add_made(table.rows, &read) {
@@ -923,7 +923,7 @@ pub fn aggregate_column(
     }
     match agg.input {
         Some(i) => {
-            let mut states = (agg.start)();
+            let mut states = (agg.start)(agg.share);
             states.add(table.columns[i].values(), ids, n);
             states.finish()
         }

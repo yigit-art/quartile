@@ -1,0 +1,6 @@
+error: this pattern does not work: unclosed group
+ --> tests/errors/pattern.qtl:1:20
+  |
+1 | print(matches("a", "(a"))
+  |                    ^^^^
+  = help: signs such as `( [ { . * + ? ^ $ |` have a meaning in patterns; put `/` in front of one that is meant as it is, as in r"/$5"

@@ -159,9 +159,12 @@ A pipeline passes a table through steps. It gives a new table and never changes 
 | `join rates on country` | adds the columns of matching rows; rows without a match are left out |
 | `left_join rates on country` | keeps rows without a match; the new columns may be missing |
 | `expect price > 0, id is unique` | stops the script if the data is not like this; see [Rules for the data](#rules-for-the-data) |
+| `describe price, size` | the main numbers of each column; without names, of all columns |
 | `correlate price, size` | how strongly each pair of columns goes together, from -1 to 1 |
+| `covariance price, size` | how much each pair of columns varies together |
 | `regress price on size, rooms` | a linear model: what each column adds to the price |
 | `compare revenue by variant` | the mean of each group, and its difference from the first one |
+| `compare after to before`, `compare price to 20` | the mean difference from another column, or from a number |
 | `bars revenue by city` | a bar for each row, up to 40 |
 | `boxes price by city` | a box plot for each city, up to 40 |
 | `histogram price` | how many rows there are in each range of values |
@@ -535,7 +538,7 @@ If several pipelines need the same few columns, name that smaller table once, an
 
 ## Statistics
 
-`correlate`, `regress` and `compare` take columns of numbers and give a table, so you can go on with it:
+`describe`, `correlate`, `covariance`, `regress` and `compare` give a table, so you can go on with it:
 
 ```
 load "visits.csv"
@@ -554,7 +557,39 @@ A/B test of a rate: `mean` is the share that bought.
 - `compare` is Welch's t-test of each group against the first one in sorted order. It relies on averages, so be
   careful with fewer than about 30 rows in a group, or a rate close to 0 or 1. With many groups, some will
   look different by chance.
-- Missing values are not dropped silently: say `drop missing seconds` first.
+- `compare after to before` is the paired t-test, for two values of the same person or thing in each row, and `compare price to 20` is the t-test
+  against a fixed number. `low` and `high` are the ends of the interval for the difference.
+- `covariance` and `std` divide by one less than the number of rows.
+- `describe` also takes columns with gaps, and counts them in `missing`. `rows` are those with a value, and `q1` and `q3` the quarters. For texts
+  and dates only the counts make sense, so the rest is missing.
+- Elsewhere, missing values are not dropped silently: say `drop missing seconds` first.
+
+`quantile(price, 0.9)` is the price that 90% of the rows are below, in `group`, `summarize`, `compute`, `window` and `pivot`. Between two prices it
+is in proportion, as in pandas, NumPy and Excel's `PERCENTILE.INC`. The share is written out as a number from 0 to 1.
+
+The results are compared with those of pandas, SciPy and statsmodels in [`tests/programs/reference.qtl`](../tests/programs/reference.qtl).
+
+## Patterns in text
+
+A pattern, or regular expression, describes what a part of a text looks like:
+
+```
+load "orders.csv"
+    |> where matches(note, r"^order \d+")
+    |> derive number = extract(note, r"order (\d+)")
+    |> derive note = replace_matches(note, r"\s+", " ")
+    |> show
+```
+
+- `matches` says whether the pattern fits some part of the text. Put it between `^` and `$` if it has to fit all of it.
+- `extract` gives the first part that fits, or what is in the first brackets of the pattern if it has any. If nothing fits, the result is missing.
+- `replace_matches` replaces every part that fits. In the new text, `$1` is what the first brackets found, and `$0` is the whole part.
+- In `r"..."`, a backslash means itself, which patterns need often. It works for other texts, too, such as `r"C:\new"`.
+- `(?i)` at the start ignores the difference between capital and small letters. `\d`, `\w` and `\b` know the digits and letters of all languages.
+
+A pattern that does not work is an error before the script runs. The time that a pattern takes only grows with the length of the text, so none of them
+can hang a script. In return, a pattern cannot refer to an earlier part of its own match or look ahead. The syntax is that of Rust's
+[`regex`](https://docs.rs/regex/latest/regex/#syntax).
 
 ## A first look at a file
 

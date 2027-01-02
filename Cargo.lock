@@ -1309,6 +1309,7 @@ dependencies = [
  "hmac",
  "parquet",
  "postgres",
+ "regex",
  "rusqlite",
  "rust_xlsxwriter",
  "rustls",

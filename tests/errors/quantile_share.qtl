@@ -1,0 +1,1 @@
+load "../data/people.csv" |> summarize { high = quantile(age ?? 0, 90) } |> show

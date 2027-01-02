@@ -444,7 +444,10 @@ fn list() {
     say!("\nAggregates, for `group`, `summarize` and `compute`:\n");
     for a in aggregates::all() {
         let inputs: Vec<String> = a.kinds.iter().map(|k| k.input.to_string()).collect();
-        let takes = if a.name == "count" { String::new() } else { inputs.join(" or ") };
+        let mut takes = if a.name == "count" { String::new() } else { inputs.join(" or ") };
+        if a.name == aggregates::WITH_SHARE {
+            takes += ", 0.25";
+        }
         let example: Vec<String> = a.example.iter().map(|v| v.to_string()).collect();
         say!(
             "  {}({takes})\n      {} For {} it gives {}",

@@ -178,10 +178,7 @@ impl Session {
             return Some(text.clone());
         }
         let functions = functions::all().map(|f| (f.name, f.example.to_string(), f.about));
-        let aggregates = aggregates::all().map(|a| {
-            let takes = if a.name == "count" { "" } else { "column" };
-            (a.name, format!("{}({takes})", a.name), a.about)
-        });
+        let aggregates = aggregates::all().map(|a| (a.name, a.form(), a.about));
         let windows = window::WINDOWS.iter().map(|w| (w.name, w.form.to_string(), w.about));
         let steps =
             complete::STEPS.iter().map(|(name, form, about)| (*name, form.to_string(), *about));

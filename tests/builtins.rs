@@ -45,7 +45,11 @@ fn aggregate_examples() {
     for line in list.lines() {
         if let Some((_, rest)) = line.split_once(" For ") {
             let (values, gives) = rest.split_once(" it gives ").unwrap();
-            let column = if name == "count" { "" } else { "x" };
+            let column = match name.as_str() {
+                "count" => "",
+                "quantile" => "x, 0.25",
+                _ => "x",
+            };
             // A decimal point makes every example a float column.
             let values: Vec<String> = values.split(", ").map(|v| format!("{v}.0")).collect();
             let table = format!("table {{ x = [{}] }}", values.join(", "));

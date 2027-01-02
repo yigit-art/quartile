@@ -1,5 +1,7 @@
-//! The steps `correlate`, `regress` and `compare`. Each takes the columns it
-//! was given as floats and makes a new table.
+//! The steps `describe`, `correlate`, `covariance`, `regress` and `compare`. Each makes a new table
+//! of the columns that it was given.
+use crate::aggregates::between;
+use crate::keys;
 use crate::table::{Column, Table};
 use crate::text;
 use crate::types::*;
@@ -9,10 +11,18 @@ use std::sync::Arc;
 pub enum Stat {
     /// Every listed column against every other.
     Correlate,
+    /// The same with covariances.
+    Covariance,
+    /// A row with the main numbers for each column. These may have gaps.
+    Describe,
     /// The first column explained by the others with least squares.
     Regress,
     /// The mean of the first column in each group of the second.
     Compare,
+    /// The mean of a column against a number.
+    Against(f64),
+    /// The differences between two columns in the same rows.
+    Paired,
 }
 
 impl Stat {
@@ -20,7 +30,9 @@ impl Stat {
         match self {
             Stat::Correlate => "correlate",
             Stat::Regress => "regress",
-            Stat::Compare => "compare",
+            Stat::Covariance => "covariance",
+            Stat::Describe => "describe",
+            Stat::Compare | Stat::Against(_) | Stat::Paired => "compare",
         }
     }
 
@@ -30,7 +42,7 @@ impl Stat {
             |name: &str, ty| Field { name: name.into(), ty, seen: None, origin: None, made: 0 };
         let mut out = Vec::new();
         match self {
-            Stat::Correlate => {
+            Stat::Correlate | Stat::Covariance => {
                 out.push(field("column", STR));
                 out.extend(inputs.iter().map(|f| field(&f.name, FLOAT.maybe())));
             }
@@ -38,6 +50,18 @@ impl Stat {
                 out.push(field("term", STR));
                 let numbers = ["estimate", "std_error", "low", "high", "p_value", "r_squared"];
                 out.extend(numbers.map(|n| field(n, FLOAT)));
+            }
+            Stat::Describe => {
+                out.push(field("column", STR));
+                out.extend(["rows", "missing", "distinct"].map(|n| field(n, INT)));
+                let numbers = ["mean", "std", "min", "q1", "median", "q3", "max"];
+                out.extend(numbers.map(|n| field(n, FLOAT.maybe())));
+            }
+            Stat::Against(_) | Stat::Paired => {
+                let mean = Ty { unit: inputs[0].ty.unit, ..FLOAT };
+                out.push(field("rows", INT));
+                out.extend(["mean", "difference", "low", "high"].map(|n| field(n, mean)));
+                out.push(field("p_value", FLOAT));
             }
             Stat::Compare => {
                 out.push(field(&inputs[1].name, inputs[1].ty));
@@ -54,7 +78,14 @@ impl Stat {
 
     pub fn run(self, table: &Table, schema: Arc<Schema>) -> Result<Table, String> {
         let columns = match self {
-            Stat::Correlate => correlate(table),
+            Stat::Correlate => together(table, true),
+            Stat::Covariance => together(table, false),
+            Stat::Describe => describe(table),
+            Stat::Against(value) => one_mean(table, |_| value)?,
+            Stat::Paired => {
+                let other = floats(table, 1);
+                one_mean(table, |row| other[row])?
+            }
             Stat::Regress => regress(table)?,
             Stat::Compare => compare(table)?,
         };
@@ -93,7 +124,73 @@ fn is_constant(length: f64, mean: f64, n: usize) -> bool {
     length <= mean.abs() * (n as f64).sqrt() * 1e-14
 }
 
-fn correlate(table: &Table) -> Vec<Column> {
+/// The main numbers of each column. For texts and dates only the counts make sense.
+fn describe(table: &Table) -> Vec<Column> {
+    let mut counts = [Vec::new(), Vec::new(), Vec::new()];
+    let mut numbers: [Vec<f64>; 7] = Default::default();
+    for (field, c) in table.schema.iter().zip(&table.columns) {
+        let none = field.ty.base.missing();
+        let missing = c.iter().filter(|v| **v == none).count();
+        let (_, first) = keys::group_ids(std::slice::from_ref(c), table.rows);
+        counts[0].push((table.rows - missing) as i64);
+        counts[1].push(missing as i64);
+        counts[2].push((first.len() - (missing > 0) as usize) as i64);
+        let mut found = [f64::NAN; 7];
+        if missing < table.rows && matches!(field.ty.base, Base::Int | Base::Float | Base::Bool) {
+            let read = |v: &i64| match field.ty.base {
+                Base::Float => f64::from_bits(*v as u64),
+                _ => *v as f64,
+            };
+            let mut v: Vec<f64> = c.iter().filter(|v| **v != none).map(read).collect();
+            v.sort_unstable_by(f64::total_cmp);
+            let n = v.len();
+            let at = |share: f64| {
+                let at = (n - 1) as f64 * share;
+                let low = at as usize;
+                between(v[low], v[(low + 1).min(n - 1)], at.fract())
+            };
+            let (min, q1, median, q3, max) = (v[0], at(0.25), at(0.5), at(0.75), v[n - 1]);
+            let mean = center(&mut v);
+            let std = (n > 1).then(|| (dot(&v, &v) / (n - 1) as f64).sqrt());
+            found = [mean, std.unwrap_or(f64::NAN), min, q1, median, q3, max];
+        }
+        numbers.iter_mut().zip(found).for_each(|(all, v)| all.push(v));
+    }
+    let names = table.schema.iter().map(|f| text::intern(&f.name)).collect();
+    [names].into_iter().chain(counts.map(Column::from)).chain(numbers.map(column)).collect()
+}
+
+/// The t-test of whether the mean of a column differs from `other`, which can be another value in
+/// each row.
+fn one_mean(table: &Table, other: impl Fn(usize) -> f64) -> Result<Vec<Column>, String> {
+    let n = table.rows;
+    if n < 2 {
+        return Err(format!("needs at least 2 rows, but got {n}"));
+    }
+    let values = floats(table, 0);
+    let mut differences: Vec<f64> =
+        values.iter().enumerate().map(|(row, v)| v - other(row)).collect();
+    let mean = values.iter().sum::<f64>() / n as f64;
+    let difference = center(&mut differences);
+    let free = (n - 1) as f64;
+    let length = dot(&differences, &differences);
+    let error = match is_constant(length.sqrt(), difference, n) {
+        true => 0.0,
+        false => (length / free / n as f64).sqrt(),
+    };
+    let reach = if error == 0.0 { 0.0 } else { t_limit(free) * error };
+    let numbers = [
+        mean,
+        difference,
+        difference - reach,
+        difference + reach,
+        p_value(difference, error, free),
+    ];
+    Ok([vec![n as i64].into()].into_iter().chain(numbers.map(|v| column([v]))).collect())
+}
+
+/// Correlations, or covariances.
+fn together(table: &Table, is_scaled: bool) -> Vec<Column> {
     let count = table.columns.len();
     let mut lengths = Vec::new();
     let columns: Vec<Vec<f64>> = (0..count)
@@ -107,8 +204,14 @@ fn correlate(table: &Table) -> Vec<Column> {
         .collect();
     let mut out = vec![table.schema.iter().map(|f| text::intern(&f.name)).collect()];
     let mut all = vec![vec![0.0; count]; count];
+    let free = table.rows as f64 - 1.0;
     for a in 0..count {
         for b in 0..=a {
+            if !is_scaled {
+                let v = if free > 0.0 { dot(&columns[a], &columns[b]) / free } else { f64::NAN };
+                (all[a][b], all[b][a]) = (v, v);
+                continue;
+            }
             let r = dot(&columns[a], &columns[b]) / lengths[a] / lengths[b];
             let r = if a == b && !r.is_nan() { 1.0 } else { r.clamp(-1.0, 1.0) };
             (all[a][b], all[b][a]) = (r, r);

@@ -1,0 +1,20 @@
+# Regular expressions.
+let notes = table {
+    note = ["order 1204 of 31.12.2026", "no order", "ORDER 7", missing]
+    pattern = [r"\d+", "no", "x", "x"]
+}
+let there = notes |> drop missing note
+there
+    |> derive number = extract(note, r"(?i)order (\d+)"), has_date = matches(note, r"\d\d\.\d\d\.\d{4}$")
+    |> derive date = to_date(replace_matches(extract(note, r"\d\d\..*") ?? "", r"(\d+)\.(\d+)\.(\d+)", "$3-$2-$1"))
+    |> show
+# A pattern can be a column, too.
+there |> where matches(note, pattern) |> select note |> show
+print(extract("a", "(b)?a"), extract("İstanbul 34", r"\p{L}+"), matches("costs $5", r"\$5"), r"C:\new")
+
+# The main numbers of columns, also with gaps.
+let t = table { a = [1, 2, missing, 7], b = ["x", "x", "y", missing], on = [true, true, false, false] }
+t |> describe |> show
+t |> describe a |> show
+t |> drop missing a |> compare a to -1.5 |> show
+t |> drop missing a |> group on { half = quantile(a, 0.5), most = quantile(a, 0.9) } |> show

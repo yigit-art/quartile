@@ -122,6 +122,8 @@ pub struct Kernel {
 
 pub struct AggCall {
     pub start: Starter,
+    /// The second argument of `quantile`.
+    pub share: f64,
     pub input: Option<usize>,
     pub name: &'static str,
     pub gives: Base,

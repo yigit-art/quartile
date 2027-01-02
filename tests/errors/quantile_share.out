@@ -1,0 +1,6 @@
+error: the share is not between 0 and 1
+ --> tests/errors/quantile_share.qtl:1:68
+  |
+1 | load "../data/people.csv" |> summarize { high = quantile(age ?? 0, 90) } |> show
+  |                                                                    ^^
+  = help: write a number from 0 to 1, such as `quantile(price, 0.9)` for the value that 90% are below

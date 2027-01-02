@@ -72,7 +72,8 @@ cargo fmt && cargo clippy --all-targets
 | `explain.rs` | tells where a column comes from |
 | `chart.rs` | `bars`, `histogram` and `plot` |
 | `window.rs`, `pivot.rs` | `window`; `pivot` and `unpivot` |
-| `stats.rs` | `correlate`, `regress` and `compare` |
+| `stats.rs` | `describe`, `correlate`, `covariance`, `regress` and `compare`; `tests/reference.py` compares them with SciPy |
+| `pattern.rs` | regular expressions |
 | `complete.rs` | suggestions for editors |
 | `jupyter.rs`, `session.rs`, `cell.rs` | notebooks: the messages, what stays between cells, and a cell while it runs; `python tests/jupyter.py` checks them |
 | `page.rs`, `schema.rs` | `quartile report`; `quartile schema` and `--schema` |

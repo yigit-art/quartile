@@ -14,6 +14,7 @@ Short answers to questions that data languages answer differently, and the reaso
 | What about `sqrt(-1.0)`, or `inf - inf`? | There is no answer, so it is missing. | |
 | What about a division by zero? | The script stops, also for floats. | It is nearly always a mistake in the data. |
 | Is `7 / 2` a whole number? | No, `/` always gives a float: `3.5`. `//` rounds down: `-7 // 2` is `-4`. | |
+| What is the quantile between two values? | In proportion, so `quantile(x, 0.5)` of 1 and 2 is `1.5`. | It is what pandas, NumPy and Excel do, and `median` does the same. |
 | How does `round` treat a half? | It rounds away from zero: `round(2.5)` is `3`. | That is how people round. |
 | Is `007` a number? | No, it stays text, as the zeros would be lost. | Postal codes and product codes look like that. |
 | Can floats be a key in `group` or `join`? | No. | Two floats that look the same may not be. |

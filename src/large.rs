@@ -992,7 +992,7 @@ impl<'a> Groups<'a> {
             aggs,
             numbers: Numbers::default(),
             columns: vec![Vec::new(); keys],
-            states: aggs.iter().map(|a| a.input.map(|_| (a.start)())).collect(),
+            states: aggs.iter().map(|a| a.input.map(|_| (a.start)(a.share))).collect(),
             counts: vec![0; (keys == 0) as usize],
             rows: 0,
         }

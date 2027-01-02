@@ -129,6 +129,14 @@ pub fn lex(src: &str) -> Result<Vec<(Tok, Span)>> {
                     );
                 }
             }
+        } else if c == 'r' && bytes.get(i + 1) == Some(&b'"') {
+            // Backslashes mean themselves, as patterns need them.
+            let text = &src[i + 2..];
+            let Some(len) = text.find(['"', '\n']).filter(|n| text.as_bytes()[*n] == b'"') else {
+                return err(Span { start, end: i + 2 }, "this text is missing its closing quote");
+            };
+            i += len + 3;
+            Tok::Str(text[..len].into())
         } else if c == '"' {
             i += 1;
             let mut text = String::new();
@@ -162,7 +170,7 @@ pub fn lex(src: &str) -> Result<Vec<(Tok, Span)>> {
                                 return err_help(
                                     Span { start: i, end: i + 1 },
                                     "unknown escape",
-                                    "the escapes are \\n, \\t, \\\" and \\\\",
+                                    "the escapes are \\n, \\t, \\\" and \\\\; in r\"...\", backslashes mean themselves",
                                 );
                             }
                         });

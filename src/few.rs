@@ -43,14 +43,14 @@ pub fn group(
         codes.push((&narrow.codes, own, size));
         size = size.checked_mul(own).filter(|s| *s <= MOST.min(rows / 4))?;
     }
-    if aggs.iter().any(|a| a.input.is_some() && !(a.start)().for_few()) {
+    if aggs.iter().any(|a| a.input.is_some() && !(a.start)(a.share).for_few()) {
         return None;
     }
     let work = |range: Range<usize>| {
         let mut part = Part {
             first: Vec::new(),
             counts: Vec::new(),
-            states: aggs.iter().map(|a| a.input.map(|_| (a.start)())).collect(),
+            states: aggs.iter().map(|a| a.input.map(|_| (a.start)(a.share))).collect(),
         };
         let mut seen = vec![NONE; size];
         let mut room = [0u32; PIECE];

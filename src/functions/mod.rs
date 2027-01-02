@@ -82,6 +82,7 @@ signatures! {
     StrToInt: (a: &'static str = STR) -> i64 = INT;
     Str2ToStr: (a: &'static str = STR, b: &'static str = STR) -> String = STR;
     Str2ToBool: (a: &'static str = STR, b: &'static str = STR) -> bool = BOOL;
+    Str2ToMaybeStr: (a: &'static str = STR, b: &'static str = STR) -> Option<String> = Ty::new(Base::Str, true);
     Str3ToStr: (a: &'static str = STR, b: &'static str = STR, c: &'static str = STR) -> String = STR;
     StrIntToStr: (a: &'static str = STR, b: i64 = INT) -> String = STR;
     StrInt2ToStr: (a: &'static str = STR, b: i64 = INT, c: i64 = INT) -> String = STR;
@@ -213,6 +214,8 @@ pass!(Option<Time>, i64, |r| (r != MISSING).then_some(Time(r)), |v| v.map_or(MIS
 pass!(bool, i64, |r| r != 0, |v| v as i64);
 pass!(&'static str, i64, text::get, text::intern, true);
 pass!(String, i64, |r| text::get(r).into(), |v| text::intern(&v));
+pass!(Option<String>, i64, |r| (r != MISSING).then(|| text::get(r).into()), |v| v
+    .map_or(MISSING, |v| text::intern(&v)));
 pass!(Option<i64>, i64, |r| (r != MISSING).then_some(r), |v| v.unwrap_or(MISSING));
 pass!(Option<f64>, f64, |r| (!r.is_nan()).then_some(r), |v| v.unwrap_or(f64::NAN));
 

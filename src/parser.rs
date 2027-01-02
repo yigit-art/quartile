@@ -27,7 +27,9 @@ pub const STEPS: &[&str] = &[
     "sort",
     "distinct",
     "take",
+    "describe",
     "correlate",
+    "covariance",
     "regress",
     "compare",
     "bars",
@@ -77,11 +79,11 @@ fn aggregates_in(e: &Expr, found: &mut Vec<Agg>) {
     let mut e = e.clone();
     fn look(e: &mut Expr, found: &mut Vec<Agg>) {
         if let ExprKind::Call(func, args) = &e.kind
-            && args.len() < 2
+            && (args.len() < 2 || args.len() == 2 && func.text == aggregates::WITH_SHARE)
             && aggregates::all().any(|a| a.name == func.text)
         {
-            let (func, arg) = (func.clone(), args.first().cloned());
-            found.push(Agg { func, arg, rows: None, span: e.span });
+            let (func, arg, rows) = (func.clone(), args.first().cloned(), args.get(1).cloned());
+            found.push(Agg { func, arg, rows, span: e.span });
             return;
         }
         inner(e).into_iter().for_each(|e| look(e, found));
@@ -900,14 +902,41 @@ impl Parser {
             }
             "expect" => StepKind::Expect(self.list(Self::rule)?),
             "correlate" => StepKind::Stat(Stat::Correlate, self.names("a column name")?),
+            "covariance" => StepKind::Stat(Stat::Covariance, self.names("a column name")?),
+            "describe" => {
+                let all = matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Sym(_));
+                let names = if all { Vec::new() } else { self.names("a column name")? };
+                StepKind::Stat(Stat::Describe, names)
+            }
             "regress" | "compare" => {
                 let (stat, link) = match verb.as_str() {
                     "regress" => (Stat::Regress, "on"),
                     _ => (Stat::Compare, "by"),
                 };
                 let mut names = vec![self.name("a column name")?];
-                if !self.word(link) {
-                    return self.expected(&format!("`{link}`"));
+                let mut stat = stat;
+                if stat == Stat::Compare && self.word("to") {
+                    let minus = self.sym("-");
+                    stat = match *self.peek() {
+                        Tok::Int(v) => Stat::Against(v as f64),
+                        Tok::Float(v) => Stat::Against(v),
+                        _ if minus => return self.expected("a number"),
+                        _ => Stat::Paired,
+                    };
+                    if let Stat::Against(v) = &mut stat {
+                        self.pos += 1;
+                        *v = if minus { -*v } else { *v };
+                        steps.push(Step {
+                            kind: StepKind::Stat(stat, names),
+                            span: start.to(self.prev_span()),
+                        });
+                        return Ok(());
+                    }
+                } else if !self.word(link) {
+                    return self.expected(match stat {
+                        Stat::Compare => "`by` and a group, or `to` and a number or another column",
+                        _ => "`on`",
+                    });
                 }
                 match stat {
                     Stat::Regress => names.extend(self.names("a column name")?),

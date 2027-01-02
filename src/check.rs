@@ -16,6 +16,7 @@ use crate::json::quote;
 use crate::kept::{self, Key};
 use crate::large;
 use crate::lexer::{Tok, lex};
+use crate::pattern;
 use crate::schema::{self, Described, Load};
 use crate::stats::Stat;
 use crate::table;
@@ -1682,11 +1683,7 @@ impl Checker<'_> {
     }
 
     fn aggregate_offers(&self) -> Vec<Offer> {
-        let form = |name: &str| match name {
-            "count" => "count()".to_string(),
-            _ => format!("{name}(column)"),
-        };
-        aggregates::all().map(|a| Offer::new("function", a.name, &form(a.name), a.about)).collect()
+        aggregates::all().map(|a| Offer::new("function", a.name, &a.form(), a.about)).collect()
     }
 
     fn name(&mut self, name: &str, span: Span) -> Result<TExpr> {
@@ -1903,6 +1900,16 @@ impl Checker<'_> {
                 format!("it is used as {}", forms.join(" or ")),
             );
         };
+        if pattern::USERS.contains(&f.name)
+            && let TKind::Const(text) = typed[1].kind
+            && let Some(why) = pattern::problem(text::get(text))
+        {
+            return err_help(
+                args[1].span,
+                format!("this pattern does not work: {why}"),
+                "signs such as `( [ { . * + ? ^ $ |` have a meaning in patterns; put `\\` in front of one that is meant as it is, as in r\"\\$5\"",
+            );
+        }
         let (params, ret) = f.code.signature();
         let unit = self.unit_of_call(f.name, &mut typed, args, span)?;
         let mut out = Vec::new();
@@ -2631,6 +2638,14 @@ impl Checker<'_> {
                     });
                 }
                 StepKind::Stat(stat, names) => {
+                    let all: Vec<Name> = match names.is_empty() {
+                        false => names.clone(),
+                        true => {
+                            let of = |c: &Col| Name { text: c.field.name.clone(), span: step.span };
+                            self.cols().iter().map(of).collect()
+                        }
+                    };
+                    let names = &all;
                     for n in names {
                         self.col(n)?;
                     }
@@ -2641,7 +2656,9 @@ impl Checker<'_> {
                         if kept.iter().any(|c| c.field.name == n.text) {
                             return err(n.span, format!("`{}` is listed twice", n.text));
                         }
-                        self.fits_stat(*stat, *stat == Stat::Compare && i == 1, n, &col.field)?;
+                        if *stat != Stat::Describe {
+                            self.fits_stat(*stat, *stat == Stat::Compare && i == 1, n, &col.field)?;
+                        }
                         kept.push(col);
                     }
                     let inputs: Schema = kept.iter().map(|c| c.field.clone()).collect();
@@ -2809,7 +2826,10 @@ impl Checker<'_> {
     ) -> Result<(AggCall, Ty)> {
         let name = &agg.func.text;
         self.offer(name, |c| c.aggregate_offers());
-        if let Some(rows) = &agg.rows {
+        let has_share = name == aggregates::WITH_SHARE;
+        if let Some(rows) =
+            agg.rows.as_ref().filter(|_| !has_share && hints::aggregate(name).is_none())
+        {
             let message = format!("`{name}` takes one column here");
             return match functions::all().any(|f| f.name == name) {
                 true => err_help(
@@ -2853,7 +2873,13 @@ impl Checker<'_> {
             let rows = self.rows.as_ref().unwrap().cols.iter().map(|c| c.field.made);
             self.used.rows.extend(rows);
             return Ok((
-                AggCall { start: k.start, input: None, name: a.name, gives: k.output.base },
+                AggCall {
+                    start: k.start,
+                    share: 0.0,
+                    input: None,
+                    name: a.name,
+                    gives: k.output.base,
+                },
                 k.output,
             ));
         };
@@ -2864,6 +2890,7 @@ impl Checker<'_> {
                 "write `count()`; to leave rows out, add a `where` step first",
             );
         }
+        let share = if has_share { self.share(agg)? } else { 0.0 };
         let e = self.row_expr(agg.span, |c| c.expr(arg, true))?;
         let Type::Value(ty) = e.ty else { return err(arg.span, "this does not give a value") };
         if ty.maybe {
@@ -2888,9 +2915,35 @@ impl Checker<'_> {
         let input = input_of(e, kind.input, kernel, kept);
         let output = Ty { unit, ..kind.output };
         Ok((
-            AggCall { start: kind.start, input: Some(input), name: a.name, gives: output.base },
+            AggCall {
+                start: kind.start,
+                share,
+                input: Some(input),
+                name: a.name,
+                gives: output.base,
+            },
             output,
         ))
+    }
+
+    /// The second argument of `quantile`.
+    fn share(&mut self, agg: &Agg) -> Result<f64> {
+        let help = "write a number from 0 to 1, such as `quantile(price, 0.9)` for the value that 90% are below";
+        let Some(e) = &agg.rows else {
+            return err_help(agg.span, "`quantile` needs a column and a share", help);
+        };
+        let given = self.outside(e)?;
+        let share = match (given.kind, given.ty) {
+            (TKind::Const(n), Type::Value(ty)) if ty.base == Base::Float => {
+                f64::from_bits(n as u64)
+            }
+            (TKind::Const(n), Type::Value(ty)) if ty.base == Base::Int => n as f64,
+            _ => return err_help(e.span, "the share has to be written out as a number", help),
+        };
+        match (0.0..=1.0).contains(&share) {
+            true => Ok(share),
+            false => err_help(e.span, "the share is not between 0 and 1", help),
+        }
     }
 
     /// A call in `window`.

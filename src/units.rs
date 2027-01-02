@@ -241,7 +241,9 @@ pub fn of_function(name: &str) -> Effect {
 /// The unit that an aggregate gives for values in `u`. `None` if it is not known.
 pub fn of_aggregate(name: &str, u: Unit) -> Option<Unit> {
     match name {
-        "first" | "last" | "max" | "mean" | "median" | "min" | "std" | "sum" => Some(u),
+        "first" | "last" | "max" | "mean" | "median" | "min" | "quantile" | "std" | "sum" => {
+            Some(u)
+        }
         "count" | "distinct" => Some(Unit::NONE),
         "variance" => times(u, u, 1),
         _ => None,

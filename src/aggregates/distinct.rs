@@ -14,7 +14,7 @@ pub const AGGREGATES: &[Aggregate] = &[Aggregate {
 }];
 
 const fn kind<T: Raw>() -> Kind {
-    Kind { input: T::TY, output: INT, start: || Box::new(Distinct::<T> { pairs: Vec::new(), sorted_out: 0, n: 0, of: PhantomData }) }
+    Kind { input: T::TY, output: INT, start: |_| Box::new(Distinct::<T> { pairs: Vec::new(), sorted_out: 0, n: 0, of: PhantomData }) }
 }
 
 /// The different pairs of a group and a value. Looking at pairs of all groups

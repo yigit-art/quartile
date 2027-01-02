@@ -82,7 +82,11 @@ const STEPS: Hints = &[
         &["assert", "check", "validate", "verify", "ensure", "require", "constraint"],
         "use `expect`, such as `|> expect price > 0, order is unique`",
     ),
-    (&["describe", "info"], "`quartile inspect file.csv` describes a whole file"),
+    (
+        &["info", "summary"],
+        "use `describe`, or `quartile inspect file.csv` for what looks wrong in a file",
+    ),
+    (&["cov"], "use `covariance`, such as `|> covariance price, size`"),
 ];
 
 const WINDOWS: Hints = &[
@@ -118,6 +122,11 @@ const AGGREGATES: Hints = &[
     (&["nunique", "n_unique", "n_distinct", "count_distinct", "unique"], "use `distinct`"),
     (&["stddev", "stdev", "sd"], "use `std`"),
     (&["total"], "use `sum`"),
+    (
+        &["percentile", "percentile_cont", "quantile_cont"],
+        "use `quantile`, such as `quantile(price, 0.9)`",
+    ),
+    (&["cov", "covar", "covar_samp"], "use the step `|> covariance price, size`"),
     (&["corr", "cor", "correlation"], "use the step `|> correlate price, size`"),
 ];
 

@@ -43,6 +43,7 @@ orders.describe()
 
 ```quartile
 orders |> take 3 |> show
+orders |> describe |> show
 ```
 
 `quartile inspect orders.csv` describes a whole file, and lists what looks wrong in it.
