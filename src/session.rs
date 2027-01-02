@@ -233,6 +233,8 @@ fn run(
     let (kept, tests) = (module.kept.clone(), module.tests.len());
     let code = codegen::compile(&module, true);
     let mut engine = Engine {
+        later: Vec::new(),
+        ready: Default::default(),
         plans: Arc::new(module.plans),
         kernels: Some(code.kernels.clone()),
         funcs: Arc::new(module.funcs),

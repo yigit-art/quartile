@@ -87,7 +87,7 @@ pub fn chart(chart: Chart, table: &Table, line: usize) {
 /// Ends the cell. Compiled code is between this function and the start of the
 /// thread, and nothing can unwind through that, so the thread stays as it is.
 pub fn fail(message: &str) -> ! {
-    crate::files::remove_unfinished();
+    drop(crate::files::remove_unfinished());
     // Once the event is sent, the next cell can start, and that one must not lose its channel.
     let own = TO.lock().unwrap().take_if(|(id, _)| *id == OF.get());
     if let Some((_, to)) = own {

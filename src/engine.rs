@@ -1,5 +1,7 @@
 //! Runs the steps of a pipeline. Row-by-row work happens in compiled kernels;
 //! this file splits it between cores and does the whole-table steps.
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ahead::Later;
 use crate::ast::JoinKind;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::cell;
@@ -18,6 +20,8 @@ use crate::sort;
 use crate::table::{Column, Table};
 use crate::types::*;
 use crate::window;
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
@@ -35,6 +39,11 @@ pub struct Engine {
     pub tables: Vec<Arc<Table>>,
     pub trace: bool,
     pub failed_assert: Option<usize>,
+    /// The pipelines that run once, in order, and the results of those that read along with others.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub later: Vec<Later>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub ready: HashMap<usize, large::Start>,
     /// What a cell of a notebook hands on.
     pub kept: Vec<i64>,
 }
@@ -80,7 +89,8 @@ impl Engine {
         let mut table = self.tables[source].clone();
         let plans = Arc::clone(&self.plans);
         let plan_ref = &plans[plan];
-        let mut kernels = self.kernels.iter().flat_map(|k| &k[plan]);
+        let compiled = self.kernels.as_ref().map(|k| k[plan].clone());
+        let mut kernels = compiled.iter().flatten();
         let capture = |i: usize| unsafe { *captures.add(i) };
         if self.trace {
             host::note(&format!(
@@ -93,7 +103,8 @@ impl Engine {
         // Sorting can leave a large table again.
         while table.large.is_some() && (done == 0 || done < plan_ref.steps.len()) {
             let clock = Clock::start();
-            let start = self.start_large(plan, plan_ref, done, &table, captures);
+            let mut start = self.start_large(plan, plan_ref, done, &table, captures);
+            start.publish();
             if self.trace {
                 self.explain(&start.notes, &clock);
             }

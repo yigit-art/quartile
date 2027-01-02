@@ -258,21 +258,35 @@ pub fn write(table: &Table, path: &Path) -> Result<(), String> {
 /// The files that are being written in batches.
 static UNFINISHED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-/// From now on, an error removes this file.
-pub fn is_unfinished(path: &Path) {
-    UNFINISHED.lock().unwrap().push(path.to_path_buf());
+/// Starts a file. From then on, an error removes it, also one that another thread finds just now.
+pub fn start<T, E>(path: &Path, start: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    let mut all = UNFINISHED.lock().unwrap();
+    let started = start()?;
+    all.push(path.to_path_buf());
+    Ok(started)
 }
 
 pub fn is_finished(path: &Path) {
     UNFINISHED.lock().unwrap().retain(|p| p != path);
 }
 
-/// Removes what an error leaves behind.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn remove_unfinished() {
-    for path in UNFINISHED.lock().unwrap().drain(..) {
+pub fn remove_if_unfinished(path: &Path) {
+    let mut all = UNFINISHED.lock().unwrap();
+    if let Some(i) = all.iter().position(|p| p == path) {
+        all.remove(i);
         let _ = std::fs::remove_file(path);
     }
+}
+
+/// Removes what an error leaves behind. No other file can be started as long as the result is kept.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn remove_unfinished() -> impl Sized {
+    let mut all = UNFINISHED.lock().unwrap();
+    for path in all.drain(..) {
+        let _ = std::fs::remove_file(path);
+    }
+    all
 }
 
 /// Starts a file that gets its real name when it is complete.

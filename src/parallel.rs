@@ -86,7 +86,7 @@ pub fn each<I: Send, T: Send>(items: Vec<I>, f: impl Fn(I) -> T + Sync) -> Vec<T
     let mut items = items.into_iter();
     let Some(first) = items.next() else { return Vec::new() };
     #[cfg(not(target_arch = "wasm32"))]
-    let of = crate::cell::current();
+    let of = (crate::cell::current(), crate::ahead::current());
     let f = &f;
     std::thread::scope(|scope| {
         let work = |i: I| {
@@ -95,7 +95,10 @@ pub fn each<I: Send, T: Send>(items: Vec<I>, f: impl Fn(I) -> T + Sync) -> Vec<T
             let thread = thread.stack_size(STACK);
             let work = move || {
                 #[cfg(not(target_arch = "wasm32"))]
-                crate::cell::enter(of);
+                {
+                    crate::cell::enter(of.0);
+                    crate::ahead::enter(of.1);
+                }
                 f(i)
             };
             thread.spawn_scoped(scope, work).expect("a thread")

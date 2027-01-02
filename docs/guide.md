@@ -508,8 +508,9 @@ To check a script where the database cannot be reached, for example in CI, use a
 
 There is nothing to switch on. A CSV, TSV or Parquet file of 1 GB or more, unless it is compressed with gzip, is not kept in memory. The same goes for many files that have
 this size together. Checking the script reads it
-once for its columns, and every pipeline that starts from it reads it again, in batches, taking only the
-columns it uses. A Parquet file is read one row group at a time; it is packed so well that it can
+once for its columns, and a pipeline that starts from it reads it again, in batches, taking only the
+columns it uses. Later pipelines on the same file, outside of `if` and loops, read along with the first one if they end in `group`, `summarize`,
+`compute`, `show` or `save`, so ten results can take about as long as one. A Parquet file is read one row group at a time; it is packed so well that it can
 count as large long before 1 GB. `where`, `derive`, `join`, `group`, `summarize`, `compute`, `take`, and a final `show` or `save` need no more
 memory for a longer file. The other steps, such as `window` and `pivot`, and the aggregates `median` and `distinct`, keep the rows and columns that reach them, so put `where`
 and `select` first. So does a step of your own that is not the first one in the pipeline. A large table on the right side of a `join` is read into memory as a whole.

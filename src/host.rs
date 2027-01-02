@@ -47,10 +47,11 @@ mod inner {
 
     /// Ends the program because of an error in the data or the script.
     pub fn stop(message: &str) -> ! {
-        crate::files::remove_unfinished();
+        crate::ahead::postpone_error();
         if cell::is_on() {
             cell::fail(message);
         }
+        let _no_more = crate::files::remove_unfinished();
         // Several threads can find errors at the same time, and the first one is enough.
         static ONLY_ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _first = ONLY_ONE.lock();

@@ -2,6 +2,8 @@
 
 pub mod aggregates;
 #[cfg(not(target_arch = "wasm32"))]
+mod ahead;
+#[cfg(not(target_arch = "wasm32"))]
 mod anywhere;
 mod ast;
 #[cfg(not(target_arch = "wasm32"))]
@@ -393,7 +395,14 @@ pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
     #[cfg(target_arch = "wasm32")]
     let kernels = None;
 
+    // Tests can run in any order.
+    #[cfg(not(target_arch = "wasm32"))]
+    let later = if options.mode == Mode::Run { ahead::find(&module) } else { Vec::new() };
     let mut engine = engine::Engine {
+        #[cfg(not(target_arch = "wasm32"))]
+        later,
+        #[cfg(not(target_arch = "wasm32"))]
+        ready: Default::default(),
         plans: Arc::new(module.plans),
         kernels,
         funcs: Arc::new(module.funcs),

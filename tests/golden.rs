@@ -1177,3 +1177,46 @@ sales
     let (out, ok) = quartile(&["explain", "e.qtl", "total", "--schema", "e.schema"]);
     assert!(ok && out.starts_with("total: float, let total on line 8\n"), "{out}");
 }
+
+/// Pipelines on the same large file read it together, and nobody can tell from the results.
+#[test]
+fn pipelines_read_a_file_together() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("together");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let rows: String = (0..500).map(|i| format!("{i},{},{}.5\n", i % 7, i % 90)).collect();
+    std::fs::write(dir.join("t.csv"), format!("n,k,x\n{rows}")).unwrap();
+    let batches = [("QUARTILE_BATCH", "300")];
+    let script = "
+        let t = load \"t.csv\"
+        let limit = 3
+        t |> group k { all = sum(x) } |> sort k |> show
+        print(t |> where k < limit |> compute mean(x))
+        t |> where n > 490 |> save \"some.csv\"
+        print(t |> compute max(n))";
+    let whole = run(&dir, script, &[], &[]);
+    assert!(whole.1, "{}", whole.0);
+    let some = std::fs::read(dir.join("some.csv")).unwrap();
+    for settings in [&batches[..], &[batches[0], INTERPRETED[0]]] {
+        std::fs::remove_file(dir.join("some.csv")).unwrap();
+        assert_eq!(run(&dir, script, settings, &[]), whole);
+        assert_eq!(std::fs::read(dir.join("some.csv")).unwrap(), some);
+    }
+    let (trace, _) = run(&dir, script, &batches, &["--trace"]);
+    assert!(trace.contains("also for 3 later pipelines"), "{trace}");
+    // An error waits for its turn, and what comes after it does not happen.
+    let script = "
+        let t = load \"t.csv\"
+        print(t |> compute sum(n))
+        print(t |> where k == 1 |> compute count())
+        t |> derive y = 1 // (n - 400) |> group k { all = sum(y) } |> show
+        t |> save \"never.csv\"";
+    let whole = run(&dir, script, &[], &[]);
+    assert!(!whole.1 && whole.0.contains("72") && whole.0.contains("by zero on line 5"));
+    for settings in [&batches[..], &[batches[0], INTERPRETED[0]]] {
+        assert_eq!(run(&dir, script, settings, &[]), whole);
+    }
+    let left = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name());
+    let left: Vec<_> = left.filter(|n| n.to_string_lossy().starts_with("never")).collect();
+    assert!(left.is_empty(), "{left:?}");
+}
