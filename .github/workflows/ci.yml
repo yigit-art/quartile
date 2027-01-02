@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main, next, fifteen]
+    branches: [main, next, sixteen]
   pull_request:
 
 permissions:
