@@ -349,8 +349,7 @@ fn compute_made(
             }
         }
         None => {
-            let parts = parallel::parts(table.rows);
-            parallel::map(table.rows, parts, |range| read(range, &mut |_| ()));
+            parallel::pieces(table.rows, |range| read(range, &mut |_| ()));
         }
     }
     let (rows, passed) = total.into_inner().unwrap();
@@ -413,10 +412,9 @@ pub fn run_kernel(
         written.iter().map(|w| Vec::with_capacity(if *w { table.rows } else { 0 })).collect();
     let outputs: Vec<*mut i64> = buffers.iter_mut().map(|b| b.as_mut_ptr()).collect();
     let shared = Shared((inputs, outputs, captures));
-    let parts = parallel::parts(table.rows);
     // Each part writes its rows from the start of its own range, so parts
     // never touch the same memory.
-    let done = parallel::map(table.rows, parts, |range| {
+    let done = parallel::pieces(table.rows, |range| {
         let (inputs, outputs, captures) = shared.get();
         let mut passed = vec![0i64; k.filters.len()];
         let start = range.start;
@@ -623,7 +621,7 @@ pub fn join(left: &Table, right: &Table, step: &PlanStep) -> (Table, Matches) {
         // Every left row gives exactly one row.
         (left.columns.clone(), first)
     } else {
-        let found = parallel::map(left.rows, parts, |range| {
+        let found = parallel::pieces(left.rows, |range| {
             let (mut l, mut r) = (Vec::with_capacity(range.len()), Vec::with_capacity(range.len()));
             for row in range {
                 let mut at = first[row];

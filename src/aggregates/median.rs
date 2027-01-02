@@ -14,6 +14,7 @@ struct Median(Vec<f64>);
 impl Aggregator for Median {
     type In = f64;
     type Out = f64;
+    const HOLDS: bool = true;
     fn add(&mut self, v: f64) {
         self.0.push(v);
     }

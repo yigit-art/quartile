@@ -10,6 +10,8 @@ use ::std::ops::Range;
 pub trait Aggregator: Default + Clone + Send + 'static {
     type In: Raw;
     type Out: Raw;
+    /// Whether a state holds all values of its group, so that `merge` is much work.
+    const HOLDS: bool = false;
     fn add(&mut self, value: Self::In);
     fn merge(&mut self, later: Self);
     /// Called after at least one `add`.
@@ -167,10 +169,10 @@ impl<A: Aggregator> Running for States<A> {
             }
         };
         let parts = parallel::parts(values.len());
-        if parts == 1 {
-            return work(&mut self.0, 0..values.len());
-        }
         if n > 20_000 {
+            if parts == 1 {
+                return work(&mut self.0, 0..values.len());
+            }
             // With many groups, a state per group per core costs too much. So
             // every core takes care of some groups, in all rows.
             let mut rest = &mut self.0[..];
@@ -190,11 +192,15 @@ impl<A: Aggregator> Running for States<A> {
             });
             return;
         }
-        let states = parallel::map(values.len(), parts, |range| {
+        let some = |range| {
             let mut states = vec![A::default(); n];
             work(&mut states, range);
             states
-        });
+        };
+        let states = match A::HOLDS {
+            true => parallel::map(values.len(), parts, some),
+            false => parallel::pieces(values.len(), some),
+        };
         for part in states {
             for (a, b) in self.0.iter_mut().zip(part) {
                 a.merge(b);
@@ -204,7 +210,7 @@ impl<A: Aggregator> Running for States<A> {
 
     fn add_made(&mut self, rows: usize, read: &Read) -> bool {
         self.0.resize(1, A::default());
-        let states = parallel::map(rows, parallel::parts(rows), |range| {
+        let states = parallel::pieces(rows, |range| {
             let mut state = A::default();
             read(range, &mut |values| {
                 let mut own = ::std::mem::take(&mut state);

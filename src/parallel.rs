@@ -1,6 +1,6 @@
 //! Splitting work on rows between cores.
 use std::ops::Range;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Below this many rows per core, starting a thread costs more than it saves.
@@ -32,6 +32,22 @@ pub fn map<T: Send>(rows: usize, parts: usize, f: impl Fn(Range<usize>) -> T + S
         return vec![f(0..rows)];
     }
     each((0..parts).map(|i| rows * i / parts..rows * (i + 1) / parts).collect(), f)
+}
+
+/// Like `map`, for work that takes longer for some rows than for others, such as a calculation that
+/// only some rows need. There are more ranges than cores, and cores that are done take the next one.
+/// The ranges do not depend on the number of cores, so the results are the same on every computer.
+pub fn pieces<T: Send>(rows: usize, f: impl Fn(Range<usize>) -> T + Sync) -> Vec<T> {
+    let count = (rows / MIN_ROWS).clamp(1, 64);
+    if count == 1 {
+        return vec![f(0..rows)];
+    }
+    let done: Vec<Mutex<Option<T>>> = (0..count).map(|_| Mutex::new(None)).collect();
+    queue(count, cores(), |i| {
+        let result = f(rows * i / count..rows * (i + 1) / count);
+        *done[i].lock().unwrap() = Some(result);
+    });
+    done.into_iter().map(|d| d.into_inner().unwrap().expect("a result")).collect()
 }
 
 /// Runs `f` on every item, each on its own thread if there are several, and returns the results in order.
@@ -78,7 +94,7 @@ pub fn queue(count: usize, parts: usize, f: impl Fn(usize) + Sync) {
 pub fn fill<T: Copy + Send>(rows: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let mut out = Buffer::new(rows);
     let cells = out.cells();
-    map(rows, parts(rows), |range| {
+    pieces(rows, |range| {
         // SAFETY: the ranges do not overlap, and cover all rows.
         range.for_each(|row| unsafe { cells.set(row, f(row)) })
     });
