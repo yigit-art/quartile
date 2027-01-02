@@ -2,7 +2,7 @@
   "name": "quartile",
   "displayName": "Quartile",
   "description": "Colors, error messages, column names from your data, and a run button for Quartile, a compiled language for data",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publisher": "quartile",
   "license": "MIT OR Apache-2.0",
   "repository": { "type": "git", "url": "https://github.com/yigit-art/quartile", "directory": "editors/vscode" },
