@@ -53,6 +53,14 @@ pub fn text(date: i64) -> String {
 /// The microseconds of a day.
 pub const DAY: i64 = 86_400_000_000;
 
+/// The first and the last value of dates or times.
+pub fn ends(base: crate::types::Base) -> (i64, i64) {
+    match base {
+        crate::types::Base::Time => (FIRST * DAY, (LAST + 1) * DAY - 1),
+        _ => (FIRST, LAST),
+    }
+}
+
 /// Whether a date with a time is in the years 1 to 9999.
 pub fn is_time(micros: i64) -> bool {
     (FIRST * DAY..(LAST + 1) * DAY).contains(&micros)

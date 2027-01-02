@@ -4,6 +4,7 @@ use crate::cell;
 use crate::date;
 use crate::engine::{KernelFn, is_written};
 use crate::ir::*;
+use crate::pairs::{self, Pair};
 use crate::runtime;
 use crate::types::*;
 use cranelift::codegen::Context;
@@ -273,8 +274,8 @@ struct Row {
     captures: Value,
 }
 
-struct Gen<'a, 'b> {
-    b: FunctionBuilder<'b>,
+pub struct Gen<'a, 'b> {
+    pub b: FunctionBuilder<'b>,
     module: &'a mut JITModule,
     /// All functions.
     ids: &'a [Callee],
@@ -295,9 +296,31 @@ fn fixed() -> MemFlagsData {
     MemFlagsData::trusted().with_readonly(true).with_can_move(true)
 }
 
+pub fn float_cc(op: Op) -> FloatCC {
+    match op {
+        Op::Eq => FloatCC::Equal,
+        Op::Ne => FloatCC::NotEqual,
+        Op::Lt => FloatCC::LessThan,
+        Op::Le => FloatCC::LessThanOrEqual,
+        Op::Gt => FloatCC::GreaterThan,
+        _ => FloatCC::GreaterThanOrEqual,
+    }
+}
+
+pub fn int_cc(op: Op) -> IntCC {
+    match op {
+        Op::Eq => IntCC::Equal,
+        Op::Ne => IntCC::NotEqual,
+        Op::Lt => IntCC::SignedLessThan,
+        Op::Le => IntCC::SignedLessThanOrEqual,
+        Op::Gt => IntCC::SignedGreaterThan,
+        _ => IntCC::SignedGreaterThanOrEqual,
+    }
+}
+
 /// Whether a result can be the lowest number of 64 bits, which stands for a missing value and so is
 /// out of range. `a` and `b` themselves are never that low.
-fn can_be_lowest(op: Op, a: &TExpr, b: &TExpr) -> bool {
+pub fn can_be_lowest(op: Op, a: &TExpr, b: &TExpr) -> bool {
     let known = |e: &TExpr| if let TKind::Const(v) = e.kind { Some(v) } else { None };
     let (x, y) = (known(a), known(b));
     match op {
@@ -520,7 +543,7 @@ impl Gen<'_, '_> {
         out
     }
 
-    fn ty_of(e: &TExpr) -> Ty {
+    pub fn ty_of(e: &TExpr) -> Ty {
         match e.ty {
             Kind::Value(t) => t,
             _ => INT,
@@ -604,10 +627,7 @@ impl Gen<'_, '_> {
             TKind::MoveDate(op, a, b) => {
                 let (x, y) = (self.value(a), self.value(b));
                 let v = self.int_op(*op, x, y, e.line);
-                let (first, last) = match Self::ty_of(e).base {
-                    Base::Time => (date::FIRST * date::DAY, (date::LAST + 1) * date::DAY - 1),
-                    _ => (date::FIRST, date::LAST),
-                };
+                let (first, last) = date::ends(ty.base);
                 let from_first = self.b.ins().iadd_imm_s(v, -first);
                 let length = last - first;
                 let bad = self.b.ins().icmp_imm_s(IntCC::UnsignedGreaterThan, from_first, length);
@@ -618,25 +638,9 @@ impl Gen<'_, '_> {
                 let base = Self::ty_of(a).base;
                 let (mut x, mut y) = (self.value(a), self.value(b));
                 if base == Base::Float {
-                    let cc = match op {
-                        Op::Eq => FloatCC::Equal,
-                        Op::Ne => FloatCC::NotEqual,
-                        Op::Lt => FloatCC::LessThan,
-                        Op::Le => FloatCC::LessThanOrEqual,
-                        Op::Gt => FloatCC::GreaterThan,
-                        _ => FloatCC::GreaterThanOrEqual,
-                    };
-                    let c = self.b.ins().fcmp(cc, x, y);
+                    let c = self.b.ins().fcmp(float_cc(*op), x, y);
                     return Some(self.wide(c));
                 }
-                let cc = match op {
-                    Op::Eq => IntCC::Equal,
-                    Op::Ne => IntCC::NotEqual,
-                    Op::Lt => IntCC::SignedLessThan,
-                    Op::Le => IntCC::SignedLessThanOrEqual,
-                    Op::Gt => IntCC::SignedGreaterThan,
-                    _ => IntCC::SignedGreaterThanOrEqual,
-                };
                 // Equal texts have equal numbers, but the order needs a look.
                 if base == Base::Str && !matches!(op, Op::Eq | Op::Ne) {
                     x = self.call_rust(
@@ -646,7 +650,7 @@ impl Gen<'_, '_> {
                     )?;
                     y = self.int(0);
                 }
-                let c = self.b.ins().icmp(cc, x, y);
+                let c = self.b.ins().icmp(int_cc(*op), x, y);
                 self.wide(c)
             }
             TKind::And(a, b) if is_simple(b) => {
@@ -889,7 +893,7 @@ impl Gen<'_, '_> {
         let [inputs, start, end, outputs, captures, passed] = self.params[..] else {
             unreachable!()
         };
-        let inputs = (0..k.inputs)
+        let inputs: Vec<Value> = (0..k.inputs)
             .map(|i| self.b.ins().load(types::I64, fixed(), inputs, (i * 8) as i32))
             .collect();
         let written: Vec<usize> =
@@ -912,14 +916,43 @@ impl Gen<'_, '_> {
                 v
             })
             .collect();
-        self.row = Some(Row { index, inputs, schema_derived: HashMap::new(), captures });
-
         let [head, body, next, done] = std::array::from_fn(|_| self.b.create_block());
-        self.b.ins().jump(head, &[]);
+        // Without pairs, the loop goes to the end. With them, it only does what they leave.
+        let mut until = end;
+        let mut after = done;
+        if pairs::works(k) {
+            let [pair, single, two, done_two] = std::array::from_fn(|_| self.b.create_block());
+            let limit = self.b.append_block_param(single, types::I64);
+            self.b.ins().jump(pair, &[]);
+            self.b.switch_to_block(pair);
+            let i = self.b.use_var(index);
+            let second = self.b.ins().iadd_imm_s(i, 1);
+            let both = self.b.ins().icmp(IntCC::SignedLessThan, second, end);
+            self.b.ins().brif(both, two, &[], single, &[end.into()]);
+            self.b.switch_to_block(two);
+            let p = Pair::new(i, inputs.clone(), captures);
+            let places: Vec<_> = written.iter().copied().zip(targets.iter().copied()).collect();
+            self.pair(k, p, &places, (count, &counters), (done_two, single));
+            self.b.switch_to_block(done_two);
+            let i = self.b.ins().iadd_imm_s(i, 2);
+            self.b.def_var(index, i);
+            self.b.ins().jump(pair, &[]);
+            self.b.switch_to_block(single);
+            until = self.b.ins().smin(limit, end);
+            after = self.b.create_block();
+            self.b.ins().jump(head, &[]);
+            self.b.switch_to_block(after);
+            let i = self.b.use_var(index);
+            let more = self.b.ins().icmp(IntCC::SignedLessThan, i, end);
+            self.b.ins().brif(more, pair, &[], done, &[]);
+        } else {
+            self.b.ins().jump(head, &[]);
+        }
+        self.row = Some(Row { index, inputs, schema_derived: HashMap::new(), captures });
         self.b.switch_to_block(head);
         let i = self.b.use_var(index);
-        let more = self.b.ins().icmp(IntCC::SignedLessThan, i, end);
-        self.b.ins().brif(more, body, &[], done, &[]);
+        let more = self.b.ins().icmp(IntCC::SignedLessThan, i, until);
+        self.b.ins().brif(more, body, &[], after, &[]);
         self.b.switch_to_block(body);
 
         let mut counter = counters.iter();

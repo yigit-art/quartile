@@ -42,6 +42,8 @@ mod json;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod jupyter;
 mod keys;
+#[cfg(not(target_arch = "wasm32"))]
+mod pairs;
 // The interpreter does not need everything the compiler does.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod ir;

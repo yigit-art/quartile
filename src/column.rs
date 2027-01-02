@@ -421,7 +421,7 @@ fn join_codes(parts: &[Column]) -> Option<Column> {
         Form::Whole { .. } => p.how.low,
         Form::Part { .. } => p.how.low * p.how.form.times(form),
     };
-    let low = with_values().map(|p| low_of(p)).min().unwrap_or(0);
+    let low = with_values().map(&low_of).min().unwrap_or(0);
     let unit = if let Form::Whole { unit } = form { unit } else { 1 };
     let high = |p: &Narrow| p.how.low.wrapping_sub(low) as u64;
     if let Form::Whole { .. } = form
