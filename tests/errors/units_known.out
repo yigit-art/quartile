@@ -1,0 +1,6 @@
+error: `km` is a unit of the language already
+ --> tests/errors/units_known.qtl:1:6
+  |
+1 | unit km = 5 m
+  |      ^^
+  = help: give yours another name; `quartile units` lists those that are there

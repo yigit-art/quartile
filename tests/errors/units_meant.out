@@ -1,0 +1,6 @@
+error: there is no unit `kilometres`
+ --> tests/errors/units_meant.qtl:1:12
+  |
+1 | print(5 as kilometres)
+  |            ^^^^^^^^^^
+  = help: it is written `km`

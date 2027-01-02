@@ -579,21 +579,27 @@ fn group(table: &Table, keys: usize, aggs: &[AggCall], schema: Arc<Schema>, line
 
 /// Also returns how many left rows had no match.
 pub fn join(left: &Table, right: &Table, step: &PlanStep) -> (Table, Matches) {
-    let PlanStep::Join { kind, left: on_left, right: on_right, take, schema, one, .. } = step
+    let PlanStep::Join { kind, left: on_left, right: on_right, take, schema, one, latest, .. } =
+        step
     else {
         unreachable!()
     };
-    let (kind, schema, on) = (*kind, schema.clone(), on_left);
+    let (kind, schema, on, step_right) = (*kind, schema.clone(), on_left, on_right);
     check_size(left.rows.max(right.rows));
     let key = |t: &'_ Table, on: &[usize]| -> Vec<Column> {
         on.iter().map(|c| t.columns[*c].clone()).collect()
     };
     let (on_left, on_right) = (key(left, on_left), key(right, on_right));
-    let (keys, exact) = keys::number(&[
-        (on_left.iter().collect(), left.rows),
-        (on_right.iter().collect(), right.rows),
-    ]);
-    let (first, next) = keys::matches(&keys[0], &keys[1], exact);
+    let (first, next) = if *latest {
+        let float = right.schema[*step_right.last().unwrap()].ty.base == Base::Float;
+        (keys::latest((&on_left, left.rows), (&on_right, right.rows), float), None)
+    } else {
+        let (keys, exact) = keys::number(&[
+            (on_left.iter().collect(), left.rows),
+            (on_right.iter().collect(), right.rows),
+        ]);
+        keys::matches(&keys[0], &keys[1], exact)
+    };
     let parts = parallel::parts(left.rows);
     let count = |range: Range<usize>| first[range].iter().filter(|r| **r == NONE).count();
     let unmatched = parallel::map(left.rows, parts, count).into_iter().sum();

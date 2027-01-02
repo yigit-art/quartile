@@ -33,7 +33,7 @@ impl Chart {
         if y.is_empty() {
             return Err("has no rows to draw".into());
         }
-        let name = |c: usize| table.schema[c].name.as_str();
+        let name = |c: usize| table.schema[c].title();
         let label =
             |raw: &i64| value_text(table.schema[1].ty.base, *raw).replace(['\n', '\r', '\t'], " ");
         Ok(match self {
@@ -56,14 +56,14 @@ impl Chart {
             Chart::Histogram => {
                 let bins = Bins::new(&y, table.schema[0].ty.base == Base::Int);
                 let title = format!("rows by {}", name(0));
-                if svg { bins.svg(&title, name(0)) } else { bars_text(&title, &bins.bars(), 0) }
+                if svg { bins.svg(&title, &name(0)) } else { bars_text(&title, &bins.bars(), 0) }
             }
             Chart::Plot => {
                 let x = numbers(table, 1);
                 let base = table.schema[1].ty.base;
                 let points = Points::new(x.into_iter().zip(y).collect(), base);
                 let title = format!("{} by {}", name(0), name(1));
-                if svg { points.svg(&title, name(1)) } else { points.text(&title) }
+                if svg { points.svg(&title, &name(1)) } else { points.text(&title) }
             }
         })
     }

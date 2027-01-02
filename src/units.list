@@ -1,0 +1,220 @@
+# The units that every script knows. To add one, add a line:
+#
+#     name = size ; its name in words, other ways people write it
+#
+# The size is a number and units from this file. A line without a size is a
+# unit that no other can be converted to until one is defined with it.
+# Leave out what has no fixed size, such as a month, and what starts at
+# another zero, such as degrees.
+
+# Length
+m ; metre, meter, meters, metres
+km = 1000 m ; kilometre, kilometer, kilometers, kilometres
+cm = 0.01 m ; centimetre, centimeter
+mm = 0.001 m ; millimetre, millimeter
+inch = 0.0254 m ; inch, inches, in
+foot = 0.3048 m ; foot, feet, ft
+yard = 0.9144 m ; yard, yards, yd
+mile = 1609.344 m ; mile, miles, mi
+
+# Area
+m2 = 1 m*m ; square metre, sqm
+km2 = 1000000 m*m ; square kilometre
+hectare = 10000 m*m ; hectare, ha
+acre = 4046.8564224 m*m ; acre, acres
+
+# Volume
+m3 = 1 m*m*m ; cubic metre
+L = 0.001 m*m*m ; litre, liter, liters, litres, l
+mL = 0.000001 m*m*m ; millilitre, milliliter, ml
+
+# Time
+second ; second, seconds, sec, s
+ms = 0.001 second ; millisecond, milliseconds
+minute = 60 second ; minute, minutes, min, mins
+hour = 3600 second ; hour, hours, h, hr, hrs
+day = 86400 second ; day of 24 hours, days
+week = 604800 second ; week, weeks
+
+# Mass
+g ; gram, grams
+mg = 0.001 g ; milligram
+kg = 1000 g ; kilogram, kilograms, kilo
+tonne = 1000000 g ; tonne of 1000 kg, tonnes, ton
+pound = 453.59237 g ; pound, pounds, lb, lbs
+ounce = 28.349523125 g ; ounce, ounces, oz
+
+# Energy and power
+J = 1 kg*m*m/second/second ; joule, joules
+kJ = 1000 J ; kilojoule
+kcal = 4184 J ; kilocalorie, calories
+Wh = 3600 J ; watt hour
+kWh = 3600000 J ; kilowatt hour
+MWh = 3600000000 J ; megawatt hour
+W = 1 J/second ; watt, watts
+kW = 1000 W ; kilowatt
+MW = 1000000 W ; megawatt
+
+# Data
+byte ; byte, bytes, B
+kB = 1000 byte ; kilobyte, KB
+MB = 1000000 byte ; megabyte
+GB = 1000000000 byte ; gigabyte
+TB = 1000000000000 byte ; terabyte
+KiB = 1024 byte ; kibibyte
+MiB = 1048576 byte ; mebibyte
+GiB = 1073741824 byte ; gibibyte
+
+# Money, by the codes of ISO 4217. Rates change, so none are here.
+AED
+AFN
+ALL
+AMD
+AOA
+ARS ; Argentine peso
+AUD ; Australian dollar
+AWG
+AZN
+BAM
+BBD
+BDT
+BGN
+BHD
+BIF
+BMD
+BND
+BOB
+BRL ; Brazilian real, real, reais
+BSD
+BTN
+BWP
+BYN
+BZD
+CAD ; Canadian dollar
+CDF
+CHF ; Swiss franc
+CLP
+CNY ; Chinese yuan, yuan, RMB
+COP
+CRC
+CUP
+CVE
+CZK
+DJF
+DKK ; Danish krone
+DOP
+DZD
+EGP
+ERN
+ETB
+EUR ; euro, euros
+FJD
+FKP
+GBP ; British pound, sterling
+GEL
+GHS
+GIP
+GMD
+GNF
+GTQ
+GYD
+HKD
+HNL
+HTG
+HUF
+IDR
+ILS
+INR ; Indian rupee, rupee, rupees
+IQD
+IRR
+ISK
+JMD
+JOD
+JPY ; Japanese yen, yen
+KES
+KGS
+KHR
+KMF
+KPW
+KRW ; South Korean won, won
+KWD
+KYD
+KZT
+LAK
+LBP
+LKR
+LRD
+LSL
+LYD
+MAD
+MDL
+MGA
+MKD
+MMK
+MNT
+MOP
+MRU
+MUR
+MVR
+MWK
+MXN ; Mexican peso
+MYR
+MZN
+NAD
+NGN
+NIO
+NOK ; Norwegian krone
+NPR
+NZD
+OMR
+PAB
+PEN
+PGK
+PHP
+PKR
+PLN ; Polish zloty, zloty
+PYG
+QAR
+RON
+RSD
+RUB
+RWF
+SAR
+SBD
+SCR
+SDG
+SEK ; Swedish krona
+SGD
+SHP
+SLE
+SOS
+SRD
+SSP
+STN
+SYP
+SZL
+THB
+TJS
+TMT
+TND
+TOP
+TRY ; Turkish lira, lira, TL
+TTD
+TWD
+TZS
+UAH
+UGX
+USD ; US dollar, dollar, dollars
+UYU
+UZS
+VES
+VND
+VUV
+WST
+XAF
+XCD
+XOF
+XPF
+YER
+ZAR
+ZMW

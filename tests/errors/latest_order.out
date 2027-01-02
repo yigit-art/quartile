@@ -1,0 +1,6 @@
+error: the `latest` key has to come last
+ --> tests/errors/latest_order.qtl:2:26
+  |
+2 | r |> join r on latest day, city |> show
+  |                          ^
+  = help: first the keys that are equal, such as `on currency, latest day`

@@ -89,7 +89,7 @@ pub fn table(columns: Vec<(String, Vec<Cell>)>, rows: usize) -> Table {
     for (name, cells) in columns {
         let base = common(&cells);
         let missing = cells.iter().filter(|c| matches!(c, Cell::Missing)).count();
-        let ty = Ty { base, maybe: missing > 0 };
+        let ty = Ty::new(base, missing > 0);
         schema.push(Field { name, ty, seen: Some((missing, rows)), origin: None });
         all.push(Arc::new(cells.iter().map(|c| c.raw(base)).collect()));
     }

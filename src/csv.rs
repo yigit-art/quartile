@@ -378,7 +378,7 @@ impl Scan {
     pub fn finish(self, layout: &Layout) -> (Schema, usize) {
         let field = |(name, (base, missing)): (&String, (Option<Base>, usize))| Field {
             name: name.clone(),
-            ty: Ty { base: base.unwrap_or(Base::Str), maybe: missing > 0 },
+            ty: Ty::new(base.unwrap_or(Base::Str), missing > 0),
             seen: Some((missing, self.rows)),
             origin: None,
         };
@@ -493,7 +493,7 @@ pub fn parse(src: &str, sep: u8, types: &[(String, Ty)]) -> Result<Table, String
         .zip(bases.iter().zip(missing))
         .map(|(name, (base, missing))| Field {
             name,
-            ty: Ty { base: *base, maybe: missing > 0 },
+            ty: Ty::new(*base, missing > 0),
             seen: Some((missing, rows)),
             origin: None,
         })

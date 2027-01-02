@@ -13,6 +13,7 @@ use crate::lexer::{Tok, lex};
 use crate::parser;
 use crate::table::{Table, value_text};
 use crate::types::*;
+use crate::units;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -68,6 +69,7 @@ pub const STEPS: &[(&str, &str, &str)] = &[
     ("select", "select a, b", "Keeps only these columns."),
     ("drop", "drop a", "Removes columns, or with `drop missing a` the rows without a value."),
     ("rename", "rename new = old", "Gives columns another name."),
+    ("units", "units price: USD", "Says what numbers are in, so that mistakes are found."),
     ("sort", "sort -price, city", "Sorts the rows; `-` is largest first."),
     (
         "distinct",
@@ -207,6 +209,20 @@ fn in_code(before: &str, dir: &Path, given: &[Given]) -> Offers {
         }
         return (all, Vec::new());
     }
+    // After `as`, and after a colon in `units`.
+    let step = toks.iter().rposition(|t| **t == Tok::Sym("|>")).map(|i| toks[i + 1]);
+    let in_units = matches!(step, Some(Tok::Ident(w)) if w == "units");
+    if matches!(last, Some(Tok::Ident(w)) if w == "as")
+        || in_units && matches!(last, Some(Tok::Sym(":")))
+    {
+        let own = toks.windows(2).filter_map(|w| match w {
+            [Tok::Ident(f), Tok::Ident(name)] if f == "unit" => Some(name),
+            _ => None,
+        });
+        let own = own.map(|name| Offer::new("unit", name, "a unit of this script", ""));
+        let known = units::known().iter().map(|u| Offer::new("unit", u.name, u.size, u.about));
+        return (own.chain(known).collect(), Vec::new());
+    }
     let mut open = Vec::new();
     for t in &toks {
         match t {
@@ -237,6 +253,7 @@ fn in_code(before: &str, dir: &Path, given: &[Given]) -> Offers {
         " on x",
         " to x, y",
         " = 1",
+        ": m",
         " .. 1 { }",
     ];
     for end in ENDS {
@@ -445,6 +462,11 @@ mod tests {
         assert!(city.contains(&"\\\"Oslo\\".into()), "{city:?}");
         let city = at("load \"people.csv\" |> pivot name by city in [\"Oslo\", \"");
         assert!(city.contains(&"\\\"London\\".into()), "{city:?}");
+        for units in ["unit egg\nlet x = 2 as ", "unit egg\nload \"people.csv\" |> units age: "] {
+            let found = at(units);
+            assert!(found[0] == "egg" && found.contains(&"km".into()), "{found:?}");
+        }
+        assert_eq!(at("load \"people.csv\" |> units ")[..2], ["name", "age"]);
         for nothing in ["# where ", "load \"people.csv\" |> take 1", "let x", "print(\"a", "", ")"]
         {
             let found = at(nothing);

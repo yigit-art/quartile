@@ -212,6 +212,75 @@ The script stops if a row finds several rows in `cities`, or, except with `left_
 
 `quartile functions` lists every built-in function, aggregate and window function with an example.
 
+### The latest value before
+
+Some tables only have a row when something changes, such as a price list or exchange rates. `latest` in front of the last key
+finds the row with the latest value that is not after the one on the left:
+
+```
+orders |> join rates on currency, latest day
+```
+
+An order of 9 January gets the rate of 5 January if there is none in between. The other keys have to be equal, and `latest`
+also works alone: `on latest day`. It takes a date, a datetime or a number. Every row gets at most one match; if the other
+table has that day twice, its last row counts. Neither table has to be sorted. An order before the first rate has no match: `join`
+leaves it out, and `left_join` keeps it without a rate. To see which day was found, copy it first, such as
+`let rates = rates |> derive since = day`, and then `derive age = day - since` shows how old the rate is.
+
+## Units
+
+A column of numbers does not say whether it holds liras or dollars. You can say it with `units`, and then the compiler
+follows it through the script:
+
+```
+load "trips.csv"
+    |> units price: TRY, distance: km, duration: hour
+    |> derive speed = distance / duration          # in km/hour
+    |> derive per_km = price / distance            # in TRY/km
+    |> where price > 100
+    |> show
+```
+
+`derive x = price + distance` is now an error, before anything runs:
+
+```
+error: this is in km, but the other side is in TRY
+```
+
+- Adding, subtracting and comparing need the same unit on both sides. Multiplying and dividing make a new one.
+- A number that is written out takes the unit of the other side, as in `price > 100`. A column or a variable without a unit
+  does not: say what it is in.
+- `distance as mile` converts. `tip as TRY` gives a unit to a number that has none. In `as`, a unit with more than one part
+  needs brackets: `speed as (m/second)`. `as` comes before `*` and `/`, so write `(a / b) as km`.
+- `distance / (1 as km)` is a plain number again, for functions such as `ln`. If everything cancels out, as in a mile divided by a
+  km, `as number` gives the ratio.
+- Aggregates know units too: `sum` and `mean` keep them, and `variance` squares them. So do windows, `compare` and charts, which write
+  the unit next to the name. In the results of `regress` and `correlate` every row can have another one, so they show plain numbers.
+
+Currencies have their usual codes, but no rates, because rates change. Use your own, and the units say whether you multiplied
+the right way around:
+
+```
+let rates = load "rates.csv" |> units rate: TRY/USD
+orders |> units amount: USD
+    |> join rates on currency, latest day
+    |> derive lira = amount * rate                 # in TRY
+    |> show
+```
+
+`quartile units` lists all units. Make your own at the start of a script or a file with functions, with or without a size:
+
+```
+unit bottle
+unit crate = 24 bottle
+
+fn empty(sold: float in crate) -> float in bottle { sold as bottle }
+```
+
+Files have no units, so `save` writes plain numbers. Units are checked while the script is compiled and cost nothing when it
+runs. Months, years and degrees are not in the list: the first two have no fixed length, and a temperature needs more than a
+factor. `unit celsius` gives you one that is never converted.
+
 ## Looking at other rows
 
 `window` adds columns whose values depend on other rows, such as a running total or the value of the day before. Rows

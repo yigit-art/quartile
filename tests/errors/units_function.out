@@ -1,0 +1,6 @@
+error: `ln` takes a plain number, but this is in TRY
+ --> tests/errors/units_function.qtl:2:20
+  |
+2 | t |> derive x = ln(price) |> show
+  |                    ^^^^^
+  = help: say how many TRY it is: `price / (1 as TRY)`

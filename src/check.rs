@@ -20,6 +20,7 @@ use crate::table::Table;
 use crate::text;
 use crate::typed::{self, Problem};
 use crate::types::*;
+use crate::units::{self, Change, Effect, Unit};
 use crate::window::{self, Fold, WindowCall};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -308,6 +309,71 @@ impl<'a> Checker<'a> {
         let values = std::mem::take(&mut c.values);
         let (kept, joins) = (std::mem::take(&mut c.kept), std::mem::take(&mut c.joins));
         Ok(Module { funcs, main, tests, plans, tables, loads, values, joins, kept })
+    }
+}
+
+fn unit_of(e: &TExpr) -> Unit {
+    if let Type::Value(ty) = e.ty { ty.unit } else { Unit::NONE }
+}
+
+/// Takes the unit off.
+fn bare(e: TExpr) -> (TExpr, Unit) {
+    let unit = unit_of(&e);
+    match e.ty {
+        Type::Value(ty) => (TExpr { ty: Type::Value(ty.plain()), ..e }, unit),
+        _ => (e, unit),
+    }
+}
+
+/// Whether this is a number that is written out, such as the `100` in `price > 100`. It has the
+/// unit of what it is used with.
+fn is_plain_number(e: &TExpr) -> bool {
+    unit_of(e) == Unit::NONE
+        && match &e.kind {
+            TKind::Const(_) => true,
+            TKind::Neg(a) | TKind::ToFloat(a) => is_plain_number(a),
+            TKind::Arith(_, a, b) => is_plain_number(a) && is_plain_number(b),
+            _ => false,
+        }
+}
+
+/// A unit the way it is written after `as`.
+fn in_brackets(unit: Unit) -> String {
+    let text = unit.to_string();
+    if text.contains(['*', '/']) { format!("({text})") } else { text }
+}
+
+fn money_help(text: &str, from: Unit, to: Unit) -> String {
+    let rate = units::times(to, from, -1).unwrap_or_default();
+    format!(
+        "rates change, so multiply by yours: `{} * (rate as {})`",
+        in_one(text),
+        in_brackets(rate)
+    )
+}
+
+/// An expression that `as` or `*` can follow.
+fn in_one(text: &str) -> String {
+    let inside = text.strip_prefix('(').and_then(|t| t.strip_suffix(')'));
+    let done = inside.is_some_and(|t| !t.contains(['(', ')']));
+    if text.contains(char::is_whitespace) && !done { format!("({text})") } else { text.into() }
+}
+
+/// How to make a plain number of `text`.
+fn plain_help(text: &str, unit: Unit) -> String {
+    let (text, unit) = (in_one(text), in_brackets(unit));
+    format!("say how many {unit} it is: `{text} / (1 as {unit})`")
+}
+
+/// How to get `text` from one unit to another.
+fn unit_help(text: &str, from: Unit, to: Unit) -> String {
+    let as_to = format!("`{} as {}`", in_one(text), in_brackets(to));
+    match (from, to) {
+        (Unit::NONE, _) => format!("if it is in {to}, write {as_to}"),
+        (_, Unit::NONE) => plain_help(text, from),
+        _ if units::change(from, to).is_some() => format!("convert it with {as_to}"),
+        _ if units::is_money(from) && units::is_money(to) => money_help(text, from, to),
+        _ => "only numbers that measure the same can be added or compared".into(),
     }
 }
 
@@ -759,11 +825,14 @@ impl Checker<'_> {
         if have.maybe && !want.maybe {
             return self.may_be_missing(&e, span);
         }
+        if have.unit != want.unit && !is_plain_number(&e) {
+            return self.wrong_unit(have, want, span, what);
+        }
         if have.base == want.base {
             return Ok(TExpr { ty: Type::Value(want), ..e });
         }
         if have.base == Base::Int && want.base == Base::Float {
-            let ty = Ty { maybe: have.maybe, ..FLOAT };
+            let ty = Ty { maybe: have.maybe, ..want };
             return Ok(value(ty, TKind::ToFloat(Box::new(e)), line));
         }
         if have.base == Base::Date && want.base == Base::Time {
@@ -775,6 +844,58 @@ impl Checker<'_> {
             return Ok(value(ty, kind, line));
         }
         err(span, format!("{what} must be {want}, but this is {have}"))
+    }
+
+    fn wrong_unit<T>(&self, have: Ty, want: Ty, span: Span, what: &str) -> Result<T> {
+        let text = &self.src[span.start..span.end];
+        let message = match (have.unit, want.unit) {
+            (Unit::NONE, to) => format!("{what} must be in {to}, but this has no unit"),
+            (from, Unit::NONE) => {
+                format!("{what} must be a plain number, but this is in {from}")
+            }
+            (from, to) => format!("{what} must be in {to}, but this is in {from}"),
+        };
+        err_help(span, message, unit_help(text, have.unit, want.unit))
+    }
+
+    /// `e` in another unit, for `as`.
+    fn convert(&self, e: TExpr, to: Unit, span: Span) -> Result<TExpr> {
+        let line = e.line;
+        let Type::Value(ty) = e.ty else { return err(span, "only a number can have a unit") };
+        if !matches!(ty.base, Base::Int | Base::Float) {
+            return err(span, format!("only a number can have a unit, but this is {ty}"));
+        }
+        let new = Ty { unit: to, ..ty };
+        // A plain number is only given its name.
+        if ty.unit == Unit::NONE {
+            return Ok(TExpr { ty: Type::Value(new), ..e });
+        }
+        let Some(change) = units::change(ty.unit, to) else {
+            let text = &self.src[span.start..span.end];
+            let (message, help) = match to {
+                Unit::NONE => (
+                    format!("this is in {}, which is more than a number", ty.unit),
+                    plain_help(text, ty.unit),
+                ),
+                _ => (
+                    format!("{} cannot become {to}", ty.unit),
+                    match units::is_money(ty.unit) && units::is_money(to) {
+                        true => money_help(text, ty.unit, to),
+                        false => "they measure different things".into(),
+                    },
+                ),
+            };
+            return err_help(span, message, help);
+        };
+        let (op, by) = match change {
+            Change::Same => return Ok(TExpr { ty: Type::Value(new), ..e }),
+            Change::Times(by) => (Op::Mul, by),
+            Change::Over(by) => (Op::Div, by),
+        };
+        let new = Ty { base: Base::Float, ..new };
+        let e = self.coerce(bare(e).0, new.plain(), span, "this")?;
+        let by = value(FLOAT, TKind::Const(by.to_bits() as i64), line);
+        Ok(value(new, TKind::Arith(op, Box::new(e), Box::new(by)), line))
     }
 
     fn may_be_missing<T>(&self, e: &TExpr, span: Span) -> Result<T> {
@@ -790,11 +911,11 @@ impl Checker<'_> {
         err_help(span, format!("`{text}` may be missing here"), help)
     }
 
-    fn number(&mut self, e: &Expr, what: &str) -> Result<(TExpr, Base)> {
+    fn number(&mut self, e: &Expr, what: &str) -> Result<(TExpr, Ty)> {
         let t = self.expr(e, true)?;
         match t.ty {
             Type::Value(ty) if ty.maybe => self.may_be_missing(&t, e.span),
-            Type::Value(ty) if matches!(ty.base, Base::Int | Base::Float) => Ok((t, ty.base)),
+            Type::Value(ty) if matches!(ty.base, Base::Int | Base::Float) => Ok((t, ty)),
             Type::Value(ty) => err(e.span, format!("{what} needs numbers, but this is {ty}")),
             _ => err(e.span, format!("{what} needs numbers")),
         }
@@ -812,8 +933,8 @@ impl Checker<'_> {
             ExprKind::Missing => TExpr { ty: Type::Missing, kind: TKind::Const(0), line },
             ExprKind::Name(name) => self.name(name, e.span)?,
             ExprKind::Neg(a) => {
-                let (a, base) = self.number(a, "`-`")?;
-                value(Ty { base, maybe: false }, TKind::Neg(Box::new(a)), line)
+                let (a, ty) = self.number(a, "`-`")?;
+                value(ty, TKind::Neg(Box::new(a)), line)
             }
             ExprKind::Not(a) => {
                 value(BOOL, TKind::Not(Box::new(self.want(a, BOOL, "`not`")?)), line)
@@ -833,6 +954,10 @@ impl Checker<'_> {
                     return err(a.span, "only a value can be missing");
                 }
                 value(BOOL, TKind::IsMissing(Box::new(t), *not), line)
+            }
+            ExprKind::As(a, unit) => {
+                let t = self.expr(a, true)?;
+                self.convert(t, *unit, a.span)?
             }
             ExprKind::Call(name, args) => self.call(name, args, e.span, line)?,
             ExprKind::If(cond, then, other) => {
@@ -1156,7 +1281,7 @@ impl Checker<'_> {
                 ty = Some(match ty {
                     None => t,
                     Some(o) => match o.base.common(t.base) {
-                        Some(base) => Ty { base, maybe: false },
+                        Some(base) => Ty::new(base, false),
                         None => {
                             let message = format!("`{}` holds {o}, but this is {t}", name.text);
                             return err(c.span, message);
@@ -1196,7 +1321,13 @@ impl Checker<'_> {
                 let Some(base) = x.base.common(y.base) else {
                     return err(sb, format!("this is {y}, but the other side is {x}"));
                 };
-                Ty { base, maybe: x.maybe || y.maybe }
+                let unit = match (x.unit, y.unit) {
+                    (u, v) if u == v => u,
+                    (_, v) if is_plain_number(&a) => v,
+                    (u, _) if is_plain_number(&b) => u,
+                    (u, v) => return self.units_differ(u, v, sa, sb),
+                };
+                Ty { base, maybe: x.maybe || y.maybe, unit }
             }
             (Type::Value(x), Type::Missing) | (Type::Missing, Type::Value(x)) => x.maybe(),
             (Type::Missing, Type::Missing) => {
@@ -1209,6 +1340,25 @@ impl Checker<'_> {
         let side = |e: &TExpr| Ty { maybe: !matches!(e.ty, Type::Value(t) if !t.maybe), ..ty };
         let (ta, tb) = (side(&a), side(&b));
         Ok((self.coerce(a, ta, sa, "this")?, self.coerce(b, tb, sb, "this")?, ty))
+    }
+
+    fn units_differ<T>(&self, u: Unit, v: Unit, sa: Span, sb: Span) -> Result<T> {
+        let text = |s: Span| &self.src[s.start..s.end];
+        // What has no unit yet, or else the second, is what changes.
+        let (message, help) = match (u, v) {
+            (Unit::NONE, v) => (
+                format!("this is in {v}, but the other side has no unit"),
+                unit_help(text(sa), u, v),
+            ),
+            (u, Unit::NONE) => (
+                format!("this has no unit, but the other side is in {u}"),
+                unit_help(text(sb), v, u),
+            ),
+            (u, v) => {
+                (format!("this is in {v}, but the other side is in {u}"), unit_help(text(sb), v, u))
+            }
+        };
+        err_help(sb, message, help)
     }
 
     fn bin(&mut self, op: Op, a: &Expr, b: &Expr, line: usize) -> Result<TExpr> {
@@ -1296,6 +1446,19 @@ impl Checker<'_> {
             );
         }
         let base = |t: &TExpr| if let Type::Value(t) = t.ty { Some(t.base) } else { None };
+        let right = match (base(&left), right.ty.clone()) {
+            (Some(Base::Date | Base::Time), Type::Value(ty)) if ty.unit != Unit::NONE => {
+                if Some(ty.unit) != units::find("day") {
+                    return err_help(
+                        b.span,
+                        format!("only days can be added to a date, but this is in {}", ty.unit),
+                        "use `add_hours`, `add_minutes` or `add_seconds` for less than a day",
+                    );
+                }
+                bare(right).0
+            }
+            _ => right,
+        };
         match (base(&left), base(&right)) {
             (Some(Base::Date), Some(Base::Int)) if matches!(op, Op::Add | Op::Sub) => {
                 let kind = TKind::MoveDate(op, Box::new(left), Box::new(right));
@@ -1345,7 +1508,19 @@ impl Checker<'_> {
             }
             _ => {}
         }
+        let (left, right, new) = match op {
+            Op::Mul | Op::Div | Op::IntDiv => {
+                let ((left, u), (right, v)) = (bare(left), bare(right));
+                let new = units::times(u, v, if op == Op::Mul { 1 } else { -1 });
+                let Some(new) = new else {
+                    return err(a.span.to(b.span), "the unit of this has too many parts");
+                };
+                (left, right, Some(new))
+            }
+            _ => (left, right, None),
+        };
         let (x, y, ty) = self.unify(left, right, a.span, b.span)?;
+        let ty = Ty { unit: new.unwrap_or(ty.unit), ..ty };
         let (x, y) = (Box::new(x), Box::new(y));
         if compare {
             if ty.base == Base::Bool && !matches!(op, Op::Eq | Op::Ne) {
@@ -1376,7 +1551,8 @@ impl Checker<'_> {
         }
         if op == Op::Div && ty.base == Base::Int {
             let f = |e: Box<TExpr>| Box::new(value(FLOAT, TKind::ToFloat(e), line));
-            return Ok(value(FLOAT, TKind::Arith(op, f(x), f(y)), line));
+            let ty = Ty { base: Base::Float, ..ty };
+            return Ok(value(ty, TKind::Arith(op, f(x), f(y)), line));
         }
         Ok(value(ty, TKind::Arith(op, x, y), line))
     }
@@ -1651,11 +1827,68 @@ impl Checker<'_> {
             );
         };
         let (params, ret) = f.code.signature();
+        let unit = self.unit_of_call(f.name, &mut typed, args, span)?;
         let mut out = Vec::new();
         for ((t, a), p) in typed.into_iter().zip(args).zip(params) {
             out.push(self.coerce(t, *p, a.span, "this argument")?);
         }
+        let ret = Ty { unit, ..ret };
         Ok(value(ret, TKind::Builtin(f, out), line))
+    }
+
+    /// The unit that a built-in function gives. Takes the units off the arguments that may have them.
+    fn unit_of_call(
+        &self,
+        name: &str,
+        given: &mut [TExpr],
+        args: &[Expr],
+        span: Span,
+    ) -> Result<Unit> {
+        let first = given.iter().map(unit_of).find(|u| *u != Unit::NONE);
+        let Some(mut unit) = first else { return Ok(Unit::NONE) };
+        let effect = units::of_function(name);
+        if effect == Effect::Plain {
+            let at = given.iter().position(|t| unit_of(t) == unit).unwrap();
+            let text = &self.src[args[at].span.start..args[at].span.end];
+            return err_help(
+                args[at].span,
+                format!("`{name}` takes a plain number, but this is in {unit}"),
+                plain_help(text, unit),
+            );
+        }
+        if effect == Effect::Keeps {
+            // All of them are compared, so they need the same one.
+            for i in 1..given.len() {
+                let (a, b) = (given[0].clone(), given[i].clone());
+                unit = self.unify(a, b, args[0].span, args[i].span)?.2.unit;
+            }
+            given.iter_mut().for_each(|t| *t = bare(t.clone()).0);
+            return Ok(unit);
+        }
+        unit = unit_of(&given[0]);
+        given[0] = bare(given[0].clone()).0;
+        match effect {
+            Effect::Drops => Ok(Unit::NONE),
+            Effect::Root => units::root(unit)
+                .map_or_else(|| err(span, format!("the square root of {unit} is not a unit")), Ok),
+            Effect::Power if unit != Unit::NONE => {
+                let n = match &args[1].kind {
+                    ExprKind::Int(n) => Some(*n as f64),
+                    ExprKind::Float(n) => Some(*n),
+                    _ => None,
+                };
+                let n = n.filter(|n| n.fract() == 0.0 && n.abs() < 100.0).map(|n| n as i32);
+                match n.and_then(|n| units::times(Unit::NONE, unit, n)) {
+                    Some(unit) => Ok(unit),
+                    None => err_help(
+                        args[1].span,
+                        format!("with a number in {unit}, this has to be a whole number"),
+                        "write it out, such as `2.0`, so that the unit of the result is known",
+                    ),
+                }
+            }
+            _ => Ok(unit),
+        }
     }
 
     // Pipelines.
@@ -1824,6 +2057,36 @@ impl Checker<'_> {
                     }
                     kernel.changed = true;
                 }
+                StepKind::Units(given) => {
+                    for (name, unit) in given {
+                        let i = self.col(name)?;
+                        let ty = self.cols()[i].field.ty;
+                        let n = &name.text;
+                        if !matches!(ty.base, Base::Int | Base::Float) {
+                            return err(
+                                name.span,
+                                format!("only a number can have a unit, but `{n}` is {ty}"),
+                            );
+                        }
+                        if ty.unit != Unit::NONE && ty.unit != *unit {
+                            return err_help(
+                                name.span,
+                                format!("`{n}` is in {} already", ty.unit),
+                                match units::change(ty.unit, *unit) {
+                                    Some(_) => format!(
+                                        "convert it with `|> derive {n} = {n} as {}`",
+                                        in_brackets(*unit)
+                                    ),
+                                    None => {
+                                        "`units` only says what the numbers of a file are".into()
+                                    }
+                                },
+                            );
+                        }
+                        self.cols()[i].field.ty.unit = *unit;
+                    }
+                    kernel.changed = true;
+                }
                 StepKind::Sort(keys) => {
                     let mut by = Vec::new();
                     for (n, descending) in keys {
@@ -1971,6 +2234,16 @@ impl Checker<'_> {
                         let this = col.field.ty;
                         ty = Some(match ty {
                             None => this,
+                            Some(ty) if ty.unit != this.unit => {
+                                return err_help(
+                                    n.span,
+                                    format!(
+                                        "`{}` is {this}, but `{}` is {ty}",
+                                        n.text, names[0].text
+                                    ),
+                                    "the columns become one, so they need the same unit; convert one with `derive` first",
+                                );
+                            }
                             Some(ty) if ty.base == this.base => {
                                 Ty { maybe: ty.maybe || this.maybe, ..ty }
                             }
@@ -1979,7 +2252,7 @@ impl Checker<'_> {
                                     .iter()
                                     .all(|t| matches!(t.base, Base::Int | Base::Float)) =>
                             {
-                                Ty { base: Base::Float, maybe: ty.maybe || this.maybe }
+                                Ty { base: Base::Float, maybe: ty.maybe || this.maybe, ..ty }
                             }
                             Some(ty) => {
                                 return err_help(
@@ -2049,7 +2322,7 @@ impl Checker<'_> {
                     return Ok((out, Type::Value(ty)));
                 }
                 StepKind::Expect(rules) => self.expect(rules, line, &mut kernel, &mut out)?,
-                StepKind::Join(kind, name, keys, one) => {
+                StepKind::Join(kind, name, keys, how) => {
                     self.offer(&name.text, |c| {
                         let mut all = c.variable_offers(true);
                         all.retain(|o| o.kind == "table");
@@ -2096,7 +2369,34 @@ impl Checker<'_> {
                                 ),
                             );
                         }
-                        if lt.base == Base::Float {
+                        if lt.unit != rt.unit {
+                            return err_help(
+                                n.span,
+                                format!(
+                                    "`{}` is {lt} on the left and {rt} in `{}`",
+                                    n.text, name.text
+                                ),
+                                "the keys have to be in the same unit",
+                            );
+                        }
+                        let latest = how.latest && on_left.len() + 1 == keys.len();
+                        if latest && matches!(lt.base, Base::Str | Base::Bool) {
+                            return err_help(
+                                n.span,
+                                format!(
+                                    "`latest` needs a date, a datetime or a number, but `{}` is {lt}",
+                                    n.text
+                                ),
+                                match lt.base {
+                                    Base::Str => format!(
+                                        "turn it into a date first: `|> derive {0} = to_date({0})`",
+                                        n.text
+                                    ),
+                                    _ => "the last key is the one that says when".to_string(),
+                                },
+                            );
+                        }
+                        if lt.base == Base::Float && !latest {
                             return err(
                                 n.span,
                                 "tables cannot be joined on a float, because floats are not exact",
@@ -2117,7 +2417,7 @@ impl Checker<'_> {
                         on_left.push(l);
                         on_right.push(r);
                     }
-                    if let (false, Some(id)) = (one, self.as_loaded.get(&slot)) {
+                    if let (false, Some(id)) = (how.one || how.latest, self.as_loaded.get(&slot)) {
                         let cols = &self.rows.as_ref().unwrap().cols;
                         self.joins.push(JoinLook {
                             left: on_left.iter().map(|l| cols[*l].field.origin).collect(),
@@ -2158,7 +2458,8 @@ impl Checker<'_> {
                         take,
                         schema: fields,
                         label: self.src[step.span.start..step.span.end].to_string(),
-                        one: one.then_some(line),
+                        one: how.one.then_some(line),
+                        latest: how.latest,
                     });
                 }
                 StepKind::Stat(stat, names) => {
@@ -2390,6 +2691,16 @@ impl Checker<'_> {
         if ty.maybe {
             return self.may_be_missing(&e, arg.span);
         }
+        let Some(unit) = units::of_aggregate(name, ty.unit).or(match ty.unit {
+            Unit::NONE => Some(Unit::NONE),
+            _ => None,
+        }) else {
+            return err(
+                arg.span,
+                format!("`{name}` takes plain numbers, but this is in {}", ty.unit),
+            );
+        };
+        let e = bare(e).0;
         let find = |base: Base| a.kinds.iter().find(|k: &&Kind| k.input.base == base);
         let kind = find(ty.base).or_else(|| find(Base::Float).filter(|_| ty.base == Base::Int));
         let Some(kind) = kind else {
@@ -2397,7 +2708,8 @@ impl Checker<'_> {
         };
         let e = self.coerce(e, kind.input, arg.span, "this")?;
         let input = input_of(e, kind.input, kernel, kept);
-        Ok((AggCall { start: kind.start, input: Some(input), name: a.name }, kind.output))
+        let output = Ty { unit, ..kind.output };
+        Ok((AggCall { start: kind.start, input: Some(input), name: a.name }, output))
     }
 
     /// A call in `window`.
@@ -2483,7 +2795,7 @@ impl Checker<'_> {
             return err(arg.span, format!("`{name}` does not work on {ty}"));
         }
         let takes = match w.kind {
-            Running(Fold::Mean) | Moving(Fold::Mean) => FLOAT,
+            Running(Fold::Mean) | Moving(Fold::Mean) => Ty { unit: ty.unit, ..FLOAT },
             _ => ty,
         };
         let gives = match w.kind {

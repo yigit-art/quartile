@@ -258,6 +258,17 @@ orders |> left_join cities on city expect one |> expect price > 0 |> show
 
 `expect one` also stops a `join` if a row finds no match.
 
+```python
+pd.merge_asof(orders.sort_values("day"), rates.sort_values("day"), on="day", by="currency")
+```
+
+```quartile
+let rates = load "rates.csv"
+orders |> left_join rates on currency, latest day |> show
+```
+
+Nothing has to be sorted first, and the orders keep their order.
+
 ## Statistics
 
 ```python

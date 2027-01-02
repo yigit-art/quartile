@@ -74,7 +74,7 @@ pub fn read(address: &str, part: &Part) -> Result<Table, String> {
     for (name, column) in titles.iter().zip(made) {
         let (base, values) = column.finish();
         let missing = values.iter().filter(|v| base.is_missing(**v)).count();
-        let ty = Ty { base, maybe: missing > 0 };
+        let ty = Ty::new(base, missing > 0);
         let seen = Some((missing, count));
         schema.push(Field { name: name.to_string(), ty, seen, origin: None });
         all.push(Arc::new(values));

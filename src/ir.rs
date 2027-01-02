@@ -173,6 +173,8 @@ pub enum PlanStep {
         label: String,
         /// For `expect one`: the line.
         one: Option<usize>,
+        /// For the last key, the latest value in the other table that is not later.
+        latest: bool,
     },
     /// Stops if a rule is broken. Columns beyond the schema are only there for the rules.
     Expect {

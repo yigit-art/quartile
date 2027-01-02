@@ -1,0 +1,6 @@
+error: there is no unit `years`
+ --> tests/errors/units_unknown.qtl:1:41
+  |
+1 | load "../data/people.csv" |> units age: years |> show
+  |                                         ^^^^^
+  = help: months and years differ in length, so nothing could be converted; `unit years` makes one that stands alone

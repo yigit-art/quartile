@@ -1,0 +1,6 @@
+error: there is no unit `average`
+ --> tests/errors/units_as_name.qtl:1:60
+  |
+1 | load "../data/people.csv" |> group city { n = mean(age) as average } |> show
+  |                                                            ^^^^^^^
+  = help: make it with `unit average` at the start of the script; `quartile units` lists those that are there. To name a column, write the name first: `total = price * 2`

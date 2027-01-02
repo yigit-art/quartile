@@ -62,6 +62,7 @@ mod table;
 mod text;
 pub mod typed;
 mod types;
+pub mod units;
 #[cfg(not(target_arch = "wasm32"))]
 mod web;
 pub mod window;

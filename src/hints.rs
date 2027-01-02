@@ -27,6 +27,10 @@ const STEPS: Hints = &[
     (&["head", "limit", "top", "first"], "use `take`, such as `|> take 10`"),
     (&["dropna", "drop_na", "drop_nulls"], "use `drop missing`, such as `|> drop missing age`"),
     (&["fillna", "fill_na", "fill_null"], "use `??`, such as `|> derive age = age ?? 0`"),
+    (
+        &["merge_asof", "join_asof", "asof_join", "asof", "join_last"],
+        "use `latest`, such as `|> join rates on currency, latest day`",
+    ),
     (&["merge", "inner_join"], "use `join`, such as `|> join cities on city`"),
     (&["print", "display", "collect"], "use `show`"),
     (&["write", "to_csv", "write_csv", "export"], "use `save`, such as `|> save \"out.csv\"`"),

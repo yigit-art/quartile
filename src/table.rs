@@ -44,7 +44,7 @@ pub const SHOWN: usize = 20;
 impl Table {
     pub fn show(&self) -> String {
         let shown = self.rows.min(SHOWN);
-        let mut lines = vec![self.schema.iter().map(|f| f.name.clone()).collect::<Vec<_>>()];
+        let mut lines = vec![self.schema.iter().map(Field::title).collect::<Vec<_>>()];
         for r in 0..shown {
             let row = self.schema.iter().zip(&self.columns);
             lines.push(row.map(|(f, c)| cell(f.ty.base, c[r])).collect());

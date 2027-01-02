@@ -195,6 +195,13 @@ fn nested() {
     }
 }
 
+/// Orders with a day and a currency, for what the guides say about `latest`.
+fn dated_orders(dir: &Path) {
+    let orders = "id,currency,day\n1,USD,2026-01-04\n2,EUR,2026-01-02\n";
+    std::fs::write(dir.join("dated.csv"), orders).unwrap();
+    std::fs::write(dir.join("rates.csv"), "currency,day,rate\nUSD,2026-01-01,40.5\n").unwrap();
+}
+
 /// Every Quartile example in the guide for pandas users has to run.
 #[test]
 fn guide_for_pandas_users() {
@@ -203,6 +210,7 @@ fn guide_for_pandas_users() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::copy(root.join("examples/orders.csv"), dir.join("orders.csv")).unwrap();
     std::fs::write(dir.join("cities.csv"), "city,country\nLima,PE\nIstanbul,TR\n").unwrap();
+    dated_orders(&dir);
     let guide = std::fs::read_to_string(root.join("docs/from-pandas.md")).unwrap();
     let guide = guide.replace("\r\n", "\n");
     let examples: Vec<&str> = guide
@@ -213,7 +221,10 @@ fn guide_for_pandas_users() {
     assert!(examples.len() > 10);
     for example in examples {
         let load = "let orders = load \"orders.csv\"\n";
-        let script = if example.contains(load) { "" } else { load }.to_string() + example;
+        let mut script = if example.contains(load) { "" } else { load }.to_string() + example;
+        if script.contains("rates.csv") {
+            script = script.replace("orders.csv", "dated.csv");
+        }
         std::fs::write(dir.join("example.qtl"), &script).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_quartile"))
             .args(["run".as_ref(), dir.join("example.qtl").as_os_str()])
@@ -233,6 +244,7 @@ fn guide_for_sql_users() {
     std::fs::copy(root.join("examples/orders.csv"), dir.join("orders.csv")).unwrap();
     std::fs::copy(root.join("tests/data/guide.sqlite"), dir.join("guide.sqlite")).unwrap();
     std::fs::write(dir.join("cities.csv"), "city,country\nLima,PE\nIstanbul,TR\n").unwrap();
+    dated_orders(&dir);
     let guide = std::fs::read_to_string(root.join("docs/from-sql.md")).unwrap();
     let guide = guide.replace("\r\n", "\n");
     let load = "let orders = load \"orders.csv\"\nlet cities = load \"cities.csv\"\n";
@@ -255,6 +267,9 @@ fn guide_for_sql_users() {
         for (i, sql) in queries.iter().enumerate() {
             let sql = sql.replace('"', "\\\"");
             script += &format!("load \"guide.sqlite\" query \"{sql}\" |> save \"sql{i}.csv\"\n");
+        }
+        if script.contains("rates.csv") {
+            script = script.replace("orders.csv", "dated.csv");
         }
         let (output, fine) = run(&dir, &script, &[], &[]);
         assert!(fine, "{script}\n{output}");

@@ -2,6 +2,7 @@
 use crate::parallel::{self, Buffer, Cells};
 use crate::table::Column;
 use crate::text::FastHasher;
+use crate::types::MISSING;
 use std::borrow::Cow;
 use std::hash::Hasher;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -402,6 +403,73 @@ pub fn matches(left: &Keys, right: &Keys, exact: bool) -> (Vec<u32>, Option<Vec<
         (unsafe { first.done() }, repeats.into_inner())
     };
     (first, repeats.then_some(next))
+}
+
+/// For every row of `left` the row of `right` with the same keys, except that the last key is the
+/// latest one that is not later than in `left`, or `NONE`. Of several, it is the last row.
+pub fn latest(
+    (left, left_rows): (&[Column], usize),
+    (right, right_rows): (&[Column], usize),
+    float: bool,
+) -> Vec<u32> {
+    // Floats as whole numbers in the same order. One without a value comes first, like `MISSING`.
+    let time = |raw: i64| match f64::from_bits(raw as u64) {
+        _ if !float => raw,
+        v if v.is_nan() => MISSING,
+        v => {
+            let bits = (v + 0.0).to_bits() as i64;
+            bits ^ ((bits >> 63) as u64 >> 1) as i64
+        }
+    };
+    let ((when, left), (times, right)) = (left.split_last().unwrap(), right.split_last().unwrap());
+    // The group of each row on both sides; on the left it can be `NONE`.
+    let (of_left, of_right, groups) = if left.is_empty() {
+        (None, None, 1)
+    } else {
+        let (ids, first) = group_ids(right, right_rows);
+        let only: Vec<Column> = right
+            .iter()
+            .map(|c| Column::new(first.iter().map(|row| c[*row as usize]).collect()))
+            .collect();
+        let (keys, exact) =
+            number(&[(left.iter().collect(), left_rows), (only.iter().collect(), first.len())]);
+        (Some(matches(&keys[0], &keys[1], exact).0), Some(ids), first.len())
+    };
+    let group = |ids: &Option<Vec<u32>>, row: usize| ids.as_ref().map_or(0, |ids| ids[row]);
+    // The rows of each group lie together, in the order of time.
+    let parts = parallel::parts(right_rows);
+    let parts = if groups * parts > right_rows { 1 } else { parts };
+    let (mut list, starts) = scatter(right_rows, groups, parts, |row| {
+        (group(&of_right, row) as usize, (time(times[row]), row as u32))
+    });
+    if groups == 1 && !list.is_sorted_by_key(|m| m.0) {
+        // One large group is sorted on all cores.
+        let by: Vec<u64> = list.iter().map(|m| (m.0 as u64) ^ (1 << 63)).collect();
+        let order = crate::sort::sort(&by, usize::MAX, |_, _| std::cmp::Ordering::Equal);
+        list = parallel::fill(list.len(), |i| list[order[i] as usize]);
+    }
+    let cells = Cells::of(&mut list);
+    parallel::map(groups, parallel::parts(right_rows).min(groups.max(1)), |range| {
+        for g in range {
+            // SAFETY: the groups do not overlap.
+            let mine = unsafe { cells.slice(starts[g]..starts[g + 1]) };
+            if !mine.is_sorted_by_key(|m| m.0) {
+                mine.sort_unstable();
+            }
+        }
+    });
+    parallel::fill(left_rows, |row| {
+        let g = group(&of_left, row);
+        if g == NONE || right_rows == 0 {
+            return NONE;
+        }
+        let mine = &list[starts[g as usize]..starts[g as usize + 1]];
+        let now = time(when[row]);
+        match mine.partition_point(|m| m.0 <= now).checked_sub(1) {
+            Some(at) if mine[at].0 != MISSING => mine[at].1,
+            _ => NONE,
+        }
+    })
 }
 
 /// The first row of each key, by hash. The slots hold places in a list of

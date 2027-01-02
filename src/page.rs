@@ -53,7 +53,7 @@ pub fn table_html(table: &Table, most: usize, number: &str, other: &str) -> Stri
     };
     let mut html = String::from("<div class=\"table\"><table>\n<thead><tr>");
     for f in table.schema.iter() {
-        html += &format!("<th{}>{}</th>", side(f), escape(&f.name));
+        html += &format!("<th{}>{}</th>", side(f), escape(&f.title()));
     }
     html += "</tr></thead>\n<tbody>\n";
     let shown = table.columns.first().map_or(0, |c| c.len()).min(most);

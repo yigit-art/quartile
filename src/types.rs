@@ -1,3 +1,4 @@
+use crate::units::Unit;
 use std::fmt;
 
 /// The basic kinds of value. Every one is stored in 8 bytes.
@@ -14,19 +15,21 @@ pub enum Base {
     Time,
 }
 
-/// A value type. `maybe` marks a type that may be missing, written `int?`.
+/// A value type. `maybe` marks a type that may be missing, written `int?`. The unit is only known
+/// to the compiler; values are stored without it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Ty {
     pub base: Base,
     pub maybe: bool,
+    pub unit: Unit,
 }
 
-pub const INT: Ty = Ty { base: Base::Int, maybe: false };
-pub const FLOAT: Ty = Ty { base: Base::Float, maybe: false };
-pub const BOOL: Ty = Ty { base: Base::Bool, maybe: false };
-pub const STR: Ty = Ty { base: Base::Str, maybe: false };
-pub const TIME: Ty = Ty { base: Base::Time, maybe: false };
-pub const DATE: Ty = Ty { base: Base::Date, maybe: false };
+pub const INT: Ty = Ty::new(Base::Int, false);
+pub const FLOAT: Ty = Ty::new(Base::Float, false);
+pub const BOOL: Ty = Ty::new(Base::Bool, false);
+pub const STR: Ty = Ty::new(Base::Str, false);
+pub const TIME: Ty = Ty::new(Base::Time, false);
+pub const DATE: Ty = Ty::new(Base::Date, false);
 
 /// How a missing value other than a float is stored. A missing float is NaN.
 pub const MISSING: i64 = i64::MIN;
@@ -60,8 +63,14 @@ impl Base {
 }
 
 impl Ty {
+    pub const fn new(base: Base, maybe: bool) -> Ty {
+        Ty { base, maybe, unit: Unit::NONE }
+    }
     pub fn maybe(self) -> Ty {
         Ty { maybe: true, ..self }
+    }
+    pub fn plain(self) -> Ty {
+        Ty { unit: Unit::NONE, ..self }
     }
     pub fn sure(self) -> Ty {
         Ty { maybe: false, ..self }
@@ -78,7 +87,10 @@ impl fmt::Display for Ty {
             Base::Date => "date",
             Base::Time => "datetime",
         })?;
-        if self.maybe { f.write_str("?") } else { Ok(()) }
+        if self.maybe {
+            f.write_str("?")?;
+        }
+        if self.unit == Unit::NONE { Ok(()) } else { write!(f, " in {}", self.unit) }
     }
 }
 
@@ -93,6 +105,16 @@ pub struct Field {
     /// The table and column that all values come from, if the compiler can look
     /// at them. Steps may have left some out.
     pub origin: Option<(usize, usize)>,
+}
+
+impl Field {
+    /// The name above the column in tables and charts.
+    pub fn title(&self) -> String {
+        match self.ty.unit {
+            Unit::NONE => self.name.clone(),
+            unit => format!("{} ({unit})", self.name),
+        }
+    }
 }
 
 pub type Schema = Vec<Field>;

@@ -1,0 +1,2 @@
+fn net(x: float) -> float { x * 0.8 }
+print(net(10 as TRY))

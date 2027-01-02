@@ -18,6 +18,9 @@ Short answers to questions that data languages answer differently, and the reaso
 | Is `007` a number? | No, it stays text, as the zeros would be lost. | Postal codes and product codes look like that. |
 | Can floats be a key in `group` or `join`? | No. | Two floats that look the same may not be. |
 | What if several rows match in a `join`? | Each match gives a row. `expect one` stops instead. | Both are useful, and only you know which one you meant. |
+| What if the other table of a `join` has the `latest` day twice? | Its last row counts. | A correction usually comes later in a file. |
+| Can 5 km and 3 miles be added? | Not before one is converted with `as`. | A conversion that nobody asked for is hard to see. |
+| What unit has the `100` in `price > 100`? | That of `price`. Only numbers that are written out adapt like this, not columns or variables. | It is short, and you see both sides. |
 | Do capital letters matter? | Yes: `Lima` and `lima` are two values. `lower` and `upper` follow Unicode, and `lower(city, "tr")` uses the Turkish pairs İ i and I ı. `inspect` shows values that differ only in this. | |
 | Which order do texts have? | That of their characters in Unicode, so `Zebra` comes before `apple`. | It is the same on every computer. |
 | Do times have a time zone? | No. Times with a zone in a file become UTC. | |

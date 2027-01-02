@@ -41,9 +41,11 @@ impl Stat {
             Stat::Compare => {
                 out.push(field(&inputs[1].name, inputs[1].ty));
                 out.push(field("rows", INT));
-                out.push(field("mean", FLOAT));
-                let numbers = ["difference", "low", "high", "p_value"];
-                out.extend(numbers.map(|n| field(n, FLOAT.maybe())));
+                let mean = Ty { unit: inputs[0].ty.unit, ..FLOAT };
+                out.push(field("mean", mean));
+                let numbers = ["difference", "low", "high"];
+                out.extend(numbers.map(|n| field(n, mean.maybe())));
+                out.push(field("p_value", FLOAT.maybe()));
             }
         }
         out

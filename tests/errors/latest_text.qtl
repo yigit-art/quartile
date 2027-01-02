@@ -1,0 +1,2 @@
+let r = table { city = ["a"], x = [1] }
+table { city = ["a"] } |> join r on latest city |> show

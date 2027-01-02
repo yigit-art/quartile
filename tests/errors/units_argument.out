@@ -1,0 +1,6 @@
+error: `x` must be a plain number, but this is in TRY
+ --> tests/errors/units_argument.qtl:2:11
+  |
+2 | print(net(10 as TRY))
+  |           ^^^^^^^^^
+  = help: say how many TRY it is: `(10 as TRY) / (1 as TRY)`

@@ -160,6 +160,13 @@ If the columns have different names, `rename` one first. After a `left_join`, th
 missing. With `expect one` at the end, such as `left_join cities on city expect one`, the script stops if a city is in the other
 table twice, which would otherwise repeat orders.
 
+For the latest rate that is not after an order, which SQL writes with a `lateral` join or, in some databases, `asof join`:
+
+```quartile
+let rates = load "rates.csv"
+orders |> left_join rates on currency, latest day |> show
+```
+
 ## Look at other rows
 
 ```sql
@@ -237,5 +244,5 @@ orders |> save "out.parquet"
 ## When to stay with SQL
 
 A database keeps data safe while many people change it, and finds a few rows among billions with an index. Quartile reads the
-rows it is given and has neither. There is no `union` yet, no full or right join, and a join needs equal values, not
-conditions such as `a.day < b.day`. Leave those to a `query`, and take it from there.
+rows it is given and has neither. There is no `union` yet, no full or right join, and a join needs equal values or the
+`latest` before, not conditions such as `a.day < b.day`. Leave those to a `query`, and take it from there.

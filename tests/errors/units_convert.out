@@ -1,0 +1,6 @@
+error: this is in mile, but the other side is in km
+ --> tests/errors/units_convert.qtl:2:18
+  |
+2 | t |> where far < (1 as mile) |> show
+  |                  ^^^^^^^^^^^
+  = help: convert it with `(1 as mile) as km`

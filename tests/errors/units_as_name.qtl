@@ -1,0 +1,1 @@
+load "../data/people.csv" |> group city { n = mean(age) as average } |> show

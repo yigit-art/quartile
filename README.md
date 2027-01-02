@@ -70,6 +70,9 @@ Osaka          2     45.1    22.55
 - **You can see where rows go.** `quartile run --trace` prints how many rows every filter and join kept.
 - **Say what has to be true.** `expect price > 0, id is unique` shows the rows that are wrong before anything is
   saved, and `join cities on city expect one` stops when a join would repeat rows.
+- **Units.** Say that a price is in USD and a distance in km, and adding them is an error before anything runs. `as mile` converts,
+  and it costs nothing at run time.
+- **The rate of that day.** `join rates on currency, latest day` finds the last rate on or before each order.
 - **See what is wrong with a file first.** `quartile inspect file.csv` lists missing and repeated values,
   numbers far from the rest, numbers stored as text, and different spellings of the same thing.
 - **Get a script that cleans it.** `quartile fix file.csv` turns these findings into steps that you read and change. Whatever

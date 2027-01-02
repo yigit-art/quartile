@@ -12,7 +12,7 @@
     { "match": "\\b\\d[\\d_]*(\\.\\d[\\d_]*)?([eE][+-]?\\d+)?\\b", "name": "constant.numeric.quartile" },
     { "match": "\\b(true|false|missing)\\b", "name": "constant.language.quartile" },
     {
-      "match": "(\\|>)\\s*(where|derive|select|drop|rename|sort|distinct|take|correlate|regress|compare|bars|boxes|histogram|plot|group|summarize|compute|window|pivot|unpivot|join|left_join|expect|show|save)\\b(?:\\s+(missing)\\b)?",
+      "match": "(\\|>)\\s*(where|derive|select|drop|rename|units|sort|distinct|take|correlate|regress|compare|bars|boxes|histogram|plot|group|summarize|compute|window|pivot|unpivot|join|left_join|expect|show|save)\\b(?:\\s+(missing)\\b)?",
       "captures": {
         "1": { "name": "keyword.operator.pipe.quartile" },
         "2": { "name": "keyword.control.step.quartile" },
@@ -26,6 +26,12 @@
     { "match": "\\b(let|mut)\\b", "name": "storage.type.quartile" },
     { "match": "\\b(if|else|while|for|in|return|break|continue|import|from|load|sheet|query|table|test|assert)\\b", "name": "keyword.control.quartile" },
     { "match": "\\bexpect\\s+one\\b|\\bwith\\b(?=\\s+([\\p{L}_][\\p{L}\\p{N}_]*|`[^`]*`)\\s*:)", "name": "keyword.control.quartile" },
+    { "match": "^\\s*unit\\b(?=\\s+[\\p{L}_])", "name": "keyword.control.quartile" },
+    {
+      "match": "\\b(as)\\s+(\\([^()]*\\)|[\\p{L}_][\\p{L}\\p{N}_]*)",
+      "captures": { "1": { "name": "keyword.operator.word.quartile" }, "2": { "name": "support.type.unit.quartile" } }
+    },
+    { "match": "(?<=\\b(on|,)\\s)latest\\b(?=\\s+(?!expect\\b)[\\p{L}_`])", "name": "keyword.control.quartile" },
     { "match": "\\bis\\s+unique\\b", "name": "keyword.operator.word.quartile" },
     { "match": "\\b(and|or|not|is)\\b", "name": "keyword.operator.word.quartile" },
     { "match": "(?<=[:>])\\s*(int|float|bool|str|date|datetime|table)\\b", "name": "support.type.quartile" },

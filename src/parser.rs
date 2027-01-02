@@ -6,6 +6,8 @@ use crate::hints;
 use crate::lexer::{Tok, lex};
 use crate::stats::Stat;
 use crate::types::*;
+use crate::units::{self, Unit};
+use std::collections::HashMap;
 
 pub const RESERVED: &[&str] = &[
     "let", "mut", "fn", "if", "else", "while", "for", "in", "return", "break", "continue", "true",
@@ -21,6 +23,7 @@ pub const STEPS: &[&str] = &[
     "select",
     "drop",
     "rename",
+    "units",
     "sort",
     "distinct",
     "take",
@@ -51,7 +54,9 @@ const DEEPEST: usize = if cfg!(target_arch = "wasm32") { 200 } else { 1000 };
 /// The parts of a calculation, except for those with statements.
 fn inner(e: &mut Expr) -> Vec<&mut Expr> {
     match &mut e.kind {
-        ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::IsMissing(a, _) => vec![a],
+        ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::IsMissing(a, _) | ExprKind::As(a, _) => {
+            vec![a]
+        }
         ExprKind::Bin(_, a, b) | ExprKind::Default(a, b) => vec![a, b],
         ExprKind::InList(a, all, _) => [&mut **a].into_iter().chain(all).collect(),
         ExprKind::Call(_, args) => args.iter_mut().collect(),
@@ -98,6 +103,8 @@ struct Parser {
     pos: usize,
     /// The names of all functions in the file, which can be steps too.
     funcs: Vec<String>,
+    /// The units that the file makes.
+    units: HashMap<String, Unit>,
     /// How many expressions and blocks are open.
     depth: usize,
     /// The height of the tree that was made since this was last set to 0.
@@ -109,7 +116,7 @@ pub fn parse(src: &str) -> Result<Program> {
 }
 
 /// `known` are functions that are written somewhere else.
-pub fn parse_with(src: &str, known: &[String]) -> Result<Program> {
+pub fn parse_with(src: &str, known: &[(String, String)]) -> Result<Program> {
     parse_tokens(lex(src)?, known)
 }
 
@@ -123,7 +130,7 @@ pub fn parse_at(src: &str, start: usize) -> Result<Program> {
 /// The imports at the start of a text that is not finished yet.
 pub fn imports(src: &str) -> Vec<Import> {
     let Ok(toks) = lex(src) else { return Vec::new() };
-    let mut p = Parser { toks, pos: 0, funcs: Vec::new(), depth: 0, height: 0 };
+    let mut p = Parser::new(toks, Vec::new());
     let mut out = Vec::new();
     while p.pos < p.toks.len() {
         if p.word("import") {
@@ -153,21 +160,45 @@ fn imported(toks: &[(Tok, Span)]) -> Vec<String> {
     out
 }
 
-fn parse_tokens(toks: Vec<(Tok, Span)>, known: &[String]) -> Result<Program> {
+/// Whether a unit is made here, such as `unit box = 12 egg`.
+fn makes_unit(toks: &[(Tok, Span)], at: usize) -> bool {
+    (at == 0 || toks[at - 1].0 == Tok::Newline)
+        && matches!(&toks[at].0, Tok::Ident(s) if s == "unit")
+        && matches!(toks.get(at + 1), Some((Tok::Ident(_) | Tok::Quoted(_), _)))
+}
+
+fn parse_tokens(toks: Vec<(Tok, Span)>, known: &[(String, String)]) -> Result<Program> {
     let named = |pair: &[(Tok, Span)]| match (&pair[0].0, &pair[1].0) {
         (Tok::Ident(f), Tok::Ident(name)) if f == "fn" => Some(name.clone()),
         _ => None,
     };
     let own = toks.windows(2).filter_map(named);
-    let funcs = own.chain(imported(&toks)).chain(known.iter().cloned()).collect();
-    let mut p = Parser { toks, pos: 0, funcs, depth: 0, height: 0 };
+    let funcs = own.chain(imported(&toks)).chain(known.iter().map(|k| k.0.clone())).collect();
+    let mut p = Parser::new(toks, funcs);
+    let units: Vec<&str> =
+        known.iter().filter(|k| k.0.starts_with("unit ")).map(|k| k.1.as_str()).collect();
+    if !units.is_empty() {
+        let mut before = Parser::new(lex(&units.join("\n"))?, Vec::new());
+        // What is wrong with them was said where they were written.
+        let _ = before.make_units();
+        // The script can make them again in another way.
+        let again = |name: &String| {
+            (0..p.toks.len())
+                .any(|i| makes_unit(&p.toks, i) && p.toks[i + 1].0 == Tok::Ident(name.clone()))
+        };
+        before.units.retain(|name, _| !again(name));
+        p.units = before.units;
+    }
+    p.make_units()?;
     let mut program = Program::default();
     loop {
         p.newlines();
         if *p.peek() == Tok::Eof {
             return Ok(program);
         }
-        if p.word("fn") {
+        if makes_unit(&p.toks, p.pos) {
+            program.units.push(p.new_unit()?.0);
+        } else if p.word("fn") {
             program.funcs.push(p.func()?);
         } else if p.word("import") {
             program.imports.push(p.import()?);
@@ -196,6 +227,134 @@ fn describe(tok: &Tok) -> String {
 }
 
 impl Parser {
+    fn new(toks: Vec<(Tok, Span)>, funcs: Vec<String>) -> Parser {
+        Parser { toks, pos: 0, funcs, units: HashMap::new(), depth: 0, height: 0 }
+    }
+
+    /// Reads the units that the file makes before anything else, so that their order is free.
+    fn make_units(&mut self) -> Result<()> {
+        let mut left: Vec<usize> =
+            (0..self.toks.len()).filter(|i| makes_unit(&self.toks, *i)).collect();
+        while !left.is_empty() {
+            let before = left.len();
+            let mut first = None;
+            let mut later = Vec::new();
+            for at in left {
+                self.pos = at;
+                match self.new_unit() {
+                    Ok((name, unit)) => {
+                        if self.units.insert(name.text.clone(), unit).is_some_and(|u| u != unit) {
+                            let message = format!("there are two units `{}`", name.text);
+                            return err(name.span, message);
+                        }
+                    }
+                    Err(e) => {
+                        first.get_or_insert(e);
+                        later.push(at);
+                    }
+                }
+            }
+            if later.len() == before {
+                return Err(first.unwrap());
+            }
+            left = later;
+        }
+        self.pos = 0;
+        Ok(())
+    }
+
+    /// `unit bottle` or `unit crate = 24 bottle`
+    fn new_unit(&mut self) -> Result<(Name, Unit)> {
+        self.pos += 1;
+        let name = self.new_name("the name of a unit")?;
+        if name.text == "number" || units::find(&name.text).is_some() {
+            return err_help(
+                name.span,
+                format!("`{}` is a unit of the language already", name.text),
+                "give yours another name; `quartile units` lists those that are there",
+            );
+        }
+        let mut size = None;
+        if self.sym("=") {
+            let n = match self.peek() {
+                Tok::Int(n) => *n as f64,
+                Tok::Float(n) => *n,
+                _ => return self.expected("a number and a unit, such as `12 egg`"),
+            };
+            if !(n.is_normal() && n > 0.0) {
+                return err(self.span(), "a unit has to be larger than zero");
+            }
+            self.pos += 1;
+            size = Some((n, self.unit(true)?));
+        }
+        let unit = units::named(&name.text, size);
+        Ok((name, unit))
+    }
+
+    /// The name of a unit. With `many` also some with `*` and `/` between them.
+    fn unit(&mut self, many: bool) -> Result<Unit> {
+        if self.sym("(") {
+            let unit = self.unit(true)?;
+            self.need(")")?;
+            return Ok(unit);
+        }
+        let start = self.span();
+        let mut out = Unit::NONE;
+        let mut power = 1;
+        if many && *self.peek() == Tok::Int(1) {
+            self.pos += 1;
+            self.need("/")?;
+            power = -1;
+        }
+        loop {
+            let span = self.span();
+            let name = self.name("a unit, such as `km` or `USD`")?;
+            let Some(unit) =
+                self.units.get(&name.text).copied().or_else(|| units::find(&name.text))
+            else {
+                return self.no_unit(&name);
+            };
+            out = match units::times(out, unit, power) {
+                Some(out) => out,
+                None => return err(start.to(span), "this unit has too many parts"),
+            };
+            power = match self.peek() {
+                Tok::Sym("*") if many => 1,
+                Tok::Sym("/") if many => -1,
+                _ => return Ok(out),
+            };
+            self.pos += 1;
+        }
+    }
+
+    fn no_unit<T>(&self, name: &Name) -> Result<T> {
+        let n = &name.text;
+        let message = format!("there is no unit `{n}`");
+        if let Some(meant) = units::meant(n) {
+            return err_help(name.span, message, format!("it is written `{meant}`"));
+        }
+        if matches!(n.to_lowercase().as_str(), "month" | "months" | "year" | "years") {
+            return err_help(
+                name.span,
+                message,
+                format!(
+                    "months and years differ in length, so nothing could be converted; \
+                     `unit {n}` makes one that stands alone"
+                ),
+            );
+        }
+        let all = units::known().iter().map(|k| k.name).filter(|k| k.len() > 3);
+        let near = closest(n, self.units.keys().map(String::as_str).chain(all));
+        let make = format!("make it with `unit {n}` at the start of the script");
+        err_help(
+            name.span,
+            message,
+            match near {
+                Some(near) => format!("did you mean `{near}`? If not, {make}"),
+                None => format!("{make}; `quartile units` lists those that are there"),
+            },
+        )
+    }
     /// Parses something that is inside something else.
     fn inside<T>(&mut self, parse: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         let before = std::mem::take(&mut self.height);
@@ -338,6 +497,11 @@ impl Parser {
     }
     fn names(&mut self, what: &str) -> Result<Vec<Name>> {
         let names = self.list(|p| p.name(what))?;
+        self.only_names(&names)?;
+        Ok(names)
+    }
+    /// Explains what should not come after a list of names.
+    fn only_names(&self, names: &[Name]) -> Result<()> {
         match self.peek() {
             Tok::Ident(s) if names[0].text == "by" => err_help(
                 names[0].span,
@@ -378,7 +542,7 @@ impl Parser {
                     names.last().unwrap().text
                 ),
             ),
-            _ => Ok(names),
+            _ => Ok(()),
         }
     }
     /// Column names with the word `link` after them.
@@ -420,7 +584,14 @@ impl Parser {
                 );
             }
         };
-        Ok(if self.sym("?") { ty.maybe() } else { ty })
+        let ty = if self.sym("?") { ty.maybe() } else { ty };
+        if !self.word("in") {
+            return Ok(ty);
+        }
+        if !matches!(ty.base, Base::Int | Base::Float) {
+            return err(span, format!("only numbers have a unit, but this is {ty}"));
+        }
+        Ok(Ty { unit: self.unit(true)?, ..ty })
     }
 
     fn shape(&mut self) -> Result<Shape> {
@@ -624,6 +795,11 @@ impl Parser {
                 p.need("=")?;
                 Ok((new, p.name("the current column name")?))
             })?),
+            "units" => StepKind::Units(self.list(|p| {
+                let name = p.name("a column name")?;
+                p.need(":")?;
+                Ok((name, p.unit(true)?))
+            })?),
             "sort" => StepKind::Sort(self.list(|p| {
                 let descending = p.sym("-");
                 Ok((p.name("a column name")?, descending))
@@ -684,17 +860,43 @@ impl Parser {
                     return self.expected("`on`");
                 }
                 let kind = if verb == "join" { JoinKind::Inner } else { JoinKind::Left };
-                let at = self.pos;
-                let names = self.list(|p| p.name("a column name"))?;
+                let mut how = Matching::default();
+                // A column can be called `latest` too.
+                let latest = |p: &mut Self| {
+                    let next = p.toks.get(p.pos + 1).map(|t| &t.0);
+                    let named = match next {
+                        Some(Tok::Ident(w)) => w != "expect",
+                        Some(Tok::Quoted(_)) => true,
+                        _ => false,
+                    };
+                    named && p.word("latest")
+                };
+                let mut names = Vec::new();
+                loop {
+                    if latest(self) {
+                        how.latest = true;
+                    }
+                    names.push(self.name("a column name")?);
+                    if !self.sym(",") {
+                        break;
+                    }
+                    if how.latest {
+                        return err_help(
+                            self.prev_span(),
+                            "the `latest` key has to come last",
+                            "first the keys that are equal, such as `on currency, latest day`",
+                        );
+                    }
+                    self.newlines();
+                }
                 if self.word("expect") {
                     if !self.word("one") {
                         return self.expected("`one`");
                     }
-                    StepKind::Join(kind, table, names, true)
-                } else {
-                    self.pos = at;
-                    StepKind::Join(kind, table, self.names("a column name")?, false)
+                    how.one = true;
                 }
+                self.only_names(&names)?;
+                StepKind::Join(kind, table, names, how)
             }
             "expect" => StepKind::Expect(self.list(Self::rule)?),
             "correlate" => StepKind::Stat(Stat::Correlate, self.names("a column name")?),
@@ -1013,7 +1215,21 @@ impl Parser {
             };
             return Ok(Expr { kind, span });
         }
-        self.primary()
+        let mut e = self.primary()?;
+        while self.word("as") {
+            let unit = match self.word("number") {
+                true => Unit::NONE,
+                false => self.unit(false).map_err(|mut e| {
+                    if let Some(help) = e.help.as_mut().filter(|h| h.contains("make it with")) {
+                        *help += ". To name a column, write the name first: `total = price * 2`";
+                    }
+                    e
+                })?,
+            };
+            e = Expr { span: start.to(self.prev_span()), kind: ExprKind::As(Box::new(e), unit) };
+            self.taller()?;
+        }
+        Ok(e)
     }
 
     fn primary(&mut self) -> Result<Expr> {
@@ -1077,7 +1293,19 @@ impl Parser {
                             self.list(|p| {
                                 let name = p.name("a column name")?;
                                 p.need(":")?;
-                                Ok((name, p.ty()?))
+                                let at = p.span();
+                                let ty = p.ty()?;
+                                if ty.unit != Unit::NONE {
+                                    return err_help(
+                                        at.to(p.prev_span()),
+                                        "a file has no units",
+                                        format!(
+                                            "give them in a step: `|> units {}: {}`",
+                                            name.text, ty.unit
+                                        ),
+                                    );
+                                }
+                                Ok((name, ty))
                             })?
                         }
                     };

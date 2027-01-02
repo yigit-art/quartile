@@ -153,7 +153,7 @@ impl Session {
     /// Whether the cell could go on, such as after an open `{`.
     pub fn is_unfinished(&self, src: &str) -> bool {
         let src = src.trim_end();
-        let error = parser::parse_with(src, &names(&self.now.funcs)).err();
+        let error = parser::parse_with(src, &self.now.funcs).err();
         src.ends_with("|>") || error.is_some_and(|e| e.span.start >= src.len())
     }
 
@@ -174,6 +174,9 @@ impl Session {
         if let Some((_, text)) = self.now.funcs.iter().find(|f| f.0 == name) {
             return Some(text.clone());
         }
+        if let Some((_, text)) = self.now.funcs.iter().find(|f| f.0 == format!("unit {name}")) {
+            return Some(text.clone());
+        }
         let functions = functions::all().map(|f| (f.name, f.example.to_string(), f.about));
         let aggregates = aggregates::all().map(|a| {
             let takes = if a.name == "count" { "" } else { "column" };
@@ -189,10 +192,6 @@ impl Session {
     }
 }
 
-fn names(funcs: &[(String, String)]) -> Vec<String> {
-    funcs.iter().map(|f| f.0.clone()).collect()
-}
-
 /// The functions of earlier cells in front of a script.
 fn with(funcs: &[(String, String)], src: &str) -> String {
     let texts: Vec<&str> = funcs.iter().map(|f| f.1.as_str()).chain([src]).collect();
@@ -205,9 +204,15 @@ fn run(
     vars: Vec<Given>,
     mut funcs: Vec<(String, String)>,
 ) -> Result<After, String> {
-    let own = parser::parse_with(src, &names(&funcs)).map_err(|e| e.render("cell", src))?;
+    let own = parser::parse_with(src, &funcs).map_err(|e| e.render("cell", src))?;
     let text = |f: &crate::ast::Func| (f.name.text.clone(), src[f.span.start..f.span.end].into());
     let mut new: Vec<(String, String)> = own.funcs.iter().map(text).collect();
+    for unit in &own.units {
+        let line =
+            &src[..src[unit.span.start..].find('\n').map_or(src.len(), |n| unit.span.start + n)];
+        let start = line.rfind('\n').map_or(0, |n| n + 1);
+        new.push((format!("unit {}", unit.text), line[start..].into()));
+    }
     // The file is read again for every cell, so a change in it counts right away.
     for (import, name) in own.imports.iter().flat_map(|i| i.names.iter().map(move |n| (i, n))) {
         let text = format!("import {} from {}", name.text, quote(&import.file));
@@ -313,6 +318,20 @@ mod tests {
 
     /// Only one cell runs at a time.
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn units_stay() {
+        let out = cells(&[
+            "unit crate = 24 bottle\nunit bottle",
+            "let n = 2 as crate\nfn f(x: float in bottle) -> float { x / (1 as bottle) }",
+            "print(n as bottle, f(n as bottle))",
+            "unit crate = 20 bottle",
+            "print(3 as crate as bottle)",
+            "print(1 as box)",
+        ]);
+        assert_eq!(out[..5], ["", "", "48.0 48.0\n", "", "60.0\n"]);
+        assert!(out[5].contains("there is no unit `box`"), "{}", out[5]);
+    }
 
     #[test]
     fn variables_and_functions_stay() {

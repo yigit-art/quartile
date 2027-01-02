@@ -1,0 +1,2 @@
+let r = table { day = [@2026-01-01], city = ["a"] }
+r |> join r on latest day, city |> show

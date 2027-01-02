@@ -1,0 +1,6 @@
+error: this is in km, but the other side is in TRY
+ --> tests/errors/units_add.qtl:2:29
+  |
+2 | t |> derive wrong = price + far |> show
+  |                             ^^^
+  = help: only numbers that measure the same can be added or compared

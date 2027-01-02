@@ -27,6 +27,7 @@ Quartile, a compiled language for data
   quartile diff OLD NEW [NAME]  show which rows, columns and values changed between two files;
                                 ends with 1 if something did, and with 2 if it cannot tell
   quartile functions            list the built-in functions, aggregates and window functions
+  quartile units                list the units of numbers, such as km and USD
   quartile new NAME             make a folder with an example to start from
   quartile jupyter              add Quartile to Jupyter, for notebooks
   quartile complete FILE        for editors: reads the script up to the cursor from the input,
@@ -229,6 +230,19 @@ fn start() -> ExitCode {
         }
         ["functions"] => {
             list();
+            ExitCode::SUCCESS
+        }
+        ["units"] => {
+            say!("Units of numbers, for `units` and `as`:\n");
+            for u in quartile::units::known() {
+                let size = if u.size.is_empty() { "" } else { "= " };
+                say!(
+                    "{}",
+                    format!("  {:<8} {:<30} {}", u.name, format!("{size}{}", u.size), u.about)
+                        .trim_end()
+                );
+            }
+            say!("\nMake others at the start of a script, such as `unit crate = 24 bottle`.");
             ExitCode::SUCCESS
         }
         ["complete", file] => {

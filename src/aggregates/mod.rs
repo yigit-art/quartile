@@ -138,7 +138,7 @@ impl Raw for Time {
     }
 }
 impl Raw for Option<f64> {
-    const TY: Ty = Ty { base: Base::Float, maybe: true };
+    const TY: Ty = Ty::new(Base::Float, true);
     fn read(raw: i64) -> Option<f64> {
         Some(f64::read(raw)).filter(|v| !v.is_nan())
     }

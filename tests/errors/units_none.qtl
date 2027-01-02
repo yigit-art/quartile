@@ -1,0 +1,2 @@
+let t = table { price = [1, 2], far = [1.5, 2.0], tip = [1, 1], city = ["a", "b"] } |> units price: TRY, far: km
+t |> derive all = price + tip |> show

@@ -27,6 +27,11 @@ variant for each signature; to add a signature, add one line there.
 Copy `src/aggregates/mean.rs`. An aggregator has a state, `add` for one value, `merge` for the states
 of two cores, and `finish`. `example` and `gives` are its test, too.
 
+## Add a unit (one line)
+
+Units are in `src/units.list`, one on each line: `nmi = 1852 m ; nautical mile`. Name where the size comes from in the
+pull request.
+
 ## Things waiting for someone
 
 Functions: `clamp`, `title`, `pad_left`.

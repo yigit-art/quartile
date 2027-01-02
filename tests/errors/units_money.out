@@ -1,0 +1,6 @@
+error: TRY cannot become USD
+ --> tests/errors/units_money.qtl:2:19
+  |
+2 | t |> derive usd = price as USD |> show
+  |                   ^^^^^
+  = help: rates change, so multiply by yours: `price * (rate as (USD/TRY))`

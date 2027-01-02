@@ -2,6 +2,7 @@ use crate::chart::Chart;
 use crate::diag::Span;
 use crate::stats::Stat;
 use crate::types::Ty;
+use crate::units::Unit;
 
 #[derive(Clone, Debug)]
 pub struct Name {
@@ -52,6 +53,8 @@ pub enum ExprKind {
     Default(Box<Expr>, Box<Expr>),
     /// `a is missing` / `a is not missing`
     IsMissing(Box<Expr>, bool),
+    /// `a as km`, or `a as number` for none
+    As(Box<Expr>, Unit),
     Call(Name, Vec<Expr>),
     If(Box<Expr>, Block, Option<Block>),
     /// A file or a database, and which table in it.
@@ -94,6 +97,15 @@ pub enum JoinKind {
     Left,
 }
 
+/// Which rows a join brings together.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Matching {
+    /// Every row has to find exactly one.
+    pub one: bool,
+    /// For the last key, the latest value that is not later: `latest day`.
+    pub latest: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Agg {
     pub func: Name,
@@ -111,6 +123,7 @@ pub enum StepKind {
     Drop(Vec<Name>),
     DropMissing(Vec<Name>),
     Rename(Vec<(Name, Name)>),
+    Units(Vec<(Name, Unit)>),
     Sort(Vec<(Name, bool)>),
     /// Keeps the first row of those with the same values in these columns, or in all if none are
     /// named.
@@ -123,8 +136,7 @@ pub enum StepKind {
     Pivot(Vec<Name>, Name, Option<Vec<Expr>>, Agg),
     /// The columns to put into rows, and the names for their names and values.
     Unpivot(Vec<Name>, Name, Name),
-    /// The last is whether every row has to find exactly one.
-    Join(JoinKind, Name, Vec<Name>, bool),
+    Join(JoinKind, Name, Vec<Name>, Matching),
     /// What has to be true of the data.
     Expect(Vec<Rule>),
     Stat(Stat, Vec<Name>),
@@ -187,6 +199,9 @@ pub struct Import {
 #[derive(Debug, Default)]
 pub struct Program {
     pub imports: Vec<Import>,
+    /// The units that the script makes, for notebooks.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub units: Vec<Name>,
     /// Where the texts of the files start that it imports from. Every file has its own names.
     pub starts: Vec<usize>,
     pub funcs: Vec<Func>,

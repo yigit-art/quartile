@@ -131,9 +131,9 @@ pub fn read(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
                     return Err(format!(
                         "`{}` is {} in {}, but {} in {}{tip}",
                         new.name,
-                        Ty { base: a, maybe: false },
+                        Ty::new(a, false),
                         name(&found[first[c]]),
-                        Ty { base: b, maybe: false },
+                        Ty::new(b, false),
                         name(file)
                     ));
                 }

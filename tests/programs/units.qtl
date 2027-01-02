@@ -1,0 +1,36 @@
+# What is made can come in any order.
+unit crate = 24 bottle
+unit bottle
+let limit = 100 as TRY
+fn speed(d: float in km, t: float in hour) -> float in km/hour { d / t }
+let trips = table {
+  price = [120, 80, missing], distance = [10.0, 5.0, 2.5], duration = [0.5, 0.25, 0.1], n = [1, 2, 3]
+} |> units price: TRY, distance: km, duration: hour, n: crate
+trips
+   |> derive v = distance / duration, w = speed(distance, duration), mi = distance as mile
+   |> derive mins = duration as minute, b = n as bottle, r = round(distance / 3, 2), pace = 1 / v
+   |> show
+let paid = trips |> drop missing price
+# A number that is written out has the unit of the other side.
+paid |> where price > limit or price < 90 and price not in [5, 6]
+   |> derive d = price * 1.2 - 5, sq = sqrt(distance * distance), p = pow(distance, 2), m = max(price, 100)
+   |> derive rest = price % 7, whole = price // 7, back = -price, share = price / 300 as TRY, sign = sign(price)
+   |> show
+paid |> summarize { total = sum(price), var = variance(price), per = sum(price) / sum(distance), n = count(), some = distinct(price) } |> show
+paid |> window { before = previous(price), run = running_mean(price), r = rank(price), ch = change(price) } |> show
+paid |> derive half = price / 2 |> unpivot price, half to name, value |> show
+trips |> pivot price by n in [1, 3] { sum(distance) } |> show
+trips |> derive g = distance > 3 |> group g { mean = mean(distance), low = min(price ?? 0) } |> show
+table { km = [1.0, 2.0, 4.0, 3.5], ab = ["a", "a", "b", "b"] } |> units km: km |> compare km by ab |> show
+print((36 as (km/hour)) as (m/second), ((1 as mile) / (1 as km)) as number, 3 as crate as bottle, (1 as kWh) as (kW*hour))
+let mut t = 0.0 as TRY
+for i in 0..3 { t = t + limit * i }
+print(t / limit, if t > 50 { t } else { limit })
+# Money changes with a rate that the script has.
+let rate = 41.5 as (TRY/USD)
+let lira = 10 as USD * rate
+print(lira > 400 as TRY, lira, str(lira))
+# A day can move a date, and the words of this stay free for columns.
+table { unit = [1, 2], units = [3, 4], latest = [5, 6], number = [1, 1] } |> derive as_km = unit as km, day = @2026-01-01 + (units as day) |> show
+paid |> histogram distance
+paid |> plot price by distance

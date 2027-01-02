@@ -85,14 +85,14 @@ signatures! {
     Str3ToStr: (a: &'static str = STR, b: &'static str = STR, c: &'static str = STR) -> String = STR;
     StrIntToStr: (a: &'static str = STR, b: i64 = INT) -> String = STR;
     StrInt2ToStr: (a: &'static str = STR, b: i64 = INT, c: i64 = INT) -> String = STR;
-    StrToMaybeInt: (a: &'static str = STR) -> Option<i64> = Ty { base: Base::Int, maybe: true };
-    StrToMaybeFloat: (a: &'static str = STR) -> Option<f64> = Ty { base: Base::Float, maybe: true };
+    StrToMaybeInt: (a: &'static str = STR) -> Option<i64> = Ty::new(Base::Int, true);
+    StrToMaybeFloat: (a: &'static str = STR) -> Option<f64> = Ty::new(Base::Float, true);
     IntToStr: (a: i64 = INT) -> String = STR;
     FloatToStr: (a: f64 = FLOAT) -> String = STR;
     DateToInt: (a: Date = DATE) -> i64 = INT;
     DateToDate: (a: Date = DATE) -> Date = DATE;
     DateToStr: (a: Date = DATE) -> String = STR;
-    StrToMaybeDate: (a: &'static str = STR) -> Option<Date> = Ty { base: Base::Date, maybe: true };
+    StrToMaybeDate: (a: &'static str = STR) -> Option<Date> = Ty::new(Base::Date, true);
     DateIntToDate: (a: Date = DATE, b: i64 = INT) -> Date = DATE;
     TimeToInt: (a: Time = TIME) -> i64 = INT;
     TimeToDate: (a: Time = TIME) -> Date = DATE;
@@ -101,7 +101,7 @@ signatures! {
     TimeIntToTime: (a: Time = TIME, b: i64 = INT) -> Time = TIME;
     TimeFloatToTime: (a: Time = TIME, b: f64 = FLOAT) -> Time = TIME;
     Time2ToFloat: (a: Time = TIME, b: Time = TIME) -> f64 = FLOAT;
-    StrToMaybeTime: (a: &'static str = STR) -> Option<Time> = Ty { base: Base::Time, maybe: true };
+    StrToMaybeTime: (a: &'static str = STR) -> Option<Time> = Ty::new(Base::Time, true);
     BoolToStr: (a: bool = BOOL) -> String = STR;
 }
 
