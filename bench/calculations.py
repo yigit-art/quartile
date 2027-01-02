@@ -202,7 +202,7 @@ def attempt(seed, folder):
             [PROGRAM, "run", file], capture_output=True, text=True, encoding="utf-8", env=os.environ | extra, timeout=60
         )
         if expected is None or run.returncode:
-            if expected is not None or run.returncode != 1 or "error:" not in run.stderr:
+            if expected is not None or run.returncode != 1 or not run.stderr.startswith("error"):
                 problems.append(f"{way}: exit code {run.returncode}, expected {expected and expected[:2]}\n{run.stderr}")
             continue
         with open(answer, encoding="utf-8", newline="") as lines:

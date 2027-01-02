@@ -1263,7 +1263,9 @@ impl Checker<'_> {
                 let cause = say_form(&name, Ty::new(*base, table.schema[c].ty.maybe), fit);
                 let cause =
                     format!("`{name}` is text because of the way its values are written; {cause}");
-                e.help = Some(e.help.map_or(cause.clone(), |help| format!("{cause}; {help}")));
+                // Reading the text with a function would not know how it is written.
+                let help = e.help.filter(|h| !h.starts_with("`to_"));
+                e.help = Some(help.map_or(cause.clone(), |help| format!("{cause}; {help}")));
                 break;
             };
             let place = typed::place(&files::place(&self.dir, &load.file), &load.part, row);
