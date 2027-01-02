@@ -19,6 +19,8 @@ pub trait Aggregator: Default + Clone + Send + 'static {
     fn add_all(&mut self, values: &[i64]) {
         values.iter().for_each(|v| self.add(Self::In::read(*v)));
     }
+    /// So many more values may come.
+    fn expect(&mut self, _more: usize) {}
     fn merge(&mut self, later: Self);
     /// Called after at least one `add`.
     fn finish(self) -> Self::Out;
@@ -260,8 +262,11 @@ impl<A: Aggregator> Running for States<A> {
             });
             return;
         }
-        let some = |range| {
+        let some = |range: Range<usize>| {
             let mut states = vec![A::default(); n];
+            if let [only] = &mut states[..] {
+                only.expect(range.len());
+            }
             work(&mut states, range);
             states
         };
@@ -269,6 +274,9 @@ impl<A: Aggregator> Running for States<A> {
             true => parallel::map(values.len(), parts, some),
             false => parallel::pieces(values.len(), some),
         };
+        if let ([only], true) = (&mut self.0[..], A::HOLDS) {
+            only.expect(values.len());
+        }
         for part in states {
             for (a, b) in self.0.iter_mut().zip(part) {
                 a.merge(b);

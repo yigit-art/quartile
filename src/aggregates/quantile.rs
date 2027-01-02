@@ -1,4 +1,5 @@
 use super::{Aggregate, Aggregator, kind};
+use crate::ranks;
 
 pub const AGGREGATES: &[Aggregate] = &[Aggregate {
     name: "quantile",
@@ -18,6 +19,12 @@ impl Aggregator for Quantile {
     fn add(&mut self, v: f64) {
         self.0.push(v);
     }
+    fn add_all(&mut self, values: &[i64]) {
+        self.0.extend(values.iter().map(|v| f64::from_bits(*v as u64)));
+    }
+    fn expect(&mut self, more: usize) {
+        self.0.reserve(more);
+    }
     fn merge(&mut self, mut later: Self) {
         self.0.append(&mut later.0);
     }
@@ -29,9 +36,8 @@ impl Aggregator for Quantile {
             return f64::NAN;
         }
         let at = (self.0.len() - 1) as f64 * share;
-        let (_, low, above) = self.0.select_nth_unstable_by(at as usize, f64::total_cmp);
-        let high = above.iter().copied().min_by(f64::total_cmp);
-        between(*low, high.unwrap_or(*low), at.fract())
+        let (low, high) = ranks::pairs(&mut self.0, &[at as usize])[0];
+        between(low, high, at.fract())
     }
 }
 

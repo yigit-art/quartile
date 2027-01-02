@@ -18,6 +18,7 @@ crate-type = ["rlib", "cdylib"]
 encoding_rs = "0.8"
 jiff = { version = "1.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 memchr = "2"
+zmij = "1"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-case", "unicode-perl", "unicode-gencat"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

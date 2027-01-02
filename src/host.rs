@@ -6,10 +6,11 @@ pub use inner::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod inner {
     use crate::cell;
+    use crate::parallel;
     use std::borrow::Cow;
     use std::io::{IsTerminal, Result, Write};
     use std::path::Path;
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
 
     /// Texts in a file can hold commands for the terminal, which could hide or fake what is shown.
@@ -74,7 +75,25 @@ mod inner {
     }
 
     pub fn read_file(path: &Path) -> Result<Vec<u8>> {
-        std::fs::read(path)
+        // Copying a file into memory keeps one core busy, and the disk usually is not the limit.
+        const PART: usize = 8 << 20;
+        let file = std::fs::File::open(path)?;
+        let about = file.metadata()?;
+        if !about.is_file() || about.len() < 2 * PART as u64 {
+            return std::fs::read(path);
+        }
+        let file = crate::anywhere::Anywhere::new(file)?;
+        let mut all = vec![0; about.len() as usize];
+        let parts: Vec<_> = all.chunks_mut(PART).enumerate().map(Mutex::new).collect();
+        let read = parallel::tasks(parts.len(), |i| {
+            let (at, part) = &mut *parts[i].lock().unwrap();
+            file.read_all((*at * PART) as u64, part)
+        });
+        // It can get shorter at the same time.
+        match read.into_iter().collect::<Result<()>>() {
+            Ok(()) => Ok(all),
+            Err(_) => std::fs::read(path),
+        }
     }
 
     /// The names of the files in the folder of `path`.
@@ -86,6 +105,28 @@ mod inner {
 
     pub fn write_file(path: &Path, content: &[u8]) -> Result<()> {
         std::fs::write(path, content)
+    }
+
+    /// A file to write bit by bit.
+    pub struct Output(std::fs::File);
+
+    pub fn create(path: &Path) -> Result<Output> {
+        std::fs::File::create(path).map(Output)
+    }
+
+    impl Output {
+        pub fn finish(self) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    impl std::io::Write for Output {
+        fn write(&mut self, content: &[u8]) -> Result<usize> {
+            self.0.write(content)
+        }
+        fn flush(&mut self) -> Result<()> {
+            self.0.flush()
+        }
     }
 
     pub struct Clock(Instant);
@@ -116,7 +157,7 @@ mod inner {
 #[cfg(target_arch = "wasm32")]
 mod inner {
     use std::io::{Error, ErrorKind, Result};
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
     /// Everything printed since the start of the run.
@@ -154,6 +195,28 @@ mod inner {
         SAVED.lock().unwrap().push([name.as_bytes(), b"\n", content].concat());
         print(&format!("saved {name}\n"));
         Ok(())
+    }
+
+    pub struct Output(PathBuf, Vec<u8>);
+
+    pub fn create(path: &Path) -> Result<Output> {
+        Ok(Output(path.to_path_buf(), Vec::new()))
+    }
+
+    impl Output {
+        pub fn finish(self) -> Result<()> {
+            write_file(&self.0, &self.1)
+        }
+    }
+
+    impl std::io::Write for Output {
+        fn write(&mut self, content: &[u8]) -> Result<usize> {
+            self.1.extend_from_slice(content);
+            Ok(content.len())
+        }
+        fn flush(&mut self) -> Result<()> {
+            Ok(())
+        }
     }
 
     pub struct Clock;

@@ -3,6 +3,7 @@
 use crate::aggregates::between;
 use crate::keys;
 use crate::parallel;
+use crate::ranks;
 use crate::table::{Column, Table};
 use crate::text;
 use crate::types::*;
@@ -158,16 +159,9 @@ fn main_numbers(mut v: Vec<f64>) -> [f64; 7] {
     let n = v.len();
     let (min, max) =
         v.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
-    let mut sorted = 0;
-    let quarters = [0.25, 0.5, 0.75].map(|share| {
-        let at = (n - 1) as f64 * share;
-        // What is before the last quarter is smaller and not needed again.
-        let (_, low, above) =
-            v[sorted..].select_nth_unstable_by(at as usize - sorted, f64::total_cmp);
-        sorted = at as usize;
-        let high = above.iter().copied().min_by(f64::total_cmp);
-        between(*low, high.unwrap_or(*low), at.fract())
-    });
+    let places = [0.25, 0.5, 0.75].map(|share| (n - 1) as f64 * share);
+    let found = ranks::pairs(&mut v, &places.map(|at| at as usize));
+    let quarters = [0, 1, 2].map(|i| between(found[i].0, found[i].1, places[i].fract()));
     let mean = center(&mut v);
     let std = if n > 1 { (dot(&v, &v) / (n - 1) as f64).sqrt() } else { f64::NAN };
     [mean, std, min, quarters[0], quarters[1], quarters[2], max]

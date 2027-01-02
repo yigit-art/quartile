@@ -84,6 +84,7 @@ mod postgres;
 mod pq;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod profile;
+mod ranks;
 mod runtime;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod schema;

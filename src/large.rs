@@ -1226,19 +1226,29 @@ impl TextWriter {
         Ok(Self::Plain(BufWriter::new(File::create(path)?)))
     }
 
-    fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        match self {
-            Self::Plain(file) => file.write_all(bytes),
-            #[cfg(not(target_arch = "wasm32"))]
-            Self::Gzip(encoder) => encoder.write_all(bytes),
-        }
-    }
-
     fn finish(self) -> std::io::Result<()> {
         match self {
             Self::Plain(mut file) => file.flush(),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Gzip(encoder) => encoder.finish()?.flush(),
+        }
+    }
+}
+
+impl Write for TextWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Plain(file) => file.write(bytes),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Gzip(encoder) => encoder.write(bytes),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Plain(file) => file.flush(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Gzip(encoder) => encoder.flush(),
         }
     }
 }
@@ -1298,7 +1308,7 @@ impl Output {
                 file.write_all(rows.as_bytes()).map_err(|e| e.to_string())
             }
             Target::Csv(file, name) => {
-                file.write_all(&csv::rows(batch, name)).map_err(|e| e.to_string())
+                csv::write_rows(batch, name, file).map_err(|e| e.to_string())
             }
             #[cfg(not(target_arch = "wasm32"))]
             Target::Parquet(writer) => writer.add(batch),

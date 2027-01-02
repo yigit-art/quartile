@@ -240,12 +240,18 @@ impl Reader {
     }
 
     pub fn intern(&mut self, s: &str) -> i64 {
+        self.intern_new(s).0
+    }
+
+    /// Also says whether the text is not one of the recent ones.
+    pub fn intern_new(&mut self, s: &str) -> (i64, bool) {
         let hash = hash(s);
         let recent = &mut self.0[(hash >> 32) as usize % (1 << 14)];
-        if recent.1 < 0 || recent.0 != hash || get(recent.1) != s {
+        let is_new = recent.1 < 0 || recent.0 != hash || get(recent.1) != s;
+        if is_new {
             *recent = (hash, intern_hashed(s, hash));
         }
-        recent.1
+        (recent.1, is_new)
     }
 
     /// Whether most of the texts are new to this reader.

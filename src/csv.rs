@@ -4,6 +4,7 @@
 //! have had so far. When a later value shows that to be wrong, the column is
 //! read again as the type that fits every value.
 use crate::ast;
+use crate::column::PIECE;
 use crate::date;
 use crate::encoding;
 use crate::forms::Form;
@@ -11,14 +12,15 @@ use crate::host;
 use crate::kept;
 use crate::parallel;
 use crate::table::{Column, Table};
-use crate::text::Reader;
+use crate::text::{self, Reader};
 use crate::typed::Wanted;
 use crate::types::*;
 use encoding_rs::Encoding;
 use memchr::{memchr, memchr2};
 use std::borrow::Cow;
+use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 
 const MISSING_WORDS: &[&str] = &["", "NA", "N/A", "NaN", "nan", "null", "NULL"];
 
@@ -156,13 +158,15 @@ fn short_float(s: &str) -> Option<f64> {
         match b {
             b'0'..=b'9' => {
                 value = value * 10 + (b - b'0') as u64;
-                decimals = decimals.map(|d: i32| d + 1);
+                decimals = decimals.map(|d: usize| d + 1);
             }
             b'.' if decimals.is_none() => decimals = Some(0),
             _ => return None,
         }
     }
-    let v = value as f64 / 10f64.powi(decimals.filter(|d| *d < digits.len() as i32 - 1)?);
+    const TENS: [f64; 16] =
+        [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15];
+    let v = value as f64 / TENS[decimals.filter(|d| *d < digits.len() - 1)?];
     Some(if negative { -v } else { v })
 }
 
@@ -174,13 +178,40 @@ struct Part {
     missing: usize,
     /// Whether earlier values were read as another type.
     stale: bool,
+    texts: Texts,
 }
+
+/// A part that is read.
+struct Done {
+    rows: usize,
+    base: Option<Base>,
+    missing: usize,
+    is_loose: bool,
+    /// `None` if they have to be read again.
+    values: Option<Column>,
+}
+
+/// What is known about the texts of a part.
+enum Texts {
+    /// So many were read, and so many of them were new.
+    Few(usize, usize),
+    /// Most are different, so they get loose numbers, see `loose.rs`: for now `LOOSE` and their
+    /// place in this list.
+    Loose(Vec<&'static str>),
+}
+
+/// So many texts show whether most are different.
+const LOOKS: usize = 1 << 13;
 
 impl Part {
     fn see(&mut self, cell: &Cell, form: Option<&Form>, ids: &mut Reader) {
         if is_missing(&cell.text) {
             self.missing += 1;
             self.values.push(self.base.unwrap_or(Base::Str).missing());
+            return;
+        }
+        if self.base == Some(Base::Str) {
+            self.see_text(cell, ids);
             return;
         }
         if let Some(v) = self.base.and_then(|b| convert(b, form, cell, ids)) {
@@ -198,6 +229,51 @@ impl Part {
         }
         self.base = Some(base);
         self.values.push(v);
+    }
+
+    fn see_text(&mut self, cell: &Cell, ids: &mut Reader) {
+        let v = match (&mut self.texts, &cell.text) {
+            (Texts::Loose(all), Cow::Borrowed(s)) => {
+                // SAFETY: `parse` is only told to do this for bytes that stay where they are.
+                all.push(unsafe { std::mem::transmute::<&str, &'static str>(s) });
+                text::LOOSE + all.len() as i64 - 1
+            }
+            (Texts::Loose(_), Cow::Owned(s)) => ids.intern(s),
+            (Texts::Few(all, new), s) => {
+                let (v, is_new) = ids.intern_new(s);
+                (*all, *new) = (*all + 1, *new + is_new as usize);
+                if *all == LOOKS && *new * 2 > LOOKS {
+                    // Those before get one too, so that all numbers are near each other.
+                    let mut all = Vec::new();
+                    for v in self.values.iter_mut().filter(|v| !Base::Str.is_missing(**v)) {
+                        all.push(text::get(*v));
+                        *v = text::LOOSE + all.len() as i64 - 1;
+                    }
+                    self.texts = Texts::Loose(all);
+                }
+                v
+            }
+        };
+        self.values.push(v);
+    }
+
+    fn done(mut self) -> Done {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let (Texts::Loose(all), false) = (&self.texts, self.stale) {
+            let first = text::add_loose(all).start;
+            let loose = self.values.iter_mut().filter(|v| **v >= text::LOOSE);
+            loose.for_each(|v| *v += first - text::LOOSE);
+        }
+        Done {
+            rows: self.values.len(),
+            base: self.base,
+            missing: self.missing,
+            is_loose: matches!(self.texts, Texts::Loose(_)) && !self.stale,
+            values: match self.base {
+                Some(base) if !self.stale => Some(Column::packed(self.values, base)),
+                _ => None,
+            },
+        }
     }
 }
 
@@ -243,9 +319,15 @@ pub fn from_bytes(
     sep: u8,
     part: &ast::Part,
     types: &[Wanted],
+    loose: bool,
 ) -> Result<Table, String> {
     let src = encoding::text(bytes, part)?;
-    parse(&src, sep, types)
+    let (table, is_loose) = parse(&src, sep, types, loose)?;
+    if is_loose {
+        // The texts are where they are in it.
+        std::mem::forget(src);
+    }
+    Ok(table)
 }
 
 /// The header of a file.
@@ -388,7 +470,8 @@ fn next_row(b: &[u8], sep: u8, from: usize, to: usize) -> usize {
 /// Splits rows between cores. Nobody can see at a line end whether it is in a quoted cell, so each
 /// core assumes that it is not, and where the one before it ends shows whether that was right.
 fn split(body: &str, sep: u8) -> Vec<&str> {
-    let parts = parallel::cores().min(body.len() / 200_000).max(1);
+    // A part should fit in the cache, but starting threads for less than this takes too long.
+    let parts = (body.len() / (4 << 20)).max(parallel::cores().min(body.len() / 200_000)).max(1);
     let b = body.as_bytes();
     let guesses: Vec<usize> = (0..=parts)
         .map(|i| match body.len() * i / parts {
@@ -399,8 +482,7 @@ fn split(body: &str, sep: u8) -> Vec<&str> {
     if parts == 1 || memchr(b'"', b).is_none() {
         return guesses.windows(2).map(|w| &body[w[0]..w[1].max(w[0])]).collect();
     }
-    let ends =
-        parallel::each((0..parts).collect(), |i| next_row(b, sep, guesses[i], guesses[i + 1]));
+    let ends = parallel::tasks(parts, |i| next_row(b, sep, guesses[i], guesses[i + 1]));
     let mut start = 0;
     (0..parts)
         .map(|i| {
@@ -461,7 +543,9 @@ impl Scan {
     /// `line` is where the text starts in the file.
     pub fn add(&mut self, text: &str, line: usize, layout: &Layout) -> Result<(), String> {
         let (width, sep) = (layout.width, layout.sep);
-        let parts = parallel::each(split(text, sep), |chunk| -> Result<_, String> {
+        let chunks = split(text, sep);
+        let parts = parallel::tasks(chunks.len(), |i| -> Result<_, String> {
+            let chunk = chunks[i];
             let mut seen: Vec<_> = self.first.iter().map(|base| (*base, 0)).collect();
             let mut rows = 0;
             each_cell(chunk, sep, width, |c, cell| {
@@ -515,7 +599,9 @@ pub fn read_known(
     bases: &[Base],
     needed: &[bool],
 ) -> Option<(Vec<Column>, usize)> {
-    let parts = parallel::each(split(text, layout.sep), |chunk| {
+    let chunks = split(text, layout.sep);
+    let parts = parallel::tasks(chunks.len(), |i| {
+        let chunk = chunks[i];
         let mut ids = Reader::default();
         let mut columns: Vec<Vec<i64>> = vec![Vec::new(); layout.width];
         let (mut rows, mut fit) = (0, true);
@@ -544,21 +630,32 @@ pub fn read_known(
     Some((all.into_iter().map(|c| c.concat().into()).collect(), rows))
 }
 
-/// Of `types`, only the columns that are text matter here.
-pub fn parse(src: &str, sep: u8, types: &[Wanted]) -> Result<Table, String> {
+/// Of `types`, only the columns that are text matter here. With `loose`, texts can have loose numbers;
+/// then this also says so, and `src` has to stay in memory.
+fn parse(src: &str, sep: u8, types: &[Wanted], loose: bool) -> Result<(Table, bool), String> {
     let (mut layout, start) = Layout::read(src, sep)?;
     let first = layout.first_types(types);
     let (names, width, sep, forms) = (layout.names, layout.width, layout.sep, layout.forms);
     let body = &src[start..];
     let chunks = split(body, sep);
-    let read = parallel::each(chunks.clone(), |chunk| -> Result<_, (usize, Option<usize>)> {
+    // Each part is packed while it is still in the cache. Of one that may have to be read again,
+    // only the type matters.
+    let read = parallel::tasks(chunks.len(), |i| -> Result<_, (usize, Option<usize>)> {
         let mut ids = Reader::default();
         let mut part: Vec<Part> = first
             .iter()
-            .map(|base| Part { base: *base, values: Vec::new(), missing: 0, stale: false })
+            .map(|base| Part {
+                base: *base,
+                values: Vec::new(),
+                missing: 0,
+                stale: false,
+                // More than are ever read.
+                texts: Texts::Few(if loose { 0 } else { LOOKS }, 0),
+            })
             .collect();
-        each_cell(chunk, sep, width, |c, cell| part[c].see(cell, forms[c].as_ref(), &mut ids))?;
-        Ok(part)
+        let see = |c: usize, cell: &Cell| part[c].see(cell, forms[c].as_ref(), &mut ids);
+        each_cell(chunks[i], sep, width, see)?;
+        Ok(part.into_iter().map(Part::done).collect::<Vec<Done>>())
     });
     let mut parts = Vec::new();
     for (chunk, part) in chunks.iter().zip(read) {
@@ -568,55 +665,44 @@ pub fn parse(src: &str, sep: u8, types: &[Wanted]) -> Result<Table, String> {
             bad_row(line, found, width)
         })?);
     }
+    let is_loose = parts.iter().flatten().any(|p| p.is_loose);
     let bases: Vec<Base> = (0..width)
         .map(|c| parts.iter().map(|p| p[c].base).fold(None, common).unwrap_or(Base::Str))
         .collect();
+    let rows = parts.iter().map(|p| p[0].rows).sum();
+    let missing: Vec<usize> =
+        (0..width).map(|c| parts.iter().map(|p| p[c].missing).sum()).collect();
 
     // Read the columns again that turned out to have another type.
-    let parts = parallel::each(chunks.into_iter().zip(parts).collect(), |(chunk, mut part)| {
-        let mut again = vec![false; width];
-        for (c, p) in part.iter_mut().enumerate() {
-            match p.base {
-                None => p.values.fill(bases[c].missing()),
-                Some(b) if p.stale || b != bases[c] => {
-                    again[c] = true;
-                    p.values.clear();
-                }
-                _ => {}
-            }
-        }
-        if again.contains(&true) {
+    let parts = parallel::tasks(chunks.len(), |i| {
+        let fits = |(p, base): (&Done, &Base)| match &p.values {
+            Some(values) if p.base == Some(*base) => Some(values.clone()),
+            _ => None,
+        };
+        let fitting: Vec<Option<Column>> = parts[i].iter().zip(&bases).map(fits).collect();
+        let mut again = vec![Vec::new(); width];
+        if fitting.iter().any(Option::is_none) {
             let mut ids = Reader::default();
-            let _ = each_cell(chunk, sep, width, |c, cell| {
-                if again[c] {
+            let _ = each_cell(chunks[i], sep, width, |c, cell| {
+                if fitting[c].is_none() {
                     let missing = is_missing(&cell.text);
                     let v = if missing {
                         None
                     } else {
                         convert(bases[c], forms[c].as_ref(), cell, &mut ids)
                     };
-                    part[c].values.push(v.unwrap_or(bases[c].missing()));
+                    again[c].push(v.unwrap_or(bases[c].missing()));
                 }
             });
         }
-        part
+        let one = |(c, (fits, again)): (usize, (Option<Column>, Vec<i64>))| {
+            fits.unwrap_or_else(|| Column::packed(again, bases[c]))
+        };
+        fitting.into_iter().zip(again).enumerate().map(one).collect::<Vec<_>>()
     });
-    let rows = parts.iter().map(|p| p[0].values.len()).sum();
-    let mut missing = vec![0; width];
-    let mut by_column: Vec<Vec<Vec<i64>>> = (0..width).map(|_| Vec::new()).collect();
-    for part in parts {
-        for (c, p) in part.into_iter().enumerate() {
-            missing[c] += p.missing;
-            by_column[c].push(p.values);
-        }
-    }
-    let columns = by_column
-        .into_iter()
-        .zip(&bases)
-        .map(|(mut list, base)| {
-            Column::packed(if list.len() == 1 { list.pop().unwrap() } else { list.concat() }, *base)
-        })
-        .collect();
+    let columns = parallel::tasks(width, |c| {
+        Column::join(parts.iter().map(|p| p[c].clone()).collect(), bases[c])
+    });
     let schema = names
         .into_iter()
         .zip(bases.iter().zip(missing))
@@ -628,7 +714,7 @@ pub fn parse(src: &str, sep: u8, types: &[Wanted]) -> Result<Table, String> {
             made: 0,
         })
         .collect();
-    Ok(Table { schema: Arc::new(schema), columns, rows, large: None })
+    Ok((Table { schema: Arc::new(schema), columns, rows, large: None }, is_loose))
 }
 
 /// Calls `f(column, cell)` for every cell. Fails with the byte offset of
@@ -672,44 +758,140 @@ fn each_cell<'a>(
 }
 
 pub fn write(table: &Table, path: &Path) -> std::io::Result<()> {
-    host::write_file(path, &[header(&table.schema, path), rows(table, path)].concat())
+    let mut file = host::create(path)?;
+    file.write_all(&header(&table.schema, path))?;
+    write_rows(table, path, &mut file)?;
+    file.finish()
 }
 
-fn quote(s: &str, sep: char) -> Cow<'_, str> {
-    if s.contains([sep, '"', '\n', '\r']) {
-        format!("\"{}\"", s.replace('"', "\"\"")).into()
-    } else {
-        s.into()
+fn must_quote(s: &str, sep: u8) -> bool {
+    s.bytes().any(|b| b == sep || matches!(b, b'"' | b'\n' | b'\r'))
+}
+
+fn quote(s: &str, sep: u8) -> Cow<'_, str> {
+    match must_quote(s, sep) {
+        true => format!("\"{}\"", s.replace('"', "\"\"")).into(),
+        false => s.into(),
     }
 }
 
 /// The first line of a file that is written.
 pub fn header(schema: &Schema, path: &Path) -> Vec<u8> {
-    let sep = separator(path) as char;
+    let sep = separator(path);
     let names: Vec<_> = schema.iter().map(|f| quote(&f.name, sep)).collect();
-    (names.join(&sep.to_string()) + "\n").into_bytes()
+    (names.join(&(sep as char).to_string()) + "\n").into_bytes()
 }
 
-/// The other lines.
-pub fn rows(table: &Table, path: &Path) -> Vec<u8> {
-    let sep = separator(path) as char;
-    let parts = parallel::map(table.rows, parallel::parts(table.rows), |range| {
-        let mut out = String::new();
-        for r in range {
-            for (c, col) in table.columns.iter().enumerate() {
-                if c > 0 {
-                    out.push(sep);
-                }
-                let base = table.schema[c].ty.base;
-                if !base.is_missing(col[r]) {
-                    out += &quote(&crate::table::value_text(base, col[r]), sep);
-                }
-            }
-            out.push('\n');
+/// A whole number, two digits at a time.
+fn write_int(v: i64, out: &mut Vec<u8>) {
+    let (mut rest, mut digits, mut at) = (v.unsigned_abs(), [0; 20], 20);
+    if v < 0 {
+        out.push(b'-');
+    }
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
         }
-        out
+    }
+    out.extend_from_slice(&digits[at..]);
+}
+
+/// The same as `float_text`. Most numbers in files have few decimals, and those are written as whole
+/// numbers with a point in them: of at most 15 digits, only one number is this close to a float.
+fn write_float(v: f64, out: &mut Vec<u8>) {
+    let scaled = (v * 1e4).round();
+    if scaled.abs() < 1e15 && scaled / 1e4 == v && scaled.abs() >= 1.0 {
+        let all = scaled.abs() as u64;
+        if v < 0.0 {
+            out.push(b'-');
+        }
+        write_int((all / 10_000) as i64, out);
+        let part = all % 10_000;
+        let digits = [part / 1000, part / 100 % 10, part / 10 % 10, part % 10];
+        let used = digits.iter().rposition(|d| *d > 0).map_or(1, |n| n + 1);
+        out.push(b'.');
+        out.extend(digits[..used].iter().map(|d| b'0' + *d as u8));
+        return;
+    }
+    if (1e-4..1e16).contains(&v.abs()) {
+        let mut room = zmij::Buffer::new();
+        let text = room.format_finite(v).as_bytes();
+        let decimals = text.iter().rev().take_while(|b| **b != b'.').count() as i64;
+        // If exactly half a digit is left out, the text could end in either of two digits. A float
+        // has as many decimals as it has bits after the point.
+        let bits = v.to_bits();
+        let end = (bits & ((1 << 52) - 1) | 1 << 52).trailing_zeros() as i64;
+        if 1075 - (bits >> 52 & 0x7ff) as i64 - end != decimals + 1 {
+            out.extend_from_slice(text);
+            return;
+        }
+    }
+    out.extend_from_slice(crate::table::float_text(v).as_bytes());
+}
+
+/// The other lines. Each core makes some of them, and writes them when those before are written.
+pub fn write_rows(
+    table: &Table,
+    path: &Path,
+    file: &mut (impl Write + Send),
+) -> std::io::Result<()> {
+    const ROWS: usize = 16 * PIECE;
+    let sep = separator(path);
+    let bases: Vec<Base> = table.schema.iter().map(|f| f.ty.base).collect();
+    let (state, changed) = (Mutex::new((0, file, Ok(()))), Condvar::new());
+    // Memory to use again, for lines and for the values of some rows, column by column.
+    let rooms = Mutex::new(Vec::new());
+    parallel::queue(table.rows.div_ceil(ROWS), parallel::cores(), |part| {
+        let room = rooms.lock().unwrap().pop();
+        let (mut out, mut values) =
+            room.unwrap_or_else(|| (Vec::new(), vec![0; bases.len() * PIECE]));
+        let range = part * ROWS..table.rows.min((part + 1) * ROWS);
+        for start in range.clone().step_by(PIECE) {
+            let rows = range.end.min(start + PIECE) - start;
+            for (column, values) in table.columns.iter().zip(values.chunks_mut(PIECE)) {
+                let copy = |_, from: &[i64]| values[..rows].copy_from_slice(from);
+                column.values().each(start..start + rows, copy);
+            }
+            for r in 0..rows {
+                for (c, base) in bases.iter().enumerate() {
+                    if c > 0 {
+                        out.push(sep);
+                    }
+                    let v = values[c * PIECE + r];
+                    if base.is_missing(v) {
+                        continue;
+                    }
+                    match base {
+                        Base::Int => write_int(v, &mut out),
+                        Base::Float => write_float(f64::from_bits(v as u64), &mut out),
+                        Base::Str => {
+                            let s = text::get(v);
+                            match must_quote(s, sep) {
+                                true => out.extend_from_slice(quote(s, sep).as_bytes()),
+                                false => out.extend_from_slice(s.as_bytes()),
+                            }
+                        }
+                        _ => out.extend_from_slice(crate::table::value_text(*base, v).as_bytes()),
+                    }
+                }
+                out.push(b'\n');
+            }
+        }
+        let is_early = |s: &mut (usize, _, std::io::Result<()>)| s.0 != part;
+        let mut now = changed.wait_while(state.lock().unwrap(), is_early).unwrap();
+        if now.2.is_ok() {
+            now.2 = now.1.write_all(&out);
+        }
+        now.0 += 1;
+        drop(now);
+        changed.notify_all();
+        out.clear();
+        rooms.lock().unwrap().push((out, values));
     });
-    parts.concat().into_bytes()
+    state.into_inner().unwrap().2
 }
 
 #[cfg(test)]
@@ -758,13 +940,41 @@ mod tests {
             assert_eq!(separator_in(header.as_bytes(), b','), sep, "{header}");
             assert_eq!(separator_in(header.as_bytes(), b'\t'), b'\t', "{header}");
         }
-        let t = parse("name;\"note, long\"\nAda;\"x;y\"\nBob;3,5\n", b',', &[]).unwrap();
+        let t = parse("name;\"note, long\"\nAda;\"x;y\"\nBob;3,5\n", b',', &[], false).unwrap().0;
         assert_eq!(
             t.schema.iter().map(|f| &f.name[..]).collect::<Vec<_>>(),
             ["name", "note, long"]
         );
         let notes: Vec<_> = t.columns[1].iter().map(|v| crate::text::get(*v)).collect();
         assert_eq!(notes, ["x;y", "3,5"]);
+    }
+
+    #[test]
+    fn numbers_are_written_as_elsewhere() {
+        let mut n = 1u64;
+        let same = |v: f64| {
+            let mut out = Vec::new();
+            write_float(v, &mut out);
+            assert_eq!(String::from_utf8(out).unwrap(), crate::table::float_text(v));
+        };
+        for v in [0.0, -0.0, 1.0, -0.5, 1e-4, 0.1 + 0.2, 99999999999.9999, 1e15, 1e16, 5e-324] {
+            same(v);
+            same(-v);
+        }
+        for i in 0..200_000 {
+            n = n.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+            let whole = (n >> 14) as i64 >> (n % 50);
+            same(whole as f64 / 10f64.powi(i % 9));
+            same(f64::from_bits(n));
+            same(f64::from_bits(n >> 12 | (1000 + n % 80) << 52));
+            // With few bits, so that there are ties.
+            same((n >> (11 + n % 30)) as f64 / (1u64 << (n % 40)) as f64);
+        }
+        for v in [0, 7, -10, i64::MAX, i64::MIN + 1] {
+            let mut out = Vec::new();
+            write_int(v, &mut out);
+            assert_eq!(String::from_utf8(out).unwrap(), v.to_string());
+        }
     }
 
     #[test]
@@ -796,8 +1006,10 @@ mod tests {
             "a,b,c,d,e,f,g\n,1,1,true,,2026-01-02,\n1,2.5,x,,,2026-02-30,2026-01-02\n2,,3,7,,,\n",
             b',',
             &[],
+            false,
         )
-        .unwrap();
+        .unwrap()
+        .0;
         let types: Vec<String> = table.schema.iter().map(|f| f.ty.to_string()).collect();
         assert_eq!(types, ["int?", "float?", "str", "str?", "str?", "str?", "date?"]);
         assert_eq!(table.columns[1][0], 1f64.to_bits() as i64);

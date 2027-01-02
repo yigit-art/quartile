@@ -148,6 +148,8 @@ pub struct Wish<'a> {
     /// values are not there yet.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub later: bool,
+    /// Whether the text of a file can stay in memory as a whole, if that saves time.
+    pub loose: bool,
     /// The types that it gives to columns. Those that are to be text are not read as numbers.
     pub types: &'a [Wanted],
 }
@@ -214,7 +216,9 @@ fn read_plain(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
         None => host::read_file(path).map_err(|e| cannot_read(path, e)),
     };
     match format {
-        Format::Csv => csv::from_bytes(bytes()?, csv::separator(name), part, wish.types),
+        Format::Csv => {
+            csv::from_bytes(bytes()?, csv::separator(name), part, wish.types, wish.loose)
+        }
         Format::Json | Format::JsonLines => json::read(encoding::text(bytes()?, part)?),
         #[cfg(not(target_arch = "wasm32"))]
         Format::Parquet => {
@@ -331,7 +335,7 @@ fn write_gzip(table: &Table, path: &Path, name: &Path) -> std::io::Result<()> {
         let format = Format::of(name);
         if format == Format::Csv {
             encoder.write_all(&csv::header(&table.schema, name))?;
-            encoder.write_all(&csv::rows(table, name))?;
+            csv::write_rows(table, name, &mut encoder)?;
         } else {
             encoder.write_all(&json::write(table, format == Format::Json))?;
         }

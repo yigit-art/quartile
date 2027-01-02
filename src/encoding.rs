@@ -2,6 +2,7 @@
 //! of a file tells its encoding for sure, so without one the script has to name it.
 use crate::ast::Part;
 use crate::diag::closest;
+use crate::parallel;
 use encoding_rs::{DecoderResult, Encoding, UTF_8, UTF_16BE, UTF_16LE, WINDOWS_1252, WINDOWS_1254};
 use std::borrow::Cow;
 
@@ -84,6 +85,10 @@ impl Decoder {
 /// The text of a whole file.
 pub fn text(bytes: Vec<u8>, part: &Part) -> Result<String, String> {
     let Some(encoding) = of(&bytes, part)? else {
+        if is_utf8(&bytes) {
+            // SAFETY: every part of it is.
+            return Ok(unsafe { String::from_utf8_unchecked(bytes) });
+        }
         return String::from_utf8(bytes).map_err(|e| {
             let at = e.utf8_error().valid_up_to();
             not_utf8(e.as_bytes(), at, 1)
@@ -92,6 +97,22 @@ pub fn text(bytes: Vec<u8>, part: &Part) -> Result<String, String> {
     let mut out = Vec::with_capacity(bytes.len());
     Decoder::new(encoding).add(&bytes, true, &mut out)?;
     Ok(String::from_utf8(out).expect("decoders give UTF-8"))
+}
+
+/// Looks at parts on all cores. Each begins with the first byte of a character.
+fn is_utf8(bytes: &[u8]) -> bool {
+    const PART: usize = 1 << 20;
+    let goes_on = |b: &u8| *b & 0xC0 == 0x80;
+    let start = |i: usize| {
+        let at = bytes.len().min(i * PART);
+        at + bytes[at..].iter().take(3).take_while(|b| goes_on(b)).count()
+    };
+    parallel::tasks(bytes.len().div_ceil(PART), |i| {
+        let from = if i == 0 { 0 } else { start(i) };
+        std::str::from_utf8(&bytes[from..start(i + 1)]).is_ok()
+    })
+    .into_iter()
+    .all(|fine| fine)
 }
 
 /// What to say of a file that is not UTF-8. `at` is the first bad byte, and `line` where `bytes`

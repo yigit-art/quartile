@@ -1087,8 +1087,11 @@ impl Checker<'_> {
                     Some(id) => *id,
                     None => {
                         let id = self.tables.len();
-                        let mut wish =
-                            Wish { words: self.words.as_ref(), later: false, types: &wanted };
+                        let mut wish = Wish {
+                            words: self.words.as_ref(),
+                            types: &wanted,
+                            ..Default::default()
+                        };
                         // Tests run, so they need the data itself.
                         let described = self.described.filter(|_| !self.in_test);
                         let keep = match described {
@@ -1101,8 +1104,8 @@ impl Checker<'_> {
                         let in_cell = crate::cell::is_on();
                         #[cfg(target_arch = "wasm32")]
                         let in_cell = false;
-                        wish.later = keep.is_none()
-                            && !in_cell
+                        wish.loose = keep.is_none() && !in_cell && !cfg!(target_arch = "wasm32");
+                        wish.later = wish.loose
                             && wish.words.is_some()
                             && wanted.is_empty()
                             && !crate::many::is_pattern(&path);

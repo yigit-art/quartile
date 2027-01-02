@@ -1,4 +1,5 @@
 use super::{Aggregate, Aggregator, kind};
+use crate::ranks;
 
 pub const AGGREGATES: &[Aggregate] = &[Aggregate {
     name: "median",
@@ -18,6 +19,12 @@ impl Aggregator for Median {
     fn add(&mut self, v: f64) {
         self.0.push(v);
     }
+    fn add_all(&mut self, values: &[i64]) {
+        self.0.extend(values.iter().map(|v| f64::from_bits(*v as u64)));
+    }
+    fn expect(&mut self, more: usize) {
+        self.0.reserve(more);
+    }
     fn merge(&mut self, mut later: Self) {
         self.0.append(&mut later.0);
     }
@@ -25,14 +32,9 @@ impl Aggregator for Median {
         if self.0.iter().any(|v| v.is_nan()) {
             return f64::NAN;
         }
-        let half = self.0.len() / 2;
         let even = self.0.len().is_multiple_of(2);
-        let (below, middle, _) = self.0.select_nth_unstable_by(half, f64::total_cmp);
-        if even {
-            let left = below.iter().copied().max_by(f64::total_cmp).unwrap();
-            left + (*middle - left) / 2.0
-        } else {
-            *middle
-        }
+        let half = (self.0.len() - 1) / 2;
+        let (left, right) = ranks::pairs(&mut self.0, &[half])[0];
+        if even { left + (right - left) / 2.0 } else { left }
     }
 }
