@@ -40,7 +40,7 @@ Other small things:
 - a script in `examples/` that answers a real question with open data
 - a translation of the README
 
-Larger things, best discussed in an issue first: times of day, more kinds of charts,
+Larger things, best discussed in an issue first: more kinds of charts,
 extensions for other editors, faster CSV reading.
 
 ## Working on the code
