@@ -50,6 +50,9 @@ mod inner {
         if cell::is_on() {
             cell::fail(message);
         }
+        // Several threads can find errors at the same time, and the first one is enough.
+        static ONLY_ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _first = ONLY_ONE.lock();
         let _ = std::io::stdout().flush();
         eprintln!("error: {}", harmless(message, std::io::stderr().is_terminal()));
         std::process::exit(1)
