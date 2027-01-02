@@ -1,9 +1,10 @@
 //! The values of a column. Most columns hold small numbers, so most are kept in 1, 2 or 4 bytes
 //! for each value instead of 8: that is less to read from memory, and more fits into it.
-use crate::parallel::{self, Buffer};
+use crate::parallel::{self, Buffer, Cells};
 use crate::sieve::{self, Chosen};
 use crate::types::{Base, MISSING};
 use std::ops::{Deref, Range};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, OnceLock};
 
 /// So many values are made wide at once. They fit in the fastest cache.
@@ -80,6 +81,8 @@ pub trait Code: Copy + Send + Sync + PartialEq + 'static {
     fn wide(self) -> i64;
     /// Without a check.
     fn from(wide: i64) -> Self;
+    /// Codes for values in the opposite order. `MISSING` stays.
+    fn turned(self) -> Self;
 }
 
 macro_rules! code {
@@ -93,6 +96,10 @@ macro_rules! code {
             #[inline(always)]
             fn from(wide: i64) -> Self {
                 wide as $t
+            }
+            #[inline(always)]
+            fn turned(self) -> Self {
+                (<$t>::MAX - 1).wrapping_sub(self)
             }
         }
     )*};
@@ -398,6 +405,92 @@ impl Column {
             .into(),
             Kept::Narrow(n) => n.change(|codes| codes.pick(index)),
         }
+    }
+
+    /// Like `pick`, for several columns at once and without an index for all rows: `find` gives the
+    /// rows for a piece of the result, which begins with its first argument. It can also say that
+    /// this does not work out, and then there is no result.
+    pub fn pick_all(
+        columns: &[(&Column, i64)],
+        rows: usize,
+        find: impl Fn(usize, &mut [u32]) -> bool + Sync,
+    ) -> Option<Vec<Column>> {
+        enum To<'a> {
+            Wide(Cells<i64>, &'a [i64], i64),
+            One(Cells<u8>, &'a [u8]),
+            Two(Cells<u16>, &'a [u16]),
+            Four(Cells<u32>, &'a [u32]),
+        }
+        enum Room {
+            Wide(Buffer<i64>),
+            One(Buffer<u8>),
+            Two(Buffer<u16>),
+            Four(Buffer<u32>),
+        }
+        /// # Safety
+        /// No other thread may write there.
+        unsafe fn put<T: Copy>(to: &Cells<T>, from: &[T], none: T, start: usize, index: &[u32]) {
+            let out = unsafe { to.slice(start..start + index.len()) };
+            for (o, row) in out.iter_mut().zip(index) {
+                *o = from.get(*row as usize).copied().unwrap_or(none);
+            }
+        }
+        let room = |(column, _): &(&Column, i64)| match column.narrow().map(|n| &n.codes) {
+            None => Room::Wide(Buffer::new(rows)),
+            Some(Codes::One(_)) => Room::One(Buffer::new(rows)),
+            Some(Codes::Two(_)) => Room::Two(Buffer::new(rows)),
+            Some(Codes::Four(_)) => Room::Four(Buffer::new(rows)),
+        };
+        let mut rooms: Vec<Room> = columns.iter().map(room).collect();
+        let places = rooms.iter_mut().zip(columns).map(|(room, (column, missing))| {
+            match (room, column.narrow().map(|n| &n.codes)) {
+                (Room::One(b), Some(Codes::One(c))) => To::One(b.cells(), c),
+                (Room::Two(b), Some(Codes::Two(c))) => To::Two(b.cells(), c),
+                (Room::Four(b), Some(Codes::Four(c))) => To::Four(b.cells(), c),
+                (Room::Wide(b), _) => To::Wide(b.cells(), column, *missing),
+                _ => unreachable!(),
+            }
+        });
+        let places: Vec<To> = places.collect();
+        let works = AtomicBool::new(true);
+        parallel::pieces(rows, |range| {
+            let mut index = [0; PIECE];
+            for start in range.clone().step_by(PIECE) {
+                let index = &mut index[..PIECE.min(range.end - start)];
+                if !works.load(Relaxed) {
+                    return;
+                }
+                if !find(start, index) {
+                    return works.store(false, Relaxed);
+                }
+                for place in &places {
+                    // SAFETY: the pieces do not overlap.
+                    unsafe {
+                        match place {
+                            To::Wide(to, from, missing) => put(to, from, *missing, start, index),
+                            To::One(to, from) => put(to, from, u8::MAX, start, index),
+                            To::Two(to, from) => put(to, from, u16::MAX, start, index),
+                            To::Four(to, from) => put(to, from, u32::MAX, start, index),
+                        }
+                    }
+                }
+            }
+        });
+        drop(places);
+        if !works.into_inner() {
+            return None;
+        }
+        // SAFETY: the pieces cover all rows.
+        let done = rooms.into_iter().zip(columns).map(|(room, (column, _))| unsafe {
+            let how = column.narrow().map(|n| n.how);
+            match room {
+                Room::Wide(b) => b.done().into(),
+                Room::One(b) => Column::coded(Codes::One(b.done()), how.unwrap()),
+                Room::Two(b) => Column::coded(Codes::Two(b.done()), how.unwrap()),
+                Room::Four(b) => Column::coded(Codes::Four(b.done()), how.unwrap()),
+            }
+        });
+        Some(done.collect())
     }
 
     pub fn into_vec(self) -> Vec<i64> {

@@ -179,8 +179,8 @@ impl Keys<'_> {
 
 /// The group of every row, and the first row of every group.
 pub fn group_ids(keys: &[Column], rows: usize) -> (Vec<u32>, Vec<u32>) {
-    // Keys from a small range are looked up directly.
-    let small = (rows / 8).clamp(1 << 16, 1 << 20);
+    // Keys from a small range are looked up directly. Every core has a list with all places.
+    let small = (rows * 2 / parallel::parts(rows)).clamp(1 << 16, 1 << 22);
     if let [only] = keys
         && let Some(n) = only.narrow()
     {
@@ -222,25 +222,49 @@ fn group_numbers(
     )
 }
 
-/// Groups rows by a place below `size`.
+/// Groups rows by a place below `size`. Every core finds the first row with each place in its part
+/// of the rows, and these are put together without a core that waits for the others.
 fn group_places(
     rows: usize,
     place: impl Fn(usize) -> usize + Sync,
     size: usize,
 ) -> (Vec<u32>, Vec<u32>) {
-    in_parts(
-        rows,
-        || (vec![NONE; size], Vec::new()),
-        |(seen, first): &mut (Vec<u32>, Vec<u32>), row| {
-            let slot = &mut seen[place(row as usize)];
-            if *slot == NONE {
-                *slot = first.len() as u32;
-                first.push(row);
+    let parts = parallel::parts(rows);
+    let seen = parallel::map(rows, parts, |range| {
+        let (mut seen, mut first) = (vec![NONE; size], Vec::new());
+        for row in range {
+            let first_row = &mut seen[place(row)];
+            if *first_row == NONE {
+                *first_row = row as u32;
+                first.push(row as u32);
             }
-            *slot
-        },
-        |(_, first)| first,
-    )
+        }
+        (seen, first)
+    });
+    let (seen, mut firsts): (Vec<_>, Vec<_>) = seen.into_iter().unzip();
+    let work = firsts.iter_mut().enumerate().collect();
+    parallel::each(work, |(i, first): (usize, &mut Vec<u32>)| {
+        first.retain(|row| seen[..i].iter().all(|seen| seen[place(*row as usize)] == NONE));
+    });
+    drop(seen);
+    let mut group = Buffer::new(size);
+    let cells = group.cells();
+    let mut before = 0;
+    let numbered = firsts.iter().map(|first| {
+        before += first.len();
+        (before - first.len(), first)
+    });
+    parallel::each(numbered.collect(), |(before, first): (usize, &Vec<u32>)| {
+        for (g, row) in first.iter().enumerate() {
+            // SAFETY: each place is in one list, and only once.
+            unsafe { cells.set(place(*row as usize), (before + g) as u32) };
+        }
+    });
+    let ids = parallel::fill(rows, |row| {
+        // SAFETY: every row has a place that got its number above.
+        unsafe { cells.get(place(row)) }
+    });
+    (ids, firsts.concat())
 }
 
 /// How many rows each of `n` groups has.
@@ -260,8 +284,18 @@ pub fn counts(ids: &[u32], n: usize) -> Vec<i64> {
     if n == 1 {
         return vec![ids.len() as i64];
     }
-    // With many groups, adding the counts up would take longer.
-    let parts = if n > 20_000 { 1 } else { parallel::parts(ids.len()) };
+    let parts = parallel::parts(ids.len());
+    if n > 20_000 {
+        // The same group seldom comes again at once, and the counts are added up by all cores.
+        // Each core has a list of all groups, which should not take more than the numbers do.
+        let parts = parts.min(ids.len() * 2 / n).max(1);
+        let all = parallel::map(ids.len(), parts, |range| {
+            let mut all = vec![0u32; n];
+            ids[range].iter().for_each(|g| all[*g as usize] += 1);
+            all
+        });
+        return parallel::fill(n, |g| all.iter().map(|part| part[g] as i64).sum());
+    }
     let mut all = vec![0; n];
     for part in parallel::map(ids.len(), parts, count) {
         all.iter_mut().zip(part).for_each(|(a, b)| *a += b.iter().map(|n| *n as i64).sum::<i64>());
@@ -411,6 +445,54 @@ pub fn scatter<T: Copy + Send + Sync>(
     });
     // SAFETY: there are as many places as rows.
     (unsafe { out.done() }, starts)
+}
+
+/// Finds rows by a key that is a place in a list.
+pub struct Direct {
+    rows: Vec<u32>,
+    low: u64,
+}
+
+impl Direct {
+    /// For a few keys from a small range that occur only once.
+    pub fn new(keys: &Keys, exact: bool) -> Option<Direct> {
+        const FEW: usize = 1 << 18;
+        if !exact || keys.rows > FEW || keys.rows == 0 {
+            return None;
+        }
+        let made: Option<Vec<u64>> = keys.narrow().map(
+            |n| each_size!(&n.codes, codes => codes.iter().map(|c| n.one(*c) as u64).collect()),
+        );
+        let numbers = made.as_deref().unwrap_or(&keys.numbers);
+        let (low, span) = narrow(numbers, keys.rows as u64 * 4 + 1024)?;
+        let mut rows = vec![NONE; span as usize + 1];
+        for (number, row) in numbers.iter().zip(0..) {
+            let place = &mut rows[number.wrapping_sub(low) as usize];
+            if *place != NONE {
+                return None;
+            }
+            *place = row;
+        }
+        Some(Direct { rows, low })
+    }
+
+    /// The rows with the keys of some rows of another table, which begin with `start`, or `NONE`.
+    /// Returns how many have none.
+    pub fn find(&self, keys: &Keys, start: usize, out: &mut [u32]) -> usize {
+        let mut none = 0;
+        let mut one = |out: &mut u32, number: u64| {
+            let place = number.wrapping_sub(self.low) as usize;
+            *out = self.rows.get(place).copied().unwrap_or(NONE);
+            none += (*out == NONE) as usize;
+        };
+        match keys.narrow() {
+            Some(n) => each_size!(&n.codes, codes => {
+                out.iter_mut().zip(&codes[start..]).for_each(|(o, c)| one(o, n.one(*c) as u64));
+            }),
+            None => out.iter_mut().zip(&keys.numbers[start..]).for_each(|(o, n)| one(o, *n)),
+        }
+        none
+    }
 }
 
 /// For every row of `left` the first row of `right` with the same key, or

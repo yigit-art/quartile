@@ -1,5 +1,5 @@
 //! Sorting on all cores.
-use crate::column::Values;
+use crate::column::{Code, Values, each_size};
 use crate::engine::pick;
 use crate::keys::scatter;
 use crate::parallel::{self, Buffer};
@@ -10,6 +10,27 @@ use std::cmp::Ordering;
 
 /// The rows of a table in the wanted order, or only the first `limit` of them.
 pub fn order(table: &Table, by: &[(usize, bool)], limit: usize) -> Vec<u32> {
+    let pick_some = |rows: Vec<u32>| {
+        let few = Table {
+            schema: table.schema.clone(),
+            columns: pick(&table.columns, &rows),
+            rows: rows.len(),
+            large: None,
+        };
+        order_all(&few, by, limit).into_iter().map(|i| rows[i as usize]).collect()
+    };
+    let is_text = table.schema[by[0].0].ty.base == Base::Str;
+    if limit > 0
+        && limit < table.rows / 64
+        && !is_text
+        && let Some(n) = table.columns[by[0].0].narrow()
+    {
+        // The codes have the order of the values.
+        let rows = each_size!(&n.codes, codes => first_by_code(codes, limit, by[0].1));
+        if rows.len() < table.rows / 4 {
+            return pick_some(rows);
+        }
+    }
     if by.len() > 1 && limit > 0 && limit < table.rows / 64 {
         // Only rows that are among the first by the first column can be
         // among the first by all.
@@ -22,16 +43,59 @@ pub fn order(table: &Table, by: &[(usize, bool)], limit: usize) -> Vec<u32> {
         })
         .concat();
         if rows.len() < table.rows / 4 {
-            let few = Table {
-                schema: table.schema.clone(),
-                columns: pick(&table.columns, &rows),
-                rows: rows.len(),
-                large: None,
-            };
-            return order_all(&few, by, limit).into_iter().map(|i| rows[i as usize]).collect();
+            return pick_some(rows);
         }
     }
     order_all(table, by, limit)
+}
+
+/// All rows that can be among the first `limit`, whatever decides between equal codes.
+fn first_by_code<C: Code + Ord>(codes: &[C], limit: usize, down: bool) -> Vec<u32> {
+    /// So many codes are compared at once, and most of the time none of them is of use.
+    const AT_ONCE: usize = 64;
+    // A missing value has the highest code, and comes last both ways.
+    let key = move |code: C| if down { code.turned() } else { code };
+    let parts = parallel::parts(codes.len());
+    let mut best = parallel::map(codes.len(), parts, |range| {
+        let mut best: Vec<C> = Vec::with_capacity(limit * 2 + AT_ONCE);
+        let mut last = C::MISSING;
+        for codes in codes[range].chunks(AT_ONCE) {
+            if !any(codes, |c| key(c) < last) {
+                continue;
+            }
+            best.extend(codes.iter().map(|c| key(*c)).filter(|k| *k < last));
+            if best.len() >= limit * 2 {
+                last = *best.select_nth_unstable(limit - 1).1;
+                best.truncate(limit);
+            }
+        }
+        best
+    })
+    .concat();
+    let last = match best.len() {
+        n if n < limit => C::MISSING,
+        _ => *best.select_nth_unstable(limit - 1).1,
+    };
+    parallel::map(codes.len(), parts, |range| {
+        let mut rows = Vec::new();
+        for (i, some) in codes[range.clone()].chunks(AT_ONCE).enumerate() {
+            if any(some, |c| key(c) <= last) {
+                let first = range.start + i * AT_ONCE;
+                let fits = some.iter().zip(first..).filter(|(c, _)| key(**c) <= last);
+                rows.extend(fits.map(|(_, row)| row as u32));
+            }
+        }
+        rows
+    })
+    .concat()
+}
+
+#[inline(always)]
+fn any<C: Copy>(codes: &[C], is: impl Fn(C) -> bool) -> bool {
+    parallel::wide(
+        #[inline(always)]
+        || codes.iter().fold(false, |any, c| any | is(*c)),
+    )
 }
 
 fn order_all(table: &Table, by: &[(usize, bool)], limit: usize) -> Vec<u32> {
@@ -191,4 +255,33 @@ pub fn sort(keys: &[u64], limit: usize, tie: impl Fn(u32, u32) -> Ordering + Syn
     let mut order = unsafe { order.done() };
     order.truncate(limit);
     order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_rows_are_among_those_found() {
+        // Few different codes, so many are equal, and some are missing.
+        let codes: Vec<u8> = (0..70_000u32)
+            .map(|i| match i.wrapping_mul(2_654_435_761) >> 20 {
+                n if n % 50 == 0 => u8::MAX,
+                n => (n % 200) as u8,
+            })
+            .collect();
+        for down in [false, true] {
+            let key = |row: u32| match codes[row as usize] {
+                u8::MAX => (true, 0),
+                code => (false, if down { -(code as i32) } else { code as i32 }),
+            };
+            let mut all: Vec<u32> = (0..codes.len() as u32).collect();
+            all.sort_by_key(|row| key(*row));
+            for limit in [1, 2, 100, 1000] {
+                let last = key(all[limit - 1]);
+                let fits = (0..codes.len() as u32).filter(|row| key(*row) <= last);
+                assert!(first_by_code(&codes, limit, down).into_iter().eq(fits));
+            }
+        }
+    }
 }

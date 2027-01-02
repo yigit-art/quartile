@@ -25,6 +25,7 @@ use crate::types::*;
 use crate::window;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -950,6 +951,37 @@ fn group(table: &Table, keys: usize, aggs: &[AggCall], schema: Arc<Schema>, line
     Table { schema, columns, rows: first.len(), large: None }
 }
 
+/// A join with a small table in which each key is once. Each core takes some rows at a time and
+/// does everything with them. Gives nothing if some rows do not stay.
+fn join_direct(
+    left: &Table,
+    right: &Table,
+    step: &PlanStep,
+    keys: &keys::Keys,
+    found: &keys::Direct,
+) -> Option<(Table, Matches)> {
+    let PlanStep::Join { take, schema, .. } = step else { unreachable!() };
+    let used: Vec<(&Column, i64)> = take
+        .iter()
+        .flatten()
+        .map(|c| (&right.columns[*c], right.schema[*c].ty.base.missing()))
+        .collect();
+    let all_stay = is_left_join(step);
+    let unmatched = AtomicUsize::new(0);
+    let made = Column::pick_all(&used, left.rows, |start, index| {
+        let none = found.find(keys, start, index);
+        if none > 0 {
+            unmatched.fetch_add(none, Relaxed);
+        }
+        none == 0 || all_stay
+    })?;
+    let (mut made, mut columns) = (made.into_iter(), left.columns.clone());
+    columns.extend(take.iter().map(|c| c.and_then(|_| made.next()).unwrap_or_default()));
+    let unmatched = unmatched.into_inner();
+    let matches = Matches { rows: left.rows, unmatched, ..Default::default() };
+    Some((Table { schema: schema.clone(), columns, rows: left.rows, large: None }, matches))
+}
+
 /// Also returns how many left rows had no match.
 pub fn join(left: &Table, right: &Table, step: &PlanStep) -> (Table, Matches) {
     let PlanStep::Join { kind, left: on_left, right: on_right, take, schema, one, latest, .. } =
@@ -971,6 +1003,13 @@ pub fn join(left: &Table, right: &Table, step: &PlanStep) -> (Table, Matches) {
             (on_left.iter().collect(), left.rows),
             (on_right.iter().collect(), right.rows),
         ]);
+        if left.rows / 4 > right.rows
+            && one.is_none()
+            && let Some(found) = keys::Direct::new(&keys[1], exact)
+            && let Some(done) = join_direct(left, right, step, &keys[0], &found)
+        {
+            return done;
+        }
         keys::matches(&keys[0], &keys[1], exact)
     };
     let parts = parallel::parts(left.rows);
