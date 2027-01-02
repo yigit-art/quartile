@@ -178,7 +178,7 @@ fn side(e: &TExpr, bound: Option<(usize, &TExpr)>, capture: &dyn Fn(usize) -> i6
 fn is_calm(e: &TExpr) -> bool {
     match &e.kind {
         TKind::Const(_) | TKind::Local(_) | TKind::Capture(_) | TKind::Column(_) => true,
-        TKind::Not(a) | TKind::ToFloat(a) | TKind::IsMissing(a, _) => is_calm(a),
+        TKind::Not(a) | TKind::ToFloat(a) | TKind::ToTime(a) | TKind::IsMissing(a, _) => is_calm(a),
         TKind::Neg(a) => base_of(e) == Some(Base::Float) && is_calm(a),
         TKind::Arith(Op::Add | Op::Sub | Op::Mul, a, b) => {
             base_of(e) == Some(Base::Float) && is_calm(a) && is_calm(b)

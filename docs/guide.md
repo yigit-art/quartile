@@ -511,8 +511,22 @@ this size together. Checking the script reads it
 once for its columns, and every pipeline that starts from it reads it again, in batches, taking only the
 columns it uses. A Parquet file is read one row group at a time; it is packed so well that it can
 count as large long before 1 GB. `where`, `derive`, `join`, `group`, `summarize`, `compute`, `take`, and a final `show` or `save` need no more
-memory for a longer file. The other steps, such as `sort` and `window`, and the aggregates `median` and `distinct`, keep the rows and columns that reach them, so put `where`
+memory for a longer file. The other steps, such as `window` and `pivot`, and the aggregates `median` and `distinct`, keep the rows and columns that reach them, so put `where`
 and `select` first. So does a step of your own that is not the first one in the pipeline. A large table on the right side of a `join` is read into memory as a whole.
+
+**Filters skip what they can.** A Parquet file says the lowest and the highest value of each of its row groups. A `where` at the
+start of a pipeline that compares a column with a value, such as `where day >= @2026-03-01`, leaves out the groups
+that cannot have such a row, without reading them. This helps most when the file is sorted by that column, and `--trace` shows how many
+rows were left out. A condition on a calculation, such as `month(day) == 3`, needs a look at every row.
+
+**`sort` goes to disk when it has to.** Rows that fit in a good half of the free memory are sorted there. If there are more, sorted
+parts go to a temporary file, and the next steps read them in order. Saving the result needs no more memory than that. The file needs 8 bytes for
+each value and is gone when the program ends, however it ends. It is in `/var/tmp`, or in the folder that `TMPDIR` names; on Windows, `TEMP`.
+`QUARTILE_MEMORY=4GB` sets how much a table may take before it is sorted on disk; the program itself needs about as much again. Each different text is still kept in memory
+once. With a `take` right after the `sort`, only the rows that can be among the first are kept.
+
+**The file has to stay as it is** while the script runs. If its size or the time of its last change is different, the script stops instead of
+mixing old and new rows.
 
 If several pipelines need the same few columns, name that smaller table once, and it stays in memory:
 `let paid = load "sales.csv" |> where price > 0 |> select city, price`.
@@ -678,6 +692,30 @@ test "small orders are not taxed" {
 ```
 
 `quartile test file.qtl` runs them. A test sees the functions of the file, but not its variables.
+
+## Where a number comes from
+
+```sh
+quartile explain report.qtl           # everything that the script shows and saves
+quartile explain report.qtl income    # the whole way of one column or variable
+```
+
+The second one lists the columns of the files that the values come from, and every step on the way, with its line:
+
+```
+income: float, show on line 9
+  from  "orders.csv": price, amount
+        "rates.csv": rate
+  line 3  where status == "paid"
+  line 4  join rates on currency
+  line 5  derive income = price * amount * rate
+  line 7  group city: income = sum(income)
+  line 8  sort -income
+```
+
+It follows a column through new names, joins, other variables and steps of your own. Columns that only decide which rows stay, such as `status` here,
+are in the steps, not in the list at the top. The files are read to check the script, but nothing runs; with `--schema` they are not
+even needed.
 
 ## Seeing what happened
 

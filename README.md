@@ -79,7 +79,9 @@ Osaka          2     45.1    22.55
   would lose data stays switched off until you decide, and the file itself never changes.
 - **See results while you write.** With `--watch`, a script runs again whenever you save it or its data.
 - **Files can be larger than memory.** Large files are read in batches, only the columns a script uses. Filtering and
-  grouping 650 million rows (19 GB) took 112 seconds and 0.5 GB of memory on a 4-core cloud machine.
+  grouping 650 million rows (19 GB) took 112 seconds and 0.5 GB of memory on a 4-core cloud machine. Filters skip the parts of a
+  Parquet file that cannot fit, and `sort` uses the disk when memory is not enough.
+- **Know where a number comes from.** `quartile explain report.qtl income` lists the files, columns and steps behind a column.
 - **Running totals and pivot tables.** `window` adds moving averages, ranks and the previous row to every row, and `pivot`
   knows the names of its new columns before anything runs.
 - **Everyday statistics are steps.** `correlate`, `regress` and `compare` (for A/B tests) give tables with confidence

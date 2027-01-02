@@ -26,4 +26,5 @@ after reading it, as with any other program. Checking a script opens its files a
 Code extension in a folder that you trust. The [playground](https://yigit-art.github.io/quartile/) runs inside the
 browser and cannot reach your files.
 
-There is no limit on memory: a very large or strongly compressed file can use all of it.
+There is no limit on memory: a very large or strongly compressed file can use all of it. Sorting a large table writes its rows
+to a temporary file that only your user can read and that has no name on Linux and macOS.

@@ -24,4 +24,6 @@ Short answers to questions that data languages answer differently, and the reaso
 | Do capital letters matter? | Yes: `Lima` and `lima` are two values. `lower` and `upper` follow Unicode, and `lower(city, "tr")` uses the Turkish pairs İ i and I ı. `inspect` shows values that differ only in this. | |
 | Which order do texts have? | That of their characters in Unicode, so `Zebra` comes before `apple`. | It is the same on every computer. |
 | Do times have a time zone? | No. Times with a zone in a file become UTC. | |
+| What if a file changes while a script reads it? | The script stops. | Half old and half new rows are wrong in a way that nobody sees. |
+| What if there is not enough memory for a `sort`? | It goes on with a temporary file on disk. Other steps on whole tables need the memory. | |
 | Is the same script always the same result? | Yes, except for the last digits of sums of floats, which depend on the number of threads. | |

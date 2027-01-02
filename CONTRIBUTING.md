@@ -65,6 +65,9 @@ cargo fmt && cargo clippy --all-targets
 | `interpret.rs` | runs the same program without machine code, for the web page |
 | `engine.rs` | runs kernels on all cores; sort, group and join |
 | `large.rs` | runs the first steps on files that do not fit into memory |
+| `skip.rs` | finds the parts of a file that a filter rules out |
+| `disk.rs` | sorts tables that do not fit into memory |
+| `explain.rs` | tells where a column comes from |
 | `chart.rs` | `bars`, `histogram` and `plot` |
 | `window.rs`, `pivot.rs` | `window`; `pivot` and `unpivot` |
 | `stats.rs` | `correlate`, `regress` and `compare` |

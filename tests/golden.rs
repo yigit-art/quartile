@@ -940,3 +940,175 @@ fn infinite_values_are_kept() {
         assert_eq!(run(&dir, &show, &[], &[]), run(&dir, &format!("{make} |> show"), &[], &[]));
     }
 }
+
+#[test]
+fn parts_that_cannot_fit_are_skipped() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("skipped");
+    std::fs::create_dir_all(&dir).unwrap();
+    let save = "
+        let a = table { n = [1, 2, 3], x = [1.5, missing, 2.5], t = [\"a\", \"b\", \"c\"], d = [@2026-01-01, @2026-01-02, @2026-01-03] }
+        a |> save \"p-1.parquet\"
+        a |> derive n = n + 10, x = (x ?? 0.0) + 10.0, t = \"z\" + t, d = d + 100 |> save \"p-2.parquet\"
+        a |> derive n = n + 20, t = \"y\" + t |> drop x |> save \"p-3.parquet\"";
+    let (message, ok) = run(&dir, save, &[], &[]);
+    assert!(ok, "{message}");
+    // A condition, and how many rows do not have to be read.
+    for (condition, skipped) in [
+        ("n > 10", 3),
+        ("3 >= n", 6),
+        ("n == 7.5", 9),
+        ("n in [2, 22]", 3),
+        ("n not in [2, 22]", 0),
+        ("n != 2", 0),
+        ("t >= \"z\"", 6),
+        ("d < @2026-01-02 06:00 and n < 10", 6),
+        ("n < 5 or t == \"za\"", 3),
+        ("n > limit", 6),
+        ("n + 0 > 100", 0),
+        ("100 // n > 0 and n > 100", 0),
+        ("n > 100 and 100 // (n - 2) > 0", 9),
+    ] {
+        let script = format!("let limit = 20\nload \"p-*.parquet\" |> where {condition} |> show");
+        let whole = run(&dir, &script, &[], &[]);
+        assert!(whole.1, "{}", whole.0);
+        for settings in [&[("QUARTILE_BATCH", "2")][..], &[("QUARTILE_BATCH", "2"), INTERPRETED[0]]]
+        {
+            assert_eq!(run(&dir, &script, settings, &[]), whole, "{script}");
+        }
+        let (trace, _) = run(&dir, &script, &[("QUARTILE_BATCH", "2")], &["--trace"]);
+        let note = format!("no other {skipped} can fit");
+        assert_eq!(trace.contains("no other"), skipped > 0, "{trace}");
+        assert!(skipped == 0 || trace.contains(&note), "{trace}");
+    }
+    // `x` is missing in all rows of the third file.
+    let script = "load \"p-*.parquet\" |> drop missing x |> where x > 2.0 |> show";
+    let (trace, _) = run(&dir, script, &[("QUARTILE_BATCH", "2")], &["--trace"]);
+    assert!(trace.contains("no other 3 can fit"), "{trace}");
+    // Errors stay: this divides by zero in rows that the second filter would leave out.
+    let script = "load \"p-*.parquet\" |> derive k = 100 // (n - 2) |> where n > 100 |> show";
+    for settings in [&[][..], &[("QUARTILE_BATCH", "2")]] {
+        let (message, ok) = run(&dir, script, settings, &[]);
+        assert!(!ok && message.contains("division by zero"), "{message}");
+    }
+}
+
+#[test]
+fn sorting_on_disk_is_the_same() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("on-disk");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut csv = String::from("i,city,x,day,ok\n");
+    for i in 0..500u32 {
+        let random = i.wrapping_mul(2_654_435_761) >> 20;
+        let city = ["Lima", "Osaka", "İzmir", "", "lima"][random as usize % 5];
+        let x = if random % 7 == 0 { String::new() } else { format!("{}", random % 50) };
+        csv += &format!("{i},{city},{x},2026-01-{:02},{}\n", random % 28 + 1, random % 2 == 0);
+    }
+    std::fs::write(dir.join("t.csv"), csv).unwrap();
+    for rest in [
+        "sort city, -x |> save \"out.csv\"",
+        "sort -day |> select i, day |> save \"out.csv\"",
+        "sort x, ok |> where i % 3 == 0 |> derive k = i * 2 |> sort -city, k |> save \"out.csv\"",
+        "sort -x, city |> take 7 |> save \"out.csv\"",
+        "sort -x, city |> take 300 |> group ok { n = count(), a = first(i), b = last(i) } |> save \"out.csv\"",
+        "sort city |> window city { before = previous(i) } |> save \"out.csv\"",
+        "where i > 1000 |> sort city |> save \"out.csv\"",
+    ] {
+        let script = format!(
+            "load \"t.csv\" |> {rest}\nlet s = load \"t.csv\" |> sort x, -i\ns |> take 2 |> show\nprint(s |> compute sum(i))"
+        );
+        let whole = (run(&dir, &script, &[], &[]), std::fs::read(dir.join("out.csv")).unwrap());
+        assert!(whole.0.1, "{}", whole.0.0);
+        for memory in ["1", "3000", "9KB", "1GB"] {
+            let settings = [("QUARTILE_BATCH", "700"), ("QUARTILE_MEMORY", memory)];
+            let other = run(&dir, &script, &settings, &[]);
+            assert_eq!((other, std::fs::read(dir.join("out.csv")).unwrap()), whole, "{script}");
+            let (trace, _) = run(&dir, &script, &settings, &["--trace"]);
+            assert_eq!(trace.contains("rows to disk in"), memory != "1GB", "{trace}");
+        }
+    }
+    let settings = [("QUARTILE_BATCH", "700"), ("QUARTILE_MEMORY", "1")];
+    let nowhere =
+        [settings[0], settings[1], ("TMPDIR", "/nowhere"), ("TEMP", "Z:\\no"), ("TMP", "Z:\\no")];
+    let (message, ok) = run(&dir, "load \"t.csv\" |> sort i |> show", &nowhere, &[]);
+    assert!(!ok && message.contains("cannot sort on disk"), "{message}");
+}
+
+#[test]
+fn files_that_change_are_noticed() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("changing");
+    std::fs::create_dir_all(&dir).unwrap();
+    for file in ["a.csv", "a.parquet"] {
+        let make = format!("table {{ n = [1, 2, 3] }} |> save \"{file}\"");
+        assert!(run(&dir, &make, &[], &[]).1);
+        // The new file has the same size.
+        let script =
+            format!("let t = load \"{file}\"\nt |> derive n = 4 - n |> save \"{file}\"\nt |> show");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let (message, ok) = run(&dir, &script, &[("QUARTILE_BATCH", "2")], &[]);
+        assert!(!ok && message.contains("changed while the script was running"), "{message}");
+    }
+}
+
+#[test]
+fn columns_are_explained() {
+    let (dir, quartile) = workshop("explained");
+    std::fs::write(dir.join("rates.csv"), "currency,rate\nPEN,0.27\nJPY,0.007\n").unwrap();
+    std::fs::write(
+        dir.join("sales.csv"),
+        "city,price,amount,currency,status\nLima,3.5,2,PEN,paid\nOsaka,400,1,JPY,paid\n",
+    )
+    .unwrap();
+    let script = "let rates = load \"rates.csv\"
+fn paid(t: table) -> table {
+    t |> where status == \"paid\" |> rename place = city
+}
+let sales = paid(load \"sales.csv\")
+    |> join rates on currency
+    |> derive income = price * amount * rate
+let total = sales |> compute sum(income)
+sales
+    |> group place {
+        income = sum(income)
+        # a comment
+        n = count()
+        mean = sum(income) / sum(amount)
+    }
+    |> derive share = income / total
+    |> sort -income
+    |> show
+";
+    std::fs::write(dir.join("e.qtl"), script).unwrap();
+    let (out, ok) = quartile(&["explain", "e.qtl"]);
+    assert!(ok, "{out}");
+    let wanted = "show on line 18
+    place: str     from \"sales.csv\": city
+    income: float  from \"rates.csv\": rate; \"sales.csv\": price, amount
+    n: int         from the rows of \"rates.csv\"; the rows of \"sales.csv\"
+    mean: float    from \"rates.csv\": rate; \"sales.csv\": price, amount
+    share: float   from \"rates.csv\": rate; \"sales.csv\": price, amount
+";
+    assert_eq!(out, wanted);
+    let (out, ok) = quartile(&["explain", "e.qtl", "share"]);
+    assert!(ok, "{out}");
+    let wanted = "share: float, show on line 18
+  from  \"rates.csv\": rate
+        \"sales.csv\": price, amount
+  line 3   where status == \"paid\"
+  line 6   join rates on currency
+  line 7   derive income = price * amount * rate
+  line 8   let total = sales |> compute sum(income)
+  line 11  group place: income = sum(income)
+  line 16  derive share = income / total
+  line 17  sort -income
+";
+    assert_eq!(out, wanted);
+    let (out, _) = quartile(&["explain", "e.qtl", "place"]);
+    assert!(out.contains("line 3   rename place = city\n"), "{out}");
+    let (out, ok) = quartile(&["explain", "e.qtl", "shore"]);
+    assert!(!ok && out.contains("did you mean `share`?"), "{out}");
+    // A schema file is enough.
+    assert!(quartile(&["schema", "e.qtl"]).1);
+    std::fs::remove_file(dir.join("sales.csv")).unwrap();
+    let (out, ok) = quartile(&["explain", "e.qtl", "total", "--schema", "e.schema"]);
+    assert!(ok && out.starts_with("total: float, let total on line 8\n"), "{out}");
+}

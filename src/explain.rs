@@ -48,6 +48,9 @@ fn in_one_line(text: &str) -> String {
     lines.filter(|l| !l.is_empty() && !l.starts_with('#')).collect::<Vec<_>>().join(" ")
 }
 
+/// A file and some of its columns.
+type Columns = (String, Vec<String>);
+
 #[derive(Default)]
 pub struct Stories {
     all: RefCell<Vec<Story>>,
@@ -85,7 +88,7 @@ impl Stories {
     }
 
     /// Everything before a column: the files with their columns, and the steps in order.
-    fn before(&self, made: u32) -> (Vec<(String, Vec<String>)>, Vec<(usize, String)>) {
+    fn before(&self, made: u32) -> (Vec<Columns>, Vec<(usize, String)>) {
         let all = self.all.borrow();
         // Whether the values matter, or only the rows.
         let mut open = vec![(made, true)];
@@ -98,7 +101,7 @@ impl Stories {
             open.extend(used.values.iter().map(|id| (*id, values)));
             open.extend(used.rows.iter().map(|id| (*id, false)));
         }
-        let mut files: Vec<(String, Vec<String>)> = Vec::new();
+        let mut files: Vec<Columns> = Vec::new();
         let mut steps: Vec<(usize, String)> = Vec::new();
         for (id, values) in seen {
             let story = &all[id as usize - 1];
@@ -126,7 +129,7 @@ impl Stories {
     }
 
     fn from(&self, made: u32) -> Vec<String> {
-        let one = |(file, columns): (String, Vec<String>)| match columns.is_empty() {
+        let one = |(file, columns): Columns| match columns.is_empty() {
             true => format!("the rows of {file}"),
             false => format!("{file}: {}", columns.join(", ")),
         };
