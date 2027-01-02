@@ -6,6 +6,7 @@
 //! numbers, which two equal texts do not share. Here are the steps that need the usual ones, and
 //! the columns they need them for. Whatever is not known to work with loose numbers gets usual ones.
 use crate::ir::{Kernel, PlanStep, Source, TExpr, TKind, Type};
+use crate::large;
 use crate::parallel;
 use crate::table::{Column, Table};
 use crate::text;
@@ -130,6 +131,7 @@ pub fn reaches(k: &Kernel, input: Option<usize>, table: &Table) -> bool {
 
 /// The tables that steps on a large file are joined with.
 pub fn whole(table: Arc<Table>) -> Arc<Table> {
+    let table = large::at_hand(&table, || vec![true; table.schema.len()]);
     if table.large.is_some() {
         return table;
     }

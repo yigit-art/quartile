@@ -1087,13 +1087,25 @@ impl Checker<'_> {
                     Some(id) => *id,
                     None => {
                         let id = self.tables.len();
-                        let wish = Wish { words: self.words.as_ref(), types: &wanted };
+                        let mut wish =
+                            Wish { words: self.words.as_ref(), later: false, types: &wanted };
                         // Tests run, so they need the data itself.
                         let described = self.described.filter(|_| !self.in_test);
                         let keep = match described {
                             Some(_) => None,
                             None => kept::key_of_load(&path, part, &wish),
                         };
+                        // What is kept has to be read, and the cells of a notebook can use a table
+                        // long after the file has changed.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let in_cell = crate::cell::is_on();
+                        #[cfg(target_arch = "wasm32")]
+                        let in_cell = false;
+                        wish.later = keep.is_none()
+                            && !in_cell
+                            && wish.words.is_some()
+                            && wanted.is_empty()
+                            && !crate::many::is_pattern(&path);
                         let start = Clock::start();
                         let before = keep.and_then(|k| kept::loaded(k, self.words.as_ref()));
                         let table = match before {

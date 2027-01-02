@@ -21,6 +21,7 @@ use crate::ir::{AggCall, Kernel, Plan, PlanStep, TFunc};
 use crate::json;
 use crate::kept;
 use crate::keys::{self, group_ids};
+use crate::later;
 use crate::loose;
 use crate::many::Piece;
 #[cfg(not(target_arch = "wasm32"))]
@@ -61,7 +62,7 @@ pub enum Large {
     #[cfg(not(target_arch = "wasm32"))]
     Sorted(disk::Sorted),
     /// Not large, but not read yet.
-    Kept(kept::Columns),
+    Kept(later::Columns),
 }
 
 impl Large {
@@ -542,6 +543,7 @@ impl Collected {
 
 /// The whole table in memory, for a step that cannot do without.
 pub fn whole(table: &Arc<Table>) -> Arc<Table> {
+    let table = &at_hand(table, || vec![true; table.schema.len()]);
     if table.large.is_none() {
         return table.clone();
     }

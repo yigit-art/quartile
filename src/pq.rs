@@ -5,6 +5,9 @@
 use crate::anywhere::Anywhere;
 use crate::date;
 use crate::files;
+use crate::host::stop;
+use crate::large::Large;
+use crate::later;
 use crate::pages::{self, Part, Texts};
 use crate::parallel;
 use crate::skip::{self, Seen};
@@ -29,6 +32,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+use std::time::SystemTime;
 
 /// How the values of a column are stored.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -316,24 +320,22 @@ fn read_parts<T: Send>(
     if jobs.is_empty() {
         return Ok(Vec::new());
     }
-    // With few jobs, a column of text can use the other cores. Neighboring jobs go to different
-    // threads.
+    // With few jobs, a column of text can use the other cores.
     let few = if jobs.len() < parallel::cores() * 4 { parallel::cores() } else { 1 };
     let to = Texts { loose: true, threads: few };
-    let threads = parallel::cores().min(jobs.len());
-    let done = parallel::each((0..threads).collect(), |t: usize| -> Result<Vec<T>, String> {
-        jobs.iter()
-            .skip(t)
-            .step_by(threads)
-            .map(|(g, c)| {
-                let part = || read_column(&file.reader, *g, *c, file.kinds[*c], to);
-                Ok(then(files::survive(part)?, *c))
-            })
-            .collect()
+    let read = parallel::tasks(jobs.len(), |i| {
+        let (g, c) = jobs[i];
+        let part = files::survive(|| read_column(&file.reader, g, c, file.kinds[c], to))?;
+        Ok(then(part, c))
     });
-    let mut done: Vec<_> =
-        done.into_iter().map(|p| Ok(p?.into_iter())).collect::<Result<_, String>>()?;
-    Ok((0..jobs.len()).map(|i| done[i % threads].next().unwrap()).collect())
+    read.into_iter().collect()
+}
+
+impl Outline {
+    fn field(&self, c: usize, base: Base, missing: usize) -> Field {
+        let (name, ty) = (self.names[c].clone(), Ty::new(base, missing > 0));
+        Field { name, ty, seen: Some((missing, self.rows)), origin: None, made: 0 }
+    }
 }
 
 /// What the end of a file says about it.
@@ -377,8 +379,15 @@ pub fn cells(path: &Path) -> Option<u64> {
 /// The numbers of texts can be loose, see `loose.rs`.
 pub fn read(path: &Path) -> Result<Table, String> {
     let file = outline(path)?;
-    let width = file.names.len();
-    let jobs: Vec<_> = (0..width).flat_map(|c| (0..file.groups).map(move |g| (g, c))).collect();
+    let all: Vec<usize> = (0..file.names.len()).collect();
+    let (schema, columns) = read_whole(&file, &all)?.into_iter().unzip();
+    Ok(Table { schema: Arc::new(schema), columns, rows: file.rows, large: None })
+}
+
+/// The whole of these columns.
+fn read_whole(file: &Outline, columns: &[usize]) -> Result<Vec<(Field, Column)>, String> {
+    let jobs: Vec<_> =
+        columns.iter().flat_map(|c| (0..file.groups).map(move |g| (g, *c))).collect();
     // Each part is packed while it is still in the cache.
     let pack = |part: Part, c: usize| {
         let (missing, only_dates) = (part.missing, part.only_dates);
@@ -388,22 +397,103 @@ pub fn read(path: &Path) -> Result<Table, String> {
         };
         (values, missing, only_dates)
     };
-    let mut parts = read_parts(&file, &jobs, pack)?.into_iter();
-    let (mut schema, mut columns) = (Vec::new(), Vec::new());
-    for (name, kind) in file.names.into_iter().zip(file.kinds) {
+    let mut parts = read_parts(file, &jobs, pack)?.into_iter();
+    let whole = |c: &usize| {
         let parts: Vec<_> = parts.by_ref().take(file.groups).collect();
-        let base = base_of(kind, parts.iter().all(|p| p.2));
+        let base = base_of(file.kinds[*c], parts.iter().all(|p| p.2));
         let missing = parts.iter().map(|p| p.1).sum();
-        let ty = Ty::new(base, missing > 0);
-        schema.push(Field { name, ty, seen: Some((missing, file.rows)), origin: None, made: 0 });
         let parts = parts.into_iter().map(|p| p.0).collect();
-        let column = Column::join(parts, base_of(kind, false));
-        columns.push(match (kind, base) {
+        let column = Column::join(parts, base_of(file.kinds[*c], false));
+        let column = match (file.kinds[*c], base) {
             (Kind::Time(_), Base::Date) => Column::packed(to_dates(column.into_vec()), base),
             _ => column,
-        });
+        };
+        (file.field(*c, base, missing), column)
+    };
+    Ok(columns.iter().map(whole).collect())
+}
+
+/// What is still to be read of a file that is not large.
+struct Later {
+    file: Outline,
+    schema: Arc<Schema>,
+    path: PathBuf,
+    as_it_was: File,
+    modified: Option<SystemTime>,
+}
+
+impl later::From for Later {
+    fn read(&self, columns: &[usize]) -> Vec<Column> {
+        let stop = |e: &str| stop(&format!("cannot read {}: {e}", self.path.display()));
+        let read = read_whole(&self.file, columns).unwrap_or_else(|e| stop(&e));
+        // Writing a file anew leaves the old one open here, but it can also change in its place.
+        if modified(&self.as_it_was) != self.modified {
+            stop("it changed while the script was running");
+        }
+        let fits = |(c, (field, column)): (&usize, (Field, Column))| {
+            let ty = self.schema[*c].ty;
+            if field.ty.base != ty.base || field.ty.maybe && !ty.maybe {
+                let name = &field.name;
+                stop(&format!(
+                    "the values of column `{name}` are not what the file says about them"
+                ));
+            }
+            column
+        };
+        columns.iter().zip(read).map(fits).collect()
     }
-    Ok(Table { schema: Arc::new(schema), columns, rows: file.rows, large: None })
+}
+
+fn modified(file: &File) -> Option<SystemTime> {
+    file.metadata().ok()?.modified().ok()
+}
+
+/// A table of which most columns are read when they are used. `None` if the file does not say enough
+/// about them.
+pub fn later(path: &Path, words: Option<&HashSet<String>>) -> Result<Option<Table>, String> {
+    let as_it_was = File::open(path).map_err(|e| e.to_string())?;
+    let modified = modified(&as_it_was);
+    let file = outline(path)?;
+    let mut seen = vec![Some((0, true)); file.names.len()];
+    for group in file.reader.metadata().row_groups() {
+        let rows = group.num_rows() as usize;
+        for (c, seen) in seen.iter_mut().enumerate() {
+            let here = noted(group.column(c).statistics(), file.kinds[c], rows);
+            *seen = seen.zip(here.filter(|h| h.0 <= rows)).map(|(a, b)| (a.0 + b.0, a.1 && b.1));
+        }
+    }
+    let is_used = |c: &usize| words.is_none_or(|w| w.contains(&file.names[*c]));
+    let (now, looks): (Vec<usize>, Vec<usize>) =
+        (0..seen.len()).filter(|c| seen[*c].is_none()).partition(is_used);
+    if !looks.iter().all(|c| matches!(file.kinds[*c], Kind::Float | Kind::Time(_))) {
+        return Ok(None);
+    }
+    let jobs: Vec<_> = looks.iter().flat_map(|c| (0..file.groups).map(move |g| (g, *c))).collect();
+    let looked = parallel::tasks(jobs.len(), |i| {
+        let (g, c) = jobs[i];
+        files::survive(|| Ok(pages::look(&file.reader, g, c, file.kinds[c], false)))
+    });
+    for ((_, c), look) in jobs.iter().zip(looked) {
+        let Some(look) = look? else { return Ok(None) };
+        let all = seen[*c].get_or_insert((0, true));
+        *all = (all.0 + look.0, all.1 && look.1);
+    }
+    let mut columns = vec![None; seen.len()];
+    let mut schema: Vec<Field> = seen
+        .iter()
+        .enumerate()
+        .map(|(c, seen)| {
+            let (missing, only_dates) = seen.unwrap_or_default();
+            file.field(c, base_of(file.kinds[c], only_dates), missing)
+        })
+        .collect();
+    for (c, (field, column)) in now.iter().zip(read_whole(&file, &now)?) {
+        (schema[*c], columns[*c]) = (field, Some(column));
+    }
+    let (schema, rows, path) = (Arc::new(schema), file.rows, path.to_path_buf());
+    let from = Later { file, schema: schema.clone(), path, as_it_was, modified };
+    let large = Some(Arc::new(Large::Kept(later::Columns::new(Box::new(from), columns))));
+    Ok(Some(Table { schema, columns: vec![], rows, large }))
 }
 
 /// The schema of a large file. What the file says about its columns is enough for most of them; only

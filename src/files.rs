@@ -144,6 +144,10 @@ pub struct Wish<'a> {
     /// missing values without a look at them.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub words: Option<&'a HashSet<String>>,
+    /// Whether the columns of a file can be read when they are used. Its schema is right, but its
+    /// values are not there yet.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub later: bool,
     /// The types that it gives to columns. Those that are to be text are not read as numbers.
     pub types: &'a [Wanted],
 }
@@ -215,7 +219,10 @@ fn read_plain(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
         #[cfg(not(target_arch = "wasm32"))]
         Format::Parquet => {
             std::fs::File::open(path).map_err(|e| cannot_read(path, e))?;
-            pq::read(path)
+            match if wish.later { pq::later(path, wish.words)? } else { None } {
+                Some(table) => Ok(table),
+                None => pq::read(path),
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         Format::Excel => {

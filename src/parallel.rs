@@ -70,12 +70,7 @@ pub fn pieces<T: Send>(rows: usize, f: impl Fn(Range<usize>) -> T + Sync) -> Vec
     if count == 1 {
         return vec![f(0..rows)];
     }
-    let done: Vec<Mutex<Option<T>>> = (0..count).map(|_| Mutex::new(None)).collect();
-    queue(count, cores(), |i| {
-        let result = f(rows * i / count..rows * (i + 1) / count);
-        *done[i].lock().unwrap() = Some(result);
-    });
-    done.into_iter().map(|d| d.into_inner().unwrap().expect("a result")).collect()
+    tasks(count, |i| f(rows * i / count..rows * (i + 1) / count))
 }
 
 /// Runs `f` on every item, each on its own thread, and returns the results in order.
@@ -124,6 +119,16 @@ pub fn queue(count: usize, parts: usize, f: impl Fn(usize) + Sync) {
         }
     };
     each((0..parts.clamp(1, count.max(1))).collect(), work);
+}
+
+/// The results of `f` for every number below `count`, in order. Cores that are done take the next.
+pub fn tasks<T: Send>(count: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let done: Vec<Mutex<Option<T>>> = (0..count).map(|_| Mutex::new(None)).collect();
+    queue(count, cores(), |i| {
+        let result = f(i);
+        *done[i].lock().unwrap() = Some(result);
+    });
+    done.into_iter().map(|d| d.into_inner().unwrap().expect("a result")).collect()
 }
 
 /// `f(row)` for every row.

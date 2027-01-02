@@ -58,6 +58,8 @@ mod pairs;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod ir;
 mod large;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+mod later;
 mod lexer;
 #[cfg(not(target_arch = "wasm32"))]
 mod lint;

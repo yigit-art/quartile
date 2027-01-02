@@ -9,6 +9,7 @@ use crate::files::{self, Wish};
 use crate::host;
 use crate::ir::*;
 use crate::large::Large;
+use crate::later;
 use crate::loose;
 use crate::many;
 use crate::table::{Table, value_text};
@@ -680,30 +681,21 @@ enum Form {
 
 /// The columns of an entry, which are read when something needs them.
 #[derive(Debug)]
-pub struct Columns {
+struct Columns {
     file: File,
     places: Vec<Place>,
-    read: Vec<OnceLock<Column>>,
+}
+
+impl later::From for Columns {
+    fn read(&self, columns: &[usize]) -> Vec<Column> {
+        crate::parallel::tasks(columns.len(), |i| {
+            let failed = |e| host::stop(&format!("cannot read what `--watch` kept: {e}"));
+            self.column(&self.places[columns[i]]).unwrap_or_else(failed)
+        })
+    }
 }
 
 impl Columns {
-    /// Columns that are not needed are left empty.
-    pub fn read(&self, needed: &[bool]) -> Vec<Column> {
-        let wanted: Vec<usize> = (0..needed.len()).filter(|i| needed[*i]).collect();
-        crate::parallel::queue(wanted.len(), crate::parallel::cores(), |i| {
-            let i = wanted[i];
-            self.read[i].get_or_init(|| {
-                let failed = |e| host::stop(&format!("cannot read what `--watch` kept: {e}"));
-                self.column(&self.places[i]).unwrap_or_else(failed)
-            });
-        });
-        let one = |(i, needed): (usize, &bool)| match needed {
-            true => self.read[i].get().unwrap().clone(),
-            false => Column::default(),
-        };
-        needed.iter().enumerate().map(one).collect()
-    }
-
     fn column(&self, place: &Place) -> io::Result<Column> {
         let Place { at, len, ref form } = *place;
         Ok(match form {
@@ -820,8 +812,9 @@ fn table(key: Key, schema: Option<&Arc<Schema>>, words: Option<&HashSet<String>>
         places.push(Place { at, len, form });
         at += size as u64;
     }
-    let read = places.iter().map(|_| OnceLock::new()).collect();
-    let large = Some(Arc::new(Large::Kept(Columns { file, places, read })));
+    let read = vec![None; places.len()];
+    let columns = later::Columns::new(Box::new(Columns { file, places }), read);
+    let large = Some(Arc::new(Large::Kept(columns)));
     Some(Table { schema, columns: vec![], rows, large })
 }
 

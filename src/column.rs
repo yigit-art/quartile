@@ -317,6 +317,11 @@ fn find(values: &[i64], base: Base) -> Option<(How, u64)> {
 }
 
 impl Column {
+    /// Whether these are the same values in memory.
+    pub fn is(&self, other: &Column) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Keeps the values in as few bytes as they need.
     pub fn packed(values: Vec<i64>, base: Base) -> Column {
         fn pack<C: Code>(values: &[i64], how: How) -> Option<Vec<C>> {

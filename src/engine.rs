@@ -15,7 +15,7 @@ use crate::interpret;
 use crate::ir::*;
 use crate::kept::{self, Key, keys_of_steps};
 use crate::keys::{self, NONE, group_ids};
-use crate::large;
+use crate::large::{self, Large};
 use crate::loose;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::memory;
@@ -385,6 +385,8 @@ impl Engine {
             let same = |t: &&mut Arc<Table>| Arc::ptr_eq(t, old);
             let all = self.tables.iter_mut().chain(&mut self.constants);
             all.filter(same).for_each(|t| *t = new.clone());
+        } else if let Some(Large::Kept(kept)) = self.tables[at].large.as_deref() {
+            kept.replace(old, &new);
         }
         new
     }
