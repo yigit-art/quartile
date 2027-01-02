@@ -1204,7 +1204,8 @@ impl Checker<'_> {
         if text.0.base != Base::Str || is_const(text) {
             return None;
         }
-        let (t, n) = (written(text.2)?, written(number.2)?);
+        let t = written(text.2).filter(|t| !t.starts_with('"'))?;
+        let n = written(number.2)?;
         let read = format!(
             "`{to}({t}) ?? {zero}` reads the text as a number, with {zero} for what is not one"
         );
