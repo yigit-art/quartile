@@ -127,7 +127,7 @@ fn agent(address: &str) -> Agent {
 }
 
 /// Where copies are.
-fn folder() -> Option<PathBuf> {
+pub fn folder() -> Option<PathBuf> {
     let from = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     if let Some(own) = from("QUARTILE_CACHE") {
         return Some(own);
@@ -143,7 +143,7 @@ fn folder() -> Option<PathBuf> {
 }
 
 /// Copies can come from addresses that are secret, so only their owner can open a new folder.
-fn make(folder: &Path) -> io::Result<()> {
+pub fn make(folder: &Path) -> io::Result<()> {
     let mut maker = fs::DirBuilder::new();
     maker.recursive(true);
     #[cfg(unix)]

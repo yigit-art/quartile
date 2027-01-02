@@ -10,8 +10,10 @@ use crate::explain::{Stories, Used};
 use crate::files::{self, Format, Wish};
 use crate::functions;
 use crate::hints;
+use crate::host::Clock;
 use crate::ir::*;
 use crate::json::quote;
+use crate::kept::{self, Key};
 use crate::large;
 use crate::lexer::{Tok, lex};
 use crate::schema::{self, Described, Load};
@@ -73,6 +75,8 @@ struct Checker<'a> {
     rows: Option<Rows>,
     plans: Vec<Plan>,
     tables: Vec<Arc<Table>>,
+    /// What `--watch` keeps tables by.
+    keys: HashMap<usize, Key>,
     files: HashMap<FileKey, usize>,
     /// Checked functions. Those on tables come after the others, once for
     /// each kind of table they are used with.
@@ -287,6 +291,7 @@ impl<'a> Checker<'a> {
             rows: None,
             plans: Vec::new(),
             tables: Vec::new(),
+            keys: HashMap::new(),
             files: HashMap::new(),
             done: Vec::new(),
             copies: Vec::new(),
@@ -335,7 +340,8 @@ impl<'a> Checker<'a> {
         let (tables, loads) = (std::mem::take(&mut c.tables), std::mem::take(&mut c.loads));
         let values = std::mem::take(&mut c.values);
         let (kept, joins) = (std::mem::take(&mut c.kept), std::mem::take(&mut c.joins));
-        Ok(Module { funcs, main, tests, plans, tables, loads, values, joins, kept })
+        let keys = std::mem::take(&mut c.keys);
+        Ok(Module { funcs, main, tests, plans, tables, keys, loads, values, joins, kept })
     }
 }
 
@@ -1069,27 +1075,28 @@ impl Checker<'_> {
                         let id = self.tables.len();
                         let wish = Wish { words: self.words.as_ref(), types: &wanted };
                         // Tests run, so they need the data itself.
-                        let table = match self.described.filter(|_| !self.in_test) {
-                            Some(all) => self.described(all, file, part, e.span)?,
-                            None => match files::read_for(&path, part, &wish) {
-                                Ok(t) => t,
-                                Err(message) => {
-                                    let message = format!("cannot load \"{file}\": {message}");
-                                    if !path.exists()
-                                        && crate::files_in(self.src).saves.contains(file)
-                                    {
-                                        return err_help(
-                                            e.span,
-                                            message,
-                                            "this script saves it, but a script is checked before it \
-                                             runs; use the table itself, with a name from `let`",
-                                        );
-                                    }
-                                    return err(e.span, message);
-                                }
-                            },
+                        let described = self.described.filter(|_| !self.in_test);
+                        let keep = match described {
+                            Some(_) => None,
+                            None => kept::key_of_load(&path, part, &wish),
                         };
-                        let table = self.typed(table, types, &path)?;
+                        let start = Clock::start();
+                        let before = keep.and_then(|k| kept::loaded(k, self.words.as_ref()));
+                        let table = match before {
+                            Some(table) => table,
+                            None => {
+                                let table = match described {
+                                    Some(all) => self.described(all, file, part, e.span)?,
+                                    None => self.read_file(file, &path, part, &wish, e.span)?,
+                                };
+                                let table = self.typed(table, types, &path)?;
+                                if let Some(key) = keep {
+                                    let words = self.words.as_ref();
+                                    kept::keep_load(key, table.clone(), start.took(), words);
+                                }
+                                table
+                            }
+                        };
                         if let Some(files) = self.expected {
                             let wrong = schema::differences(files, file, part, &table.schema);
                             if !wrong.is_empty() {
@@ -1100,6 +1107,9 @@ impl Checker<'_> {
                                     wrong.join("; "),
                                 );
                             }
+                        }
+                        if let Some(key) = keep {
+                            self.keys.insert(id, key);
                         }
                         self.tables.push(Arc::new(table));
                         self.files.insert(key, id);
@@ -1121,6 +1131,9 @@ impl Checker<'_> {
             ExprKind::Table(cols) => {
                 self.tables_allowed(e.span)?;
                 let table = self.table_literal(cols, e.span)?;
+                if let Some(key) = kept::key_of_literal(&table) {
+                    self.keys.insert(self.tables.len(), key);
+                }
                 self.tables.push(Arc::new(table));
                 self.const_table(self.tables.len() - 1, line)
             }
@@ -1227,6 +1240,28 @@ impl Checker<'_> {
             break;
         }
         e
+    }
+
+    fn read_file(
+        &self,
+        file: &String,
+        path: &Path,
+        part: &Part,
+        wish: &Wish,
+        span: Span,
+    ) -> Result<Table> {
+        files::read_for(path, part, wish).or_else(|message| {
+            let message = format!("cannot load \"{file}\": {message}");
+            if !path.exists() && crate::files_in(self.src).saves.contains(file) {
+                return err_help(
+                    span,
+                    message,
+                    "this script saves it, but a script is checked before it \
+                     runs; use the table itself, with a name from `let`",
+                );
+            }
+            err(span, message)
+        })
     }
 
     /// A file that is not read, as an empty table.
@@ -2817,7 +2852,10 @@ impl Checker<'_> {
             let k = &a.kinds[0];
             let rows = self.rows.as_ref().unwrap().cols.iter().map(|c| c.field.made);
             self.used.rows.extend(rows);
-            return Ok((AggCall { start: k.start, input: None, name: a.name }, k.output));
+            return Ok((
+                AggCall { start: k.start, input: None, name: a.name, gives: k.output.base },
+                k.output,
+            ));
         };
         if a.name == "count" {
             return err_help(
@@ -2849,7 +2887,10 @@ impl Checker<'_> {
         let e = self.coerce(e, kind.input, arg.span, "this")?;
         let input = input_of(e, kind.input, kernel, kept);
         let output = Ty { unit, ..kind.output };
-        Ok((AggCall { start: kind.start, input: Some(input), name: a.name }, output))
+        Ok((
+            AggCall { start: kind.start, input: Some(input), name: a.name, gives: output.base },
+            output,
+        ))
     }
 
     /// A call in `window`.

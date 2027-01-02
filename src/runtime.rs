@@ -66,7 +66,8 @@ pub extern "C" fn remainder(a: f64, b: f64) -> f64 {
 
 pub extern "C" fn const_table(engine: &mut Engine, id: i64) -> i64 {
     let table = engine.constants[id as usize].clone();
-    engine.keep(table)
+    let key = engine.constant_keys.get(&(id as usize)).copied();
+    engine.keep(table, key)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

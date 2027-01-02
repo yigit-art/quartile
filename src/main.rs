@@ -176,6 +176,7 @@ fn start() -> ExitCode {
         let ok = quartile::run(&own.name, &own.text, dir, options(Mode::Run));
         return if ok { ExitCode::SUCCESS } else { ExitCode::FAILURE };
     }
+    quartile::kept::clean_up();
     if watch {
         let ["run" | "check" | "test" | "report", file] = rest[..] else {
             eprintln!(

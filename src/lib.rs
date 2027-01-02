@@ -43,6 +43,8 @@ mod interpret;
 mod json;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod jupyter;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub mod kept;
 mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 mod pairs;
@@ -345,6 +347,12 @@ pub fn complete(src: &str, dir: &Path) -> String {
 /// Checks a script and runs it or its tests. `dir` is where its files are.
 /// Returns whether all went well; errors are already printed.
 pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
+    let fine = check_and_run(file, src, dir, options);
+    kept::finish();
+    fine
+}
+
+fn check_and_run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
     let Ok(described) = options.described() else { return false };
     let clock = host::Clock::start();
     let mut notes = Vec::new();
@@ -408,6 +416,8 @@ pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
         funcs: Arc::new(module.funcs),
         constants: module.tables,
         tables: Vec::new(),
+        keys: Vec::new(),
+        constant_keys: module.keys,
         trace: options.trace,
         failed_assert: None,
         kept: Vec::new(),

@@ -4,6 +4,7 @@ use crate::date::DAY;
 use crate::files::{self, Format, Wish};
 use crate::host;
 use crate::json::quote;
+use crate::kept;
 use crate::large::{self, Large};
 use crate::skip::{Seen, lift};
 use crate::table::{Column, Table};
@@ -178,6 +179,23 @@ fn name(file: &Path) -> String {
 }
 
 impl Piece {
+    pub fn note(&self, notes: &mut kept::Notes) {
+        notes.schema(&self.table.schema);
+        notes.number(self.table.rows as i64);
+        self.table.large.iter().for_each(|l| l.note(notes));
+        notes.number(self.from.len() as i64);
+        self.from.iter().for_each(|f| notes.number(f.map_or(-1, |i| i as i64)));
+    }
+
+    pub fn from_notes(notes: &mut kept::Reading) -> Option<Piece> {
+        let (schema, rows) = (Arc::new(notes.schema()?), notes.size()?);
+        let large = Some(Arc::new(Large::from_notes(notes)?));
+        let count = notes.size()?;
+        let from = (0..count).map(|_| Some(usize::try_from(notes.number()?).ok()));
+        let from = from.collect::<Option<_>>()?;
+        Some(Piece { table: Arc::new(Table { schema, columns: vec![], rows, large }), from })
+    }
+
     /// A table as it is.
     pub fn whole(table: Arc<Table>) -> Piece {
         let from = (0..table.schema.len()).map(Some).collect();

@@ -5,10 +5,11 @@ use crate::chart::Chart;
 use crate::diag::Span;
 use crate::expect::{Rule, RuleKind};
 use crate::functions::Function;
+use crate::kept::Key;
 use crate::schema::Load;
 use crate::stats::Stat;
 use crate::table::Table;
-use crate::types::{Schema, Ty};
+use crate::types::{Base, Schema, Ty};
 use crate::window::WindowCall;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -123,6 +124,7 @@ pub struct AggCall {
     pub start: Starter,
     pub input: Option<usize>,
     pub name: &'static str,
+    pub gives: Base,
 }
 
 pub enum PlanStep {
@@ -289,6 +291,8 @@ pub struct Module {
     pub tests: Vec<(String, TBlock)>,
     pub plans: Vec<Plan>,
     pub tables: Vec<Arc<Table>>,
+    /// What `--watch` keeps tables by.
+    pub keys: HashMap<usize, Key>,
     /// The files that the script loads, and the values of the columns that
     /// `pivot` looked up.
     pub loads: Vec<Load>,

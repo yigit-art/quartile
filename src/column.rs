@@ -114,6 +114,23 @@ pub(crate) use each_size;
 const ROUND: f64 = (3u64 << 51) as f64;
 
 impl How {
+    /// For `kept`.
+    pub fn numbers(self) -> [i64; 4] {
+        let (kind, step) = match self.form {
+            Form::Whole { unit } => (0, unit),
+            Form::Part { per } => (1, per as i64),
+        };
+        [kind, step, self.low, self.missing]
+    }
+
+    pub fn from_numbers([kind, step, low, missing]: [i64; 4]) -> How {
+        let form = match kind {
+            0 => Form::Whole { unit: step },
+            _ => Form::Part { per: step as f64 },
+        };
+        How { form, low, missing }
+    }
+
     /// The code of a value. Only right if the value has one.
     #[inline(always)]
     fn code(self, value: i64) -> i64 {
@@ -332,6 +349,11 @@ impl Column {
         self.len() == 0
     }
 
+    /// How many bytes it takes.
+    pub fn size(&self) -> usize {
+        self.len() * self.narrow().map_or(8, |n| n.codes.width())
+    }
+
     pub fn narrow(&self) -> Option<&Narrow> {
         match &*self.0 {
             Kept::Narrow(n) => Some(n),
@@ -500,6 +522,15 @@ pub fn top<C: Code>(codes: &[C]) -> usize {
 }
 
 impl Codes {
+    /// The bytes of each.
+    pub fn width(&self) -> usize {
+        match self {
+            Codes::One(_) => 1,
+            Codes::Two(_) => 2,
+            Codes::Four(_) => 4,
+        }
+    }
+
     fn pick(&self, index: &[u32]) -> Codes {
         fn of<C: Code>(codes: &[C], index: &[u32]) -> Vec<C> {
             parallel::fill(index.len(), |i| match index[i] {

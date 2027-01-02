@@ -11,9 +11,10 @@ use crate::engine::{
 };
 use crate::expect::{Check, Matches};
 use crate::files::{self, Format, Wish};
-use crate::host::stop;
+use crate::host::{Clock, stop};
 use crate::ir::{AggCall, Kernel, Plan, PlanStep, TFunc};
 use crate::json;
+use crate::kept;
 use crate::keys::group_ids;
 use crate::many::Piece;
 use crate::page;
@@ -28,7 +29,7 @@ use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// Files of at least this many bytes are read in batches.
 const LARGE: u64 = 1 << 30;
@@ -49,6 +50,78 @@ pub enum Large {
     Pieces(Vec<Piece>),
     #[cfg(not(target_arch = "wasm32"))]
     Sorted(disk::Sorted),
+    /// Not large, but not read yet.
+    Kept(kept::Columns),
+}
+
+impl Large {
+    /// Describes files for the next run.
+    pub fn note(&self, notes: &mut kept::Notes) {
+        match self {
+            Large::File(path, stamp, layout) => {
+                notes.number(0);
+                notes.text(&path.to_string_lossy());
+                notes.number(stamp.size as i64);
+                let time =
+                    stamp.modified.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok());
+                notes.number(time.map_or(-1, |t| t.as_nanos() as i64));
+                notes.number(layout.is_some() as i64);
+                if let Some((layout, bases)) = layout {
+                    layout.note(notes);
+                    bases.iter().for_each(|b| notes.number(kept::number_of(*b)));
+                }
+            }
+            Large::Pieces(pieces) => {
+                notes.number(1);
+                notes.number(pieces.len() as i64);
+                pieces.iter().for_each(|p| p.note(notes));
+            }
+            // These do not come from `load`.
+            _ => notes.number(2),
+        }
+    }
+
+    pub fn from_notes(notes: &mut kept::Reading) -> Option<Large> {
+        Some(match notes.number()? {
+            0 => {
+                let path = PathBuf::from(notes.text()?);
+                let size = notes.number()? as u64;
+                let time = notes.number()?;
+                let time = u64::try_from(time).ok().map(Duration::from_nanos);
+                let modified = time.map(|t| SystemTime::UNIX_EPOCH + t);
+                let layout = match notes.number()? {
+                    0 => None,
+                    _ => {
+                        let layout = Layout::from_notes(notes)?;
+                        let bases = (0..layout.len()).map(|_| notes.base()).collect::<Option<_>>();
+                        Some((layout, bases?))
+                    }
+                };
+                let stamp = Stamp { size, modified };
+                // The time may have been finer than the notes.
+                if Stamp::of(&path).as_ref() != Some(&stamp) {
+                    return None;
+                }
+                Large::File(path, stamp, layout)
+            }
+            1 => {
+                let count = notes.size()?;
+                Large::Pieces((0..count).map(|_| Piece::from_notes(notes)).collect::<Option<_>>()?)
+            }
+            _ => return None,
+        })
+    }
+}
+
+/// A table that was kept, with the columns that are needed in memory. Others stay as they are.
+pub fn at_hand(table: &Arc<Table>, needed: impl FnOnce() -> Vec<bool>) -> Arc<Table> {
+    match table.large.as_deref() {
+        Some(Large::Kept(kept)) => {
+            let columns = kept.read(&needed());
+            Arc::new(Table { schema: table.schema.clone(), columns, rows: table.rows, large: None })
+        }
+        _ => table.clone(),
+    }
 }
 
 /// What tells whether a file is still the same.
@@ -210,6 +283,11 @@ pub fn each_batch(table: &Table, needed: &[bool], skip: Skip, f: &mut dyn FnMut(
             return done.unwrap_or_else(|e| stop(&format!("cannot read what was sorted: {e}")));
         }
         Large::Pieces(pieces) => return each_piece(table, pieces, needed, skip, f),
+        Large::Kept(kept) => {
+            let (schema, columns) = (table.schema.clone(), kept.read(needed));
+            f(Table { schema, columns, rows: table.rows, large: None });
+            return;
+        }
     };
     let check = || {
         if Stamp::of(path).as_ref() != Some(stamp) {
@@ -367,6 +445,8 @@ pub struct Start {
     files: Vec<Output>,
     /// How often to show the table.
     shows: usize,
+    /// How long it would have taken alone, or a little more.
+    pub took: Duration,
 }
 
 impl Start {
@@ -657,7 +737,7 @@ impl<'a> Stream<'a> {
             }
         }
         notes.extend(extra);
-        Start { table, steps, value, notes, files: done, shows: shown }
+        Start { table, steps, value, notes, files: done, shows: shown, took: Duration::ZERO }
     }
 }
 
@@ -680,6 +760,7 @@ impl Engine {
             start.notes.insert(0, "read the file together with an earlier pipeline".into());
             return start;
         }
+        let clock = Clock::start();
         #[cfg(not(target_arch = "wasm32"))]
         let followers = if from == 0 { self.followers(number, table) } else { vec![] };
         let kernels = self.kernels.as_ref().map(|k| &k[number][..]);
@@ -723,8 +804,9 @@ impl Engine {
             let n = followers.len();
             let word = if n == 1 { "pipeline" } else { "pipelines" };
             start.notes[0] += &format!(", also for {n} later {word}");
-            self.collect(followers);
+            self.collect(followers, clock.took());
         }
+        start.took = clock.took();
         start
     }
 }

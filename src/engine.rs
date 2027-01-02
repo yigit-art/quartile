@@ -11,6 +11,7 @@ use crate::host::{self, Clock, stop};
 use crate::import;
 use crate::interpret;
 use crate::ir::*;
+use crate::kept::{self, Key, keys_of_steps};
 use crate::keys::{self, NONE, group_ids};
 use crate::large;
 use crate::page;
@@ -20,10 +21,10 @@ use crate::sort;
 use crate::table::{Column, Table};
 use crate::types::*;
 use crate::window;
-#[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// `(inputs, start, end, outputs, captures, passed) -> rows written`
 pub type KernelFn =
@@ -37,6 +38,9 @@ pub struct Engine {
     pub funcs: Arc<Vec<TFunc>>,
     pub constants: Vec<Arc<Table>>,
     pub tables: Vec<Arc<Table>>,
+    /// What `--watch` keeps them by, also those of `constants`.
+    pub keys: Vec<Option<Key>>,
+    pub constant_keys: HashMap<usize, Key>,
     pub trace: bool,
     pub failed_assert: Option<usize>,
     /// The pipelines that run once, in order, and the results of those that read along with others.
@@ -80,8 +84,9 @@ impl<T> Shared<T> {
 }
 
 impl Engine {
-    pub fn keep(&mut self, table: Arc<Table>) -> i64 {
+    pub fn keep(&mut self, table: Arc<Table>, key: Option<Key>) -> i64 {
         self.tables.push(table);
+        self.keys.push(key);
         self.tables.len() as i64 - 1
     }
 
@@ -99,7 +104,55 @@ impl Engine {
                 table.rows
             ));
         }
+        let steps = &plan_ref.steps;
+        let table_key = |id: i64| self.keys[id as usize];
+        let keys = keys_of_steps(
+            plan_ref,
+            self.keys[source],
+            &table.schema,
+            &self.funcs,
+            &capture,
+            &table_key,
+        );
         let mut done = 0;
+        for (i, (key, schema)) in keys.iter().enumerate().rev() {
+            let clock = Clock::start();
+            let is_value = matches!(steps[i], PlanStep::Compute(_));
+            let Some(entry) = kept::made(*key, schema, is_value) else { continue };
+            done = i + 1;
+            if self.trace {
+                let steps = if i == 0 { "step is" } else { "steps are" };
+                let note = match i {
+                    0 => "the first step is as before".to_string(),
+                    _ => format!("the first {done} {steps} as before"),
+                };
+                self.explain(&[note], &clock);
+            }
+            match entry {
+                kept::Entry::Value(_, v) => return v,
+                kept::Entry::Table(t) | kept::Entry::Load(t, _) => table = Arc::new(t),
+            }
+            break;
+        }
+        for step in &steps[..done] {
+            if let PlanStep::Kernel(_) = step {
+                kernels.next();
+            }
+        }
+        table = large::at_hand(&table, || match done {
+            0 => large::needed(plan_ref, 0, &table),
+            _ => vec![true; table.schema.len()],
+        });
+        // How long it took to make what is not kept yet.
+        let mut cost = Duration::ZERO;
+        let mut keep = |done: usize, entry: &dyn Fn() -> kept::Entry, took: Duration| {
+            cost += took;
+            if let Some((key, _)) = done.checked_sub(1).and_then(|i| keys.get(i))
+                && kept::keep(*key, entry, cost)
+            {
+                cost = Duration::ZERO;
+            }
+        };
         // Sorting can leave a large table again.
         while table.large.is_some() && (done == 0 || done < plan_ref.steps.len()) {
             let clock = Clock::start();
@@ -109,6 +162,10 @@ impl Engine {
                 self.explain(&start.notes, &clock);
             }
             if let Some(value) = start.value {
+                if let PlanStep::Compute(agg) = &steps[done + start.steps - 1] {
+                    let entry = || kept::Entry::Value(agg.gives, value);
+                    keep(done + start.steps, &entry, start.took);
+                }
                 return value;
             }
             for step in &plan_ref.steps[done..done + start.steps] {
@@ -117,6 +174,7 @@ impl Engine {
                 }
             }
             (table, done) = (Arc::new(start.table), done + start.steps);
+            keep(done, &|| kept::Entry::Table(Table::clone(&table)), start.took);
         }
         // A kernel whose values only go into an aggregate needs no table.
         if let [PlanStep::Kernel(k), PlanStep::Compute(agg)] = &plan_ref.steps[done..] {
@@ -133,6 +191,7 @@ impl Engine {
                     notes.push(format!("compute: used {rows} rows"));
                     self.explain(&notes, &started);
                 }
+                keep(steps.len(), &|| kept::Entry::Value(agg.gives, value), started.took());
                 return value;
             }
         }
@@ -213,6 +272,7 @@ impl Engine {
                     if self.trace {
                         self.explain(&[format!("compute: used {before} rows")], &started);
                     }
+                    keep(at + 1, &|| kept::Entry::Value(agg.gives, value), started.took());
                     return value;
                 }
                 PlanStep::Join { capture: c, label, .. } => {
@@ -260,11 +320,17 @@ impl Engine {
                     continue;
                 }
             };
+            keep(at + 1, &|| kept::Entry::Table(Table::clone(&table)), started.took());
             if self.trace {
                 self.explain(&notes, &started);
             }
         }
-        self.keep(table)
+        // Showing and saving change nothing.
+        let only_output = steps[keys.len()..]
+            .iter()
+            .all(|s| matches!(s, PlanStep::Show | PlanStep::Save(_) | PlanStep::Chart(..)));
+        let last = keys.last().map(|k| k.0).or(self.keys[source]).filter(|_| only_output);
+        self.keep(table, last)
     }
 
     /// Shows what a step did, for `--trace`.

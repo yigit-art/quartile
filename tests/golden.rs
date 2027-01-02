@@ -624,6 +624,21 @@ fn programs_interpreted() {
     check("programs", "qtl", true, INTERPRETED);
 }
 
+/// What `--watch` keeps from one run to the next does not change a result.
+#[test]
+fn kept_steps_give_the_same() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kept");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let keep = [("QUARTILE_KEEP", dir.to_str().unwrap()), ("QUARTILE_KEEP_ALL", "1")];
+    for _ in 0..2 {
+        check("programs", "qtl", true, &keep);
+        check("programs", "qtl", true, &[keep[0], keep[1], ("QUARTILE_BATCH", "50")]);
+        check("errors", "qtl", false, &keep);
+    }
+    assert!(std::fs::read_dir(&dir).unwrap().count() > 50);
+}
+
 #[test]
 fn errors_interpreted() {
     check("errors", "qtl", false, INTERPRETED);

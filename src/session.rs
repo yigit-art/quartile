@@ -240,6 +240,8 @@ fn run(
         funcs: Arc::new(module.funcs),
         constants: module.tables,
         tables: Vec::new(),
+        keys: Vec::new(),
+        constant_keys: Default::default(),
         trace: false,
         failed_assert: None,
         kept: Vec::new(),

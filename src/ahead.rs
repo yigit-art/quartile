@@ -6,6 +6,7 @@
 //! then, and the pipeline runs again, as usual, when the script gets there.
 use crate::engine::{Engine, KernelFn};
 use crate::ir::*;
+use crate::kept;
 use crate::large::{self, Start, Stream};
 use crate::parallel::STACK;
 use crate::table::Table;
@@ -13,6 +14,7 @@ use crate::types::*;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 /// So many pipelines read along at most, as the results of all are in memory at once.
 const MOST: usize = 8;
@@ -321,9 +323,20 @@ impl Engine {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             _ => false,
         };
+        // Steps that are kept need no file.
+        let is_kept = |later: &Later, (source, captures): &(usize, Vec<i64>)| {
+            let source = (self.constant_keys.get(source), &self.constants[*source].schema);
+            let plan = &self.plans[later.plan];
+            let keys = |id: i64| self.constant_keys.get(&(id as usize)).copied();
+            let capture = |i: usize| captures[i];
+            let (key, schema) = (source.0.copied(), source.1);
+            let keys = kept::keys_of_steps(plan, key, schema, &self.funcs, &capture, &keys);
+            keys.iter().any(|k| kept::has(k.0))
+        };
         let fits = |later: &&Later| {
             !self.ready.contains_key(&later.plan)
                 && later.known.as_ref().is_some_and(|(t, _)| same(&self.constants[*t]))
+                && !later.known.as_ref().is_some_and(|known| is_kept(later, known))
                 && !saves(&self.plans[later.plan]).any(|n| twice.contains(&name(n)))
         };
         let start = |later: &Later| {
@@ -349,11 +362,12 @@ impl Engine {
     }
 
     /// Waits for the results, and keeps them until it is their turn.
-    pub fn collect(&mut self, followers: Vec<Follower>) {
+    pub fn collect(&mut self, followers: Vec<Follower>, took: Duration) {
         for follower in followers {
             let plan = follower.plan;
             match follower.finish() {
-                Some((plan, result)) => {
+                Some((plan, mut result)) => {
+                    result.took = took;
                     self.ready.insert(plan, result);
                 }
                 None => saves(&self.plans[plan]).for_each(|path| large::forget_output(path)),

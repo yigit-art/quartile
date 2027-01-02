@@ -10,7 +10,7 @@ mod inner {
     use std::io::{IsTerminal, Result, Write};
     use std::path::Path;
     use std::sync::OnceLock;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     /// Texts in a file can hold commands for the terminal, which could hide or fake what is shown.
     /// Where a terminal reads along, they become visible signs.
@@ -57,6 +57,7 @@ mod inner {
         let _first = ONLY_ONE.lock();
         let _ = std::io::stdout().flush();
         eprintln!("error: {}", harmless(message, std::io::stderr().is_terminal()));
+        crate::kept::finish();
         std::process::exit(1)
     }
 
@@ -80,6 +81,9 @@ mod inner {
     impl Clock {
         pub fn start() -> Clock {
             Clock(Instant::now())
+        }
+        pub fn took(&self) -> Duration {
+            self.0.elapsed()
         }
         /// The time since the start, to put after a line of `--trace`.
         pub fn text(&self) -> String {
@@ -145,6 +149,9 @@ mod inner {
     impl Clock {
         pub fn start() -> Clock {
             Clock
+        }
+        pub fn took(&self) -> std::time::Duration {
+            std::time::Duration::ZERO
         }
         pub fn text(&self) -> String {
             String::new()

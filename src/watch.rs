@@ -1,12 +1,14 @@
 //! `--watch`: runs a command again whenever the script or its data changes.
 //!
 //! Every run is a process of its own, so that an error, which ends it, does not end the watching.
+//! What did not change since the last run, `kept` hands from one to the next.
+use quartile::kept::Session;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-const PAUSE: Duration = Duration::from_millis(100);
+const PAUSE: Duration = Duration::from_millis(40);
 
 type Stamp = Option<(SystemTime, u64)>;
 
@@ -114,6 +116,8 @@ pub fn run(arguments: &[String], script: &str, folder: &Path, also: &[String]) -
         return ExitCode::from(2);
     }
     let program = std::env::current_exe().unwrap_or_default();
+    // Without it, every run starts from nothing.
+    let session = Session::start().ok();
     loop {
         if std::io::stdout().is_terminal() {
             print!("\x1b[2J\x1b[H");
@@ -121,7 +125,12 @@ pub fn run(arguments: &[String], script: &str, folder: &Path, also: &[String]) -
         }
         let watched = Watched::new(&always, folder);
         let start = Instant::now();
-        let ended = Command::new(&program)
+        let mut command = Command::new(&program);
+        if let Some(session) = &session {
+            session.tidy();
+            command.env("QUARTILE_KEEP", &session.folder);
+        }
+        let ended = command
             .args(arguments)
             .stdin(Stdio::null())
             .spawn()

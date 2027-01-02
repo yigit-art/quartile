@@ -5,6 +5,7 @@ use crate::engine::check_size;
 use crate::import;
 use crate::ir::{JoinLook, PlanStep};
 use crate::keys::group_ids;
+use crate::large;
 use crate::large::Groups;
 use crate::table::{Column, Table, value_text};
 use crate::types::*;
@@ -213,6 +214,7 @@ pub fn note_on(join: &JoinLook, tables: &[Arc<Table>]) -> Option<Error> {
     // The rows that come first with their values, and how many rows there are.
     let first = |columns: &[(usize, usize)]| {
         let table = &tables[columns[0].0];
+        let table = large::at_hand(table, || vec![true; table.schema.len()]);
         let same = columns.iter().all(|c| c.0 == columns[0].0);
         if !same || table.large.is_some() || table.rows > u32::MAX as usize {
             return None;
@@ -237,7 +239,7 @@ pub fn note_on(join: &JoinLook, tables: &[Arc<Table>]) -> Option<Error> {
         message: format!(
             "several rows of `{}` have {}, and a row that matches them becomes several",
             join.table,
-            values(table, &columns, again)
+            values(&table, &columns, again)
         ),
         span: join.span,
         help: Some(

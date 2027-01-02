@@ -5,6 +5,7 @@
 //! read again as the type that fits every value.
 use crate::date;
 use crate::host;
+use crate::kept;
 use crate::parallel;
 use crate::table::{Column, Table};
 use crate::text::Reader;
@@ -221,6 +222,25 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// How many columns there are.
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    pub fn note(&self, notes: &mut kept::Notes) {
+        let Layout { names, width, sep } = self;
+        notes.number(names.len() as i64);
+        names.iter().for_each(|n| notes.text(n));
+        notes.number(*width as i64);
+        notes.number(*sep as i64);
+    }
+
+    pub fn from_notes(notes: &mut kept::Reading) -> Option<Layout> {
+        let count = notes.size()?;
+        let names = (0..count).map(|_| notes.text()).collect::<Option<_>>()?;
+        Some(Layout { names, width: notes.size()?, sep: notes.number()? as u8 })
+    }
+
     /// Also returns where the rows start.
     pub fn read(src: &str, sep: u8) -> Result<(Layout, usize), String> {
         let mark = if src.starts_with('\u{feff}') { 3 } else { 0 };

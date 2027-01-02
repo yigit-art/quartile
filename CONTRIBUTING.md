@@ -64,7 +64,8 @@ cargo fmt && cargo clippy --all-targets
 | `codegen.rs`, `pairs.rs` | machine code, with [Cranelift](https://cranelift.dev); the same for two rows at once |
 | `interpret.rs` | runs the same program without machine code, for the web page |
 | `engine.rs` | runs kernels on all cores; sort, group and join |
-| `large.rs` | runs the first steps on files that do not fit into memory |
+| `large.rs`, `ahead.rs` | runs the first steps on files that do not fit into memory, and lets later pipelines read along |
+| `kept.rs` | what `--watch` keeps from one run to the next |
 | `skip.rs` | finds the parts of a file that a filter rules out |
 | `disk.rs` | sorts tables that do not fit into memory |
 | `explain.rs` | tells where a column comes from |

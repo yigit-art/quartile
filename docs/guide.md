@@ -599,6 +599,10 @@ The file itself never changes, and the script can run again on a newer one. An e
 next to your editor. It works with `check`, `test` and `report` as well, and Ctrl+C stops it. Files at web addresses and databases on a
 server are not watched.
 
+Steps that did not change are not run again, so a new result is there almost at once, also with millions of rows. What a step made is kept in the
+same folder as copies of [files from the web](#files-from-the-web), at most 2 GB, and removed afterwards, at the latest when Quartile runs again. It is only used for the same steps on the same files;
+`--trace` tells which ones.
+
 ## What changed between two files
 
 `quartile diff` compares two versions of a file, such as last week's export and today's:
