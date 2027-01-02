@@ -26,4 +26,4 @@ Short answers to questions that data languages answer differently, and the reaso
 | Do times have a time zone? | No. Times with a zone in a file become UTC. | |
 | What if a file changes while a script reads it? | The script stops. | Half old and half new rows are wrong in a way that nobody sees. |
 | What if there is not enough memory for a `sort`? | It goes on with a temporary file on disk. Other steps on whole tables need the memory. | |
-| Is the same script always the same result? | Yes, except for the last digits of sums of floats, which depend on the number of threads. | |
+| Is the same script always the same result? | Yes, with any number of cores. Only the last digits of sums of floats can change, if the same rows come in another way, such as from another file format or after a new version of Quartile. | The order in which floats are added changes the last digits, so that order does not depend on the computer. |

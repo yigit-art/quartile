@@ -14,6 +14,7 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 | 0.12 | `expect`, which states what has to be true of the data; joins that stop when they would repeat rows; types written by hand for the columns of a file |
 | 0.13 | Units such as km and USD, which the compiler checks; joins with the latest earlier row, such as the rate of that day |
 | 0.14 | Filters that skip parts of Parquet files, sorting tables larger than memory, `quartile explain`, which tells where a column comes from |
+| 0.15 | Speed: small values take less memory, two or four rows are calculated at once, all cores write Parquet files |
 | 1.0 candidate | Fixes only |
 | 1.0 | Scripts that run with 1.0 keep working in every later 1.x version |
 

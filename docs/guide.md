@@ -720,5 +720,4 @@ even needed.
 ## Seeing what happened
 
 `quartile run file.qtl --trace` prints, for every step, how many rows were kept and how long it took.
-`QUARTILE_THREADS=1` turns off the use of several cores. Sums of floats can differ in the last digits
-between different numbers of threads.
+`QUARTILE_THREADS=1` turns off the use of several cores. The results are the same with any number of them, to the last digit.

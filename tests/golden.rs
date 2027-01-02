@@ -1033,6 +1033,71 @@ fn sorting_on_disk_is_the_same() {
     assert!(!ok && message.contains("cannot sort on disk"), "{message}");
 }
 
+/// Large enough for several cores, with values that take 1, 2, 4 and 8 bytes, and some that the
+/// fast way of calculating leaves to the other one.
+#[test]
+fn results_do_not_depend_on_cores() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cores");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut csv = String::from("i,small,middle,large,price,exact,at,city,gap,ok\n");
+    for i in 0..100_001u64 {
+        let random = i.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 20;
+        let large = if random % 9 == 0 { (random as i64) << 10 } else { random as i64 % 90 };
+        let gap = if random % 5 == 0 { String::new() } else { format!("{}.5", random % 300) };
+        csv += &format!(
+            "{i},{},{},{large},{}.{:02},{},2026-{:02}-11 10:{:02},c{},{gap},{}\n",
+            random % 200,
+            random % 60_000,
+            random % 5000,
+            random % 100,
+            1.0 / (random % 1000 + 1) as f64,
+            random % 12 + 1,
+            random % 60,
+            random % 700,
+            random % 2 == 0
+        );
+    }
+    std::fs::write(dir.join("t.csv"), csv).unwrap();
+    assert!(run(&dir, "load \"t.csv\" |> save \"t.parquet\"", &[], &[]).1);
+    let script = r#"let t = load "t.csv"
+let p = load "t.parquet"
+print(t |> compute sum(price))
+print(t |> compute mean(exact))
+print(p |> compute sum(price))
+print(p |> compute max(exact))
+t |> summarize { a = min(large), b = max(large), c = min(at), d = max(at), e = std(exact), f = distinct(price), g = distinct(city) } |> show
+t |> where price > 100 and small != 7 |> derive x = price * 1.1 + small, y = if ok { -price } else { price / (small + 1) }, z = large * small - middle |> summarize { a = sum(x), b = mean(y), c = max(z), d = count() } |> show
+t |> derive g = gap ?? price, m = (gap is missing) or price == 7.25, l = large + middle |> where not m |> sort -g, i |> take 5 |> select i, g, l, at, ok |> show
+t |> group city { a = sum(price), b = std(exact), c = median(price), d = distinct(small) } |> sort city |> take 4 |> show
+t |> group small, ok { a = sum(exact), n = count() } |> sort -a, small |> take 4 |> show
+t |> group middle { a = sum(exact), l = last(large) } |> sort -a, middle |> take 4 |> show
+t |> window city { before = previous(price), r = rank(exact) } |> where i > 99990 |> select i, before, r |> show
+"#;
+    let first = run(&dir, script, &[("QUARTILE_THREADS", "1")], &[]);
+    assert!(first.1, "{}", first.0);
+    for settings in [&[("QUARTILE_THREADS", "3")][..], &[("QUARTILE_THREADS", "8")], INTERPRETED] {
+        assert_eq!(run(&dir, script, settings, &[]), first);
+    }
+    // Saving and loading changes nothing.
+    let back = "load \"t.parquet\" |> save \"back.csv\"\nload \"t.csv\" |> save \"again.csv\"";
+    assert!(run(&dir, back, &[], &[]).1);
+    assert!(
+        std::fs::read(dir.join("back.csv")).unwrap()
+            == std::fs::read(dir.join("again.csv")).unwrap()
+    );
+    // One unusual value is enough, wherever it is.
+    for (calculation, message) in
+        [("large * 9000000000 + 1", "64"), ("price / (i - 77777)", "zero")]
+    {
+        let script = format!(
+            "load \"t.csv\" |> derive x = {calculation} |> summarize {{ m = max(x) }} |> show"
+        );
+        let (text, ok) = run(&dir, &script, &[], &[]);
+        assert!(!ok && text.contains(message), "{text}");
+        assert_eq!(run(&dir, &script, INTERPRETED, &[]), (text, ok));
+    }
+}
+
 #[test]
 fn files_that_change_are_noticed() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("changing");
