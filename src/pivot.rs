@@ -32,7 +32,7 @@ pub fn wide(
     let (ids, first) = group_ids(&columns[..keys], rows);
     // Each cell is a group of its own, so that only those with rows count.
     let row_of: Vec<i64> = parallel::fill(rows, |row| ids[row] as i64);
-    let (cells, first_in_cell) = group_ids(&[Arc::new(row_of), Arc::new(place.clone())], rows);
+    let (cells, first_in_cell) = group_ids(&[row_of.into(), place.clone().into()], rows);
     let mut out = pick(&columns[..keys], &first);
     let filtered = Table { schema: table.schema.clone(), columns, rows, large: None };
     let results = aggregate_column(&filtered, agg, &cells, first_in_cell.len(), line);
@@ -43,7 +43,7 @@ pub fn wide(
         let row = *row as usize;
         made[place[row] as usize][ids[row] as usize] = result;
     }
-    out.extend(made.into_iter().map(Arc::new));
+    out.extend(made.into_iter().map(Into::into));
     (Table { schema, columns: out, rows: first.len(), large: None }, rows)
 }
 
@@ -52,11 +52,10 @@ pub fn long(table: &Table, keep: usize, names: &[i64], schema: Arc<Schema>) -> T
     let rows = table.rows * n;
     check_size(rows);
     debug_assert!(rows < NONE as usize);
-    let mut columns: Vec<_> = table.columns[..keep]
-        .iter()
-        .map(|c| Arc::new(parallel::fill(rows, |row| c[row / n])))
-        .collect();
-    columns.push(Arc::new(parallel::fill(rows, |row| names[row % n])));
-    columns.push(Arc::new(parallel::fill(rows, |row| table.columns[keep + row % n][row / n])));
+    let from = parallel::fill(rows, |row| (row / n) as u32);
+    let mut columns = pick(&table.columns[..keep], &from);
+    columns.push(parallel::fill(rows, |row| names[row % n]).into());
+    let values: Vec<&[i64]> = table.columns[keep..].iter().map(|c| &c[..]).collect();
+    columns.push(parallel::fill(rows, |row| values[row % n][row / n]).into());
     Table { schema, columns, rows, large: None }
 }

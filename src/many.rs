@@ -163,12 +163,14 @@ pub fn read(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
         return Ok(Table { schema, columns: vec![], rows, large });
     }
     let needed = vec![true; schema.len()];
-    let mut columns: Vec<Vec<i64>> = (0..schema.len()).map(|_| Vec::with_capacity(rows)).collect();
+    let mut columns: Vec<Vec<Column>> = vec![Vec::new(); schema.len()];
     for piece in pieces {
         let part = piece.fit(&piece.table, &schema, &needed);
-        columns.iter_mut().zip(part.columns).for_each(|(all, c)| all.extend_from_slice(&c));
+        columns.iter_mut().zip(part.columns).for_each(|(all, c)| all.push(c));
     }
-    Ok(Table { schema, columns: columns.into_iter().map(Arc::new).collect(), rows, large: None })
+    let join = |(parts, field): (Vec<Column>, &Field)| Column::join(parts, field.ty.base);
+    let columns = columns.into_iter().zip(&*schema).map(join).collect();
+    Ok(Table { schema, columns, rows, large: None })
 }
 
 fn name(file: &Path) -> String {
@@ -223,11 +225,11 @@ impl Piece {
                 Base::Float => f64::NAN.to_bits() as i64,
                 _ => MISSING,
             };
-            let Some(from) = *from else { return Arc::new(vec![nothing; rows.rows]) };
+            let Some(from) = *from else { return vec![nothing; rows.rows].into() };
             let (values, base) = (&rows.columns[from], rows.schema[from].ty.base);
             let change = |f: &dyn Fn(i64) -> i64| {
                 let one = |v: &i64| if base.is_missing(*v) { nothing } else { f(*v) };
-                Arc::new(values.iter().map(one).collect())
+                values.iter().map(one).collect()
             };
             match (base, to.ty.base) {
                 (a, b) if a == b => values.clone(),

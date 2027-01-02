@@ -420,7 +420,7 @@ pub fn read_known(
         rows += n;
         all.iter_mut().zip(columns).for_each(|(a, c)| a.push(c));
     }
-    Some((all.into_iter().map(|c| Arc::new(c.concat())).collect(), rows))
+    Some((all.into_iter().map(|c| c.concat().into()).collect(), rows))
 }
 
 /// Of `types`, only the columns that are text matter here.
@@ -487,7 +487,10 @@ pub fn parse(src: &str, sep: u8, types: &[(String, Ty)]) -> Result<Table, String
     }
     let columns = by_column
         .into_iter()
-        .map(|mut list| Arc::new(if list.len() == 1 { list.pop().unwrap() } else { list.concat() }))
+        .zip(&bases)
+        .map(|(mut list, base)| {
+            Column::packed(if list.len() == 1 { list.pop().unwrap() } else { list.concat() }, *base)
+        })
         .collect();
     let schema = names
         .into_iter()

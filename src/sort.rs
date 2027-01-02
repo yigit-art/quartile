@@ -1,8 +1,9 @@
 //! Sorting on all cores.
+use crate::column::Values;
 use crate::engine::pick;
 use crate::keys::scatter;
 use crate::parallel::{self, Buffer};
-use crate::table::{Column, Table};
+use crate::table::Table;
 use crate::text;
 use crate::types::*;
 use std::cmp::Ordering;
@@ -13,7 +14,7 @@ pub fn order(table: &Table, by: &[(usize, bool)], limit: usize) -> Vec<u32> {
         // Only rows that are among the first by the first column can be
         // among the first by all.
         let (c, down) = by[0];
-        let first = key(&table.columns[c], table.schema[c].ty.base, down).0;
+        let first = key(table.columns[c].values(), table.schema[c].ty.base, down).0;
         let last = first[*sort(&first, limit, |_, _| Ordering::Equal).last().unwrap() as usize];
         let parts = parallel::parts(table.rows);
         let rows = parallel::map(table.rows, parts, |range| {
@@ -36,7 +37,7 @@ pub fn order(table: &Table, by: &[(usize, bool)], limit: usize) -> Vec<u32> {
 fn order_all(table: &Table, by: &[(usize, bool)], limit: usize) -> Vec<u32> {
     let mut keys: Vec<(Vec<u64>, u32)> = by
         .iter()
-        .map(|(c, down)| key(&table.columns[*c], table.schema[*c].ty.base, *down))
+        .map(|(c, down)| key(table.columns[*c].values(), table.schema[*c].ty.base, *down))
         .collect();
     // As many columns as fit are compared as one number.
     let mut fit = 1;
@@ -64,20 +65,24 @@ fn order_all(table: &Table, by: &[(usize, bool)], limit: usize) -> Vec<u32> {
 
 /// Numbers from 0 whose order is the wanted one, and how many bits they need.
 /// Missing values always come last.
-pub fn key(column: &Column, base: Base, down: bool) -> (Vec<u64>, u32) {
-    let ranks = if base == Base::Str { ranks(column) } else { Vec::new() };
+pub fn key(column: Values, base: Base, down: bool) -> (Vec<u64>, u32) {
+    let ranks = if base == Base::Str { ranks(&column.all()) } else { Vec::new() };
     let plain = |raw: i64| match base {
         Base::Str => ranks[raw as usize] as i64,
         // Flipping these bits orders floats like ints.
         Base::Float => raw ^ (((raw >> 63) as u64) >> 1) as i64,
         _ => raw,
     };
-    let ends = parallel::map(column.len(), parallel::parts(column.len()), |range| {
-        let there = column[range].iter().filter(|raw| !base.is_missing(**raw));
-        there.fold((i64::MAX, i64::MIN), |(low, high), raw| {
-            let v = plain(*raw);
-            (low.min(v), high.max(v))
-        })
+    let ends = parallel::pieces(column.len(), |range| {
+        let mut ends = (i64::MAX, i64::MIN);
+        column.each(range, |_, values| {
+            let there = values.iter().filter(|raw| !base.is_missing(**raw));
+            ends = there.fold(ends, |(low, high), raw| {
+                let v = plain(*raw);
+                (low.min(v), high.max(v))
+            });
+        });
+        ends
     });
     let (low, high) =
         ends.into_iter().reduce(|a, b| (a.0.min(b.0), a.1.max(b.1))).unwrap_or((0, 0));
@@ -86,8 +91,7 @@ pub fn key(column: &Column, base: Base, down: bool) -> (Vec<u64>, u32) {
     }
     // One value is not used by any type, so there is room for `missing`.
     let missing = high.wrapping_sub(low) as u64 + 1;
-    let keys = parallel::fill(column.len(), |row| {
-        let raw = column[row];
+    let key = |raw: i64| {
         if base.is_missing(raw) {
             missing
         } else if down {
@@ -95,12 +99,22 @@ pub fn key(column: &Column, base: Base, down: bool) -> (Vec<u64>, u32) {
         } else {
             plain(raw).wrapping_sub(low) as u64
         }
+    };
+    let mut keys = Buffer::new(column.len());
+    let cells = keys.cells();
+    parallel::pieces(column.len(), |range| {
+        column.each(range, |start, values| {
+            // SAFETY: the pieces do not overlap.
+            (start..).zip(values).for_each(|(row, raw)| unsafe { cells.set(row, key(*raw)) });
+        });
     });
+    // SAFETY: the pieces cover all rows.
+    let keys = unsafe { keys.done() };
     (keys, 64 - missing.leading_zeros())
 }
 
 /// The place of each text of a column in the alphabet, by its number.
-fn ranks(column: &Column) -> Vec<u32> {
+fn ranks(column: &[i64]) -> Vec<u32> {
     let mut ranks = vec![0; text::count()];
     column.iter().filter(|id| **id != MISSING).for_each(|id| ranks[*id as usize] = 1);
     let ids: Vec<i64> = (0..ranks.len()).filter(|id| ranks[*id] == 1).map(|id| id as i64).collect();

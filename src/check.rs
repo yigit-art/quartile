@@ -1248,7 +1248,7 @@ impl Checker<'_> {
         for (column, values) in &d.values {
             self.values.insert((id, *column), values.clone());
         }
-        let columns = d.schema.iter().map(|_| Arc::default()).collect();
+        let columns = d.schema.iter().map(|_| Default::default()).collect();
         Ok(Table { schema: Arc::new(d.schema.clone()), columns, rows: 0, large: None })
     }
 
@@ -1348,7 +1348,7 @@ impl Checker<'_> {
                 origin: None,
                 made: 0,
             });
-            columns.push(Arc::new(col));
+            columns.push(col.into());
         }
         Ok(Table { schema: Arc::new(schema), columns, rows, large: None })
     }

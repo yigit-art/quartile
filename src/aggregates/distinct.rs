@@ -1,4 +1,5 @@
 use super::{Aggregate, Date, Kind, Raw, Running, Text, Time};
+use crate::column::Values;
 use crate::keys::different;
 use crate::types::{Base, INT};
 use std::borrow::Cow;
@@ -38,12 +39,13 @@ impl<T> Distinct<T> {
 }
 
 impl<T: Raw> Running for Distinct<T> {
-    fn add(&mut self, values: &[i64], groups: &[u32], n: usize) {
+    fn add(&mut self, values: Values, groups: &[u32], n: usize) {
         self.n = n;
         // Some values can be written in two ways, such as 0.0 and -0.0.
+        let values = values.all();
         let values: Cow<[i64]> = match T::TY.base {
             Base::Float => crate::parallel::fill(values.len(), |i| T::read(values[i]).write()).into(),
-            _ => values.into(),
+            _ => values,
         };
         let new = different(groups, &values, n);
         if self.pairs.is_empty() {

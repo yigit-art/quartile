@@ -1,5 +1,6 @@
 //! Aggregates such as `mean`. Each file in this directory adds one; `build.rs`
 //! finds them, and their `example` is run as a test.
+use crate::column::Values;
 use crate::parallel;
 use crate::text;
 use crate::types::*;
@@ -32,7 +33,7 @@ pub struct Aggregate {
 pub trait Running {
     /// Takes some rows of the input column, the group of each, and the number
     /// of groups so far.
-    fn add(&mut self, values: &[i64], groups: &[u32], n: usize);
+    fn add(&mut self, values: Values, groups: &[u32], n: usize);
     /// Takes values that do not exist yet: `read` makes those of some of the
     /// rows, piece by piece. Only for a single group; gives `false` if it
     /// did nothing because this aggregate needs all values at once.
@@ -152,20 +153,22 @@ impl Raw for Option<f64> {
 struct States<A>(Vec<A>);
 
 impl<A: Aggregator> Running for States<A> {
-    fn add(&mut self, values: &[i64], groups: &[u32], n: usize) {
+    fn add(&mut self, values: Values, groups: &[u32], n: usize) {
         self.0.resize(n, A::default());
         let work = |states: &mut [A], range: Range<usize>| {
             if let [only] = states {
                 // Working on a local copy keeps the state in registers.
                 let mut state = ::std::mem::take(only);
-                for v in &values[range] {
-                    state.add(A::In::read(*v));
-                }
+                values.each(range, |_, values| {
+                    values.iter().for_each(|v| state.add(A::In::read(*v)));
+                });
                 *only = state;
             } else {
-                for (v, g) in values[range.clone()].iter().zip(&groups[range]) {
-                    states[*g as usize].add(A::In::read(*v));
-                }
+                values.each(range, |start, values| {
+                    for (v, g) in values.iter().zip(&groups[start..]) {
+                        states[*g as usize].add(A::In::read(*v));
+                    }
+                });
             }
         };
         let parts = parallel::parts(values.len());
@@ -184,11 +187,13 @@ impl<A: Aggregator> Running for States<A> {
                 shares.push((low, share));
             }
             parallel::each(shares, |(low, share)| {
-                for (v, g) in values.iter().zip(groups) {
-                    if let Some(state) = share.get_mut((*g as usize).wrapping_sub(low)) {
-                        state.add(A::In::read(*v));
+                values.each(0..values.len(), |start, values| {
+                    for (v, g) in values.iter().zip(&groups[start..]) {
+                        if let Some(state) = share.get_mut((*g as usize).wrapping_sub(low)) {
+                            state.add(A::In::read(*v));
+                        }
                     }
-                }
+                });
             });
             return;
         }

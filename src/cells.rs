@@ -91,7 +91,7 @@ pub fn table(columns: Vec<(String, Vec<Cell>)>, rows: usize) -> Table {
         let missing = cells.iter().filter(|c| matches!(c, Cell::Missing)).count();
         let ty = Ty::new(base, missing > 0);
         schema.push(Field { name, ty, seen: Some((missing, rows)), origin: None, made: 0 });
-        all.push(Arc::new(cells.iter().map(|c| c.raw(base)).collect()));
+        all.push(crate::table::Column::packed(cells.iter().map(|c| c.raw(base)).collect(), base));
     }
     Table { schema: Arc::new(schema), columns: all, rows, large: None }
 }

@@ -168,7 +168,7 @@ pub fn run(
         Groups { order: Some(order), starts }
     };
     for call in calls {
-        columns.push(Arc::new(match call {
+        columns.push(Column::from(match call {
             WindowCall::Aggregate(_) if rows == 0 => Vec::new(),
             WindowCall::Aggregate(agg) => {
                 let values = aggregate_column(table, agg, &ids, count, line);
@@ -183,7 +183,9 @@ pub fn run(
                         import::at(line)
                     ));
                 }
-                let input = input.map(|i| (&table.columns[i], table.schema[i].ty.base));
+                let input =
+                    input.map(|i| (table.columns[i].values().all(), table.schema[i].ty.base));
+                let input = input.as_ref().map(|(values, base)| (&values[..], *base));
                 let n = usize::try_from(n).unwrap_or(usize::MAX);
                 groups.column(rows, input, window, n, line)
             }
@@ -196,7 +198,7 @@ impl Groups {
     fn column(
         &self,
         rows: usize,
-        input: Option<(&Column, Base)>,
+        input: Option<(&[i64], Base)>,
         window: &Window,
         n: usize,
         line: usize,
@@ -264,7 +266,7 @@ impl Groups {
     fn fold<T: Copy + Send + Sync>(
         &self,
         rows: usize,
-        (column, base): (&Column, Base),
+        (column, base): (&[i64], Base),
         moving: Option<usize>,
         read: impl Fn(i64) -> T + Sync,
         join: impl Fn(T, T) -> T + Sync,
@@ -312,8 +314,8 @@ impl Groups {
         })
     }
 
-    fn rank(&self, rows: usize, column: &Column, base: Base) -> Vec<i64> {
-        let (keys, _) = sort::key(column, base, false);
+    fn rank(&self, rows: usize, column: &[i64], base: Base) -> Vec<i64> {
+        let (keys, _) = sort::key(column.into(), base, false);
         if self.order.is_none() {
             let order = sort::sort(&keys, usize::MAX, |_, _| std::cmp::Ordering::Equal);
             let mut out = vec![0; rows];

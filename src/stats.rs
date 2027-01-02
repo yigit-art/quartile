@@ -70,7 +70,7 @@ fn floats(table: &Table, c: usize) -> Vec<f64> {
 
 fn column(values: impl IntoIterator<Item = f64>) -> Column {
     // Adding zero turns -0.0 into 0.0. NaN is how a missing float is stored.
-    Arc::new(values.into_iter().map(|v| (v + 0.0).to_bits() as i64).collect())
+    values.into_iter().map(|v| (v + 0.0).to_bits() as i64).collect()
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -105,7 +105,7 @@ fn correlate(table: &Table) -> Vec<Column> {
             v
         })
         .collect();
-    let mut out = vec![Arc::new(table.schema.iter().map(|f| text::intern(&f.name)).collect())];
+    let mut out = vec![table.schema.iter().map(|f| text::intern(&f.name)).collect()];
     let mut all = vec![vec![0.0; count]; count];
     for a in 0..count {
         for b in 0..=a {
@@ -196,7 +196,7 @@ fn regress(table: &Table) -> Result<Vec<Column>, String> {
     let both = || estimates.iter().zip(&errors);
     let terms = std::iter::once("intercept").chain(table.schema[1..].iter().map(|f| &f.name[..]));
     Ok(vec![
-        Arc::new(terms.map(text::intern).collect()),
+        terms.map(text::intern).collect(),
         column(estimates.iter().copied()),
         column(errors.iter().copied()),
         column(both().map(|(b, e)| b - reach * e)),
@@ -252,8 +252,7 @@ fn compare(table: &Table) -> Result<Vec<Column>, String> {
             p_value(difference, error, free),
         ]);
     }
-    let mut out =
-        vec![Arc::new(keys), Arc::new(counts.iter().map(|n| *n as i64).collect()), column(means)];
+    let mut out = vec![keys.into(), counts.iter().map(|n| *n as i64).collect(), column(means)];
     out.extend((0..4).map(|i| column(results.iter().map(|r| r[i]))));
     Ok(out)
 }

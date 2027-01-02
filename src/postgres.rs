@@ -77,7 +77,7 @@ pub fn read(address: &str, part: &Part) -> Result<Table, String> {
         let ty = Ty::new(base, missing > 0);
         let seen = Some((missing, count));
         schema.push(Field { name: name.to_string(), ty, seen, origin: None, made: 0 });
-        all.push(Arc::new(values));
+        all.push(crate::table::Column::packed(values, base));
     }
     Ok(Table { schema: Arc::new(schema), columns: all, rows: count, large: None })
 }

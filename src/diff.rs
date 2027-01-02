@@ -8,7 +8,6 @@ use crate::inspect::grouped;
 use crate::table::{Column, Table, cell, grid, value_text};
 use crate::text::{self, FastMap};
 use crate::types::*;
-use std::sync::Arc;
 
 /// Lines of each kind that are shown.
 const SHOWN: usize = 10;
@@ -195,7 +194,7 @@ fn alike(name: &str, old: (Base, &Column), new: (Base, &Column)) -> Both {
         };
         match base == from && base != Base::Float {
             true => values.clone(),
-            false => Arc::new(values.iter().map(value).collect()),
+            false => values.iter().map(value).collect(),
         }
     };
     Both { name: name.into(), base, old: to(old), new: to(new) }

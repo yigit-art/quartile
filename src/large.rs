@@ -280,7 +280,8 @@ fn each_piece(
 /// Puts batches together again.
 #[derive(Default)]
 struct Collected {
-    columns: Vec<Vec<i64>>,
+    /// What each batch had.
+    columns: Vec<Vec<Column>>,
     rows: usize,
 }
 
@@ -289,12 +290,13 @@ impl Collected {
         self.columns.resize_with(batch.columns.len(), Vec::new);
         let n = batch.rows.min(limit);
         for (all, new) in self.columns.iter_mut().zip(&batch.columns) {
-            all.extend_from_slice(&new[..n.min(new.len())]);
+            all.push(new.first(n));
         }
         self.rows += n;
     }
     fn table(self, schema: Arc<Schema>) -> Table {
-        let mut columns: Vec<Column> = self.columns.into_iter().map(Arc::new).collect();
+        let join = |(parts, field): (Vec<Column>, &Field)| Column::join(parts, field.ty.base);
+        let mut columns: Vec<Column> = self.columns.into_iter().zip(&*schema).map(join).collect();
         // Without any batch there are no columns yet.
         columns.resize_with(schema.len(), Default::default);
         Table { schema, columns, rows: self.rows, large: None }
@@ -666,7 +668,7 @@ impl<'a> Groups<'a> {
         ids.iter().for_each(|g| self.counts[*g as usize] += 1);
         for (state, agg) in self.states.iter_mut().zip(self.aggs) {
             if let (Some(state), Some(i)) = (state, agg.input) {
-                state.add(&batch.columns[i], &ids, self.counts.len());
+                state.add(batch.columns[i].values(), &ids, self.counts.len());
             }
         }
         true
@@ -674,14 +676,14 @@ impl<'a> Groups<'a> {
 
     /// The keys, and how many rows have each.
     pub fn counted(self, schema: Arc<Schema>) -> (Table, Vec<i64>) {
-        let columns = self.columns.into_iter().map(Arc::new).collect();
+        let columns = self.columns.into_iter().map(Into::into).collect();
         (Table { schema, columns, rows: self.counts.len(), large: None }, self.counts)
     }
 
     fn table(self, schema: Arc<Schema>, line: usize) -> Table {
-        let mut columns: Vec<Column> = self.columns.into_iter().map(Arc::new).collect();
+        let mut columns: Vec<Column> = self.columns.into_iter().map(Into::into).collect();
         for (state, agg) in self.states.into_iter().zip(self.aggs) {
-            columns.push(Arc::new(match state {
+            columns.push(Column::from(match state {
                 Some(state) => {
                     if self.rows == 0 && self.keys == 0 {
                         stop_at_no_rows(agg, line);

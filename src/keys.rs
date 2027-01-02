@@ -1,4 +1,5 @@
 //! Finding equal keys: the core of `group` and `join`.
+use crate::column::{Code, Narrow, PIECE, Values, each_size, top};
 use crate::parallel::{self, Buffer, Cells};
 use crate::table::Column;
 use crate::text::FastHasher;
@@ -11,7 +12,8 @@ pub const NONE: u32 = u32::MAX;
 
 /// The key of every row as a single number.
 pub struct Keys<'a> {
-    pub numbers: Cow<'a, [u64]>,
+    numbers: Cow<'a, [u64]>,
+    rows: usize,
     columns: Vec<&'a Column>,
 }
 
@@ -22,11 +24,15 @@ pub fn number<'a>(tables: &[(Vec<&'a Column>, usize)]) -> (Vec<Keys<'a>>, bool) 
     let wide = tables[0].0.len();
     if wide == 1 {
         let keys = |(columns, _): &(Vec<&'a Column>, usize)| {
-            let column: &'a [i64] = columns[0];
-            // SAFETY: both are plain 8-byte numbers.
-            let numbers =
-                unsafe { std::slice::from_raw_parts(column.as_ptr() as *const u64, column.len()) };
-            Keys { numbers: numbers.into(), columns: columns.clone() }
+            // Those of a narrow column are made when they are needed.
+            let numbers: &[u64] = match columns[0].values() {
+                // SAFETY: both are plain 8-byte numbers.
+                Values::Wide(column) => unsafe {
+                    std::slice::from_raw_parts(column.as_ptr() as *const u64, column.len())
+                },
+                Values::Narrow(_) => &[],
+            };
+            Keys { numbers: numbers.into(), rows: columns[0].len(), columns: columns.clone() }
         };
         return (tables.iter().map(keys).collect(), true);
     }
@@ -34,7 +40,8 @@ pub fn number<'a>(tables: &[(Vec<&'a Column>, usize)]) -> (Vec<Keys<'a>>, bool) 
     let mut places = Vec::new();
     let mut used = 0;
     for c in 0..wide {
-        let range = tables.iter().filter_map(|(columns, _)| range(columns[c])).reduce(both);
+        let range =
+            tables.iter().filter_map(|(columns, _)| range(columns[c].values())).reduce(both);
         let (low, high) = range.unwrap_or((0, 0));
         places.push((low, used));
         used += 64 - high.wrapping_sub(low).leading_zeros();
@@ -44,19 +51,34 @@ pub fn number<'a>(tables: &[(Vec<&'a Column>, usize)]) -> (Vec<Keys<'a>>, bool) 
         .iter()
         .map(|(columns, rows)| {
             let numbers = if exact {
-                parallel::fill(*rows, |row| {
-                    columns.iter().zip(&places).fold(0u64, |n, (column, (low, shift))| {
-                        n | (column[row].wrapping_sub(*low) as u64).unbounded_shl(*shift)
-                    })
-                })
+                let mut numbers = Buffer::new(*rows);
+                let cells = numbers.cells();
+                parallel::pieces(*rows, |range| {
+                    for start in range.clone().step_by(PIECE) {
+                        let piece = start..range.end.min(start + PIECE);
+                        // SAFETY: the pieces do not overlap, and these are plain numbers.
+                        let out = unsafe { cells.slice(piece.clone()) };
+                        out.fill(0u64);
+                        for (column, (low, shift)) in columns.iter().zip(&places) {
+                            column.values().each(piece.clone(), |_, values| {
+                                for (n, v) in out.iter_mut().zip(values) {
+                                    *n |= (v.wrapping_sub(*low) as u64).unbounded_shl(*shift);
+                                }
+                            });
+                        }
+                    }
+                });
+                // SAFETY: the pieces cover all rows.
+                unsafe { numbers.done() }
             } else {
+                let columns: Vec<_> = columns.iter().map(|c| c.values().all()).collect();
                 parallel::fill(*rows, |row| {
                     let mut h = FastHasher::default();
                     columns.iter().for_each(|column| h.write_i64(column[row]));
                     h.finish()
                 })
             };
-            Keys { numbers: numbers.into(), columns: columns.clone() }
+            Keys { numbers: numbers.into(), rows: *rows, columns: columns.clone() }
         })
         .collect();
     (keys, exact)
@@ -67,11 +89,13 @@ fn both(a: (i64, i64), b: (i64, i64)) -> (i64, i64) {
 }
 
 /// The lowest and the highest value.
-pub fn range(column: &[i64]) -> Option<(i64, i64)> {
-    parallel::map(column.len(), parallel::parts(column.len()), |part| {
-        let part = &column[part];
-        let first = *part.first()?;
-        Some(part.iter().fold((first, first), |r, v| both(r, (*v, *v))))
+pub fn range(column: Values) -> Option<(i64, i64)> {
+    parallel::pieces(column.len(), |part| {
+        let mut found = (i64::MAX, i64::MIN);
+        column.each(part, |_, values| {
+            found = values.iter().fold(found, |r, v| both(r, (*v, *v)));
+        });
+        (found.0 <= found.1).then_some(found)
     })
     .into_iter()
     .flatten()
@@ -141,44 +165,80 @@ impl<'a> Groups<'a> {
 }
 
 impl Keys<'_> {
+    /// The column whose values are the numbers, if it is narrow.
+    fn narrow(&self) -> Option<&Narrow> {
+        if self.numbers.is_empty() { self.columns[0].narrow() } else { None }
+    }
+
     fn same(&self, row: u32, other: &Keys, other_row: u32) -> bool {
         let mut pairs = self.columns.iter().zip(&other.columns);
-        pairs.all(|(a, b)| a[row as usize] == b[other_row as usize])
+        pairs.all(|(a, b)| a.get(row as usize) == b.get(other_row as usize))
     }
 }
 
 /// The group of every row, and the first row of every group.
 pub fn group_ids(keys: &[Column], rows: usize) -> (Vec<u32>, Vec<u32>) {
+    // Keys from a small range are looked up directly.
+    let small = (rows / 8).clamp(1 << 16, 1 << 20);
+    if let [only] = keys
+        && let Some(n) = only.narrow()
+    {
+        let keys = Keys { numbers: (&[][..]).into(), rows, columns: vec![only] };
+        return each_size!(&n.codes, codes => {
+            let size = top(codes) + 2;
+            if size <= small {
+                // The last place is for missing values.
+                let place = |row: usize| (codes[row].wide() as usize).min(size - 1);
+                group_places(rows, place, size)
+            } else {
+                group_numbers(&keys, |row| codes[row].wide() as u64, true)
+            }
+        });
+    }
     let (list, exact) = number(&[(keys.iter().collect(), rows)]);
     let keys = &list[0];
     let numbers = &keys.numbers[..];
-    // Keys from a small range are looked up directly.
-    let small = (rows / 8).clamp(1 << 16, 1 << 20) as u64;
-    if exact && let Some((low, _)) = narrow(numbers, small) {
-        let size = small as usize;
+    if exact && let Some((low, span)) = narrow(numbers, small as u64) {
         let place = |row: usize| numbers[row].wrapping_sub(low) as usize;
-        return in_parts(
-            rows,
-            || (vec![NONE; size], Vec::new()),
-            |(seen, first): &mut (Vec<u32>, Vec<u32>), row| {
-                let slot = &mut seen[place(row as usize)];
-                if *slot == NONE {
-                    *slot = first.len() as u32;
-                    first.push(row);
-                }
-                *slot
-            },
-            |(_, first)| first,
-        );
+        return group_places(rows, place, span as usize + 1);
     }
-    if parallel::parts(rows) > 1 && mostly_different(numbers) {
-        return by_hash(keys, exact);
+    group_numbers(keys, |row| numbers[row], exact)
+}
+
+fn group_numbers(
+    keys: &Keys,
+    number: impl Fn(usize) -> u64 + Sync,
+    exact: bool,
+) -> (Vec<u32>, Vec<u32>) {
+    if parallel::parts(keys.rows) > 1 && mostly_different(keys.rows, &number) {
+        return by_hash(keys, number, exact);
     }
     in_parts(
-        rows,
+        keys.rows,
         || Groups::new(keys, exact),
-        |groups, row| groups.id(row, numbers[row as usize]),
+        |groups, row| groups.id(row, number(row as usize)),
         |groups| groups.first,
+    )
+}
+
+/// Groups rows by a place below `size`.
+fn group_places(
+    rows: usize,
+    place: impl Fn(usize) -> usize + Sync,
+    size: usize,
+) -> (Vec<u32>, Vec<u32>) {
+    in_parts(
+        rows,
+        || (vec![NONE; size], Vec::new()),
+        |(seen, first): &mut (Vec<u32>, Vec<u32>), row| {
+            let slot = &mut seen[place(row as usize)];
+            if *slot == NONE {
+                *slot = first.len() as u32;
+                first.push(row);
+            }
+            *slot
+        },
+        |(_, first)| first,
     )
 }
 
@@ -187,15 +247,15 @@ fn narrow(numbers: &[u64], size: u64) -> Option<(u64, u64)> {
     // SAFETY: both are plain 8-byte numbers.
     let signed =
         unsafe { std::slice::from_raw_parts(numbers.as_ptr() as *const i64, numbers.len()) };
-    let (low, high) = range(signed)?;
+    let (low, high) = range(signed.into())?;
     let span = high.wrapping_sub(low) as u64;
     (span < size).then_some((low as u64, span))
 }
 
 /// Guesses from some rows whether there are many groups.
-fn mostly_different(numbers: &[u64]) -> bool {
+fn mostly_different(rows: usize, number: impl Fn(usize) -> u64) -> bool {
     const SAMPLE: usize = 1 << 14;
-    let mut some: Vec<u64> = (0..SAMPLE).map(|i| numbers[numbers.len() / SAMPLE * i]).collect();
+    let mut some: Vec<u64> = (0..SAMPLE).map(|i| number(rows / SAMPLE * i)).collect();
     some.sort_unstable();
     some.dedup();
     some.len() > SAMPLE / 2
@@ -239,13 +299,13 @@ fn in_parts<G: Send>(
 
 /// For many groups: rows are first sorted into bins by the hash of their key,
 /// so that each bin has its own groups and a table that fits in the cache.
-fn by_hash(keys: &Keys, exact: bool) -> (Vec<u32>, Vec<u32>) {
+fn by_hash(keys: &Keys, number: impl Fn(usize) -> u64 + Sync, exact: bool) -> (Vec<u32>, Vec<u32>) {
     const BITS: u32 = 7;
-    let rows = keys.numbers.len();
+    let rows = keys.rows;
     let parts = parallel::parts(rows);
     let bin = |number: u64| (hash(number) >> (64 - BITS)) as usize;
     let (sorted, starts) = scatter(rows, 1 << BITS, parts, |row| {
-        let number = keys.numbers[row];
+        let number = number(row);
         (bin(number), (number, row as u32))
     });
     let mut ids = Buffer::new(rows);
@@ -330,9 +390,27 @@ pub fn scatter<T: Copy + Send + Sync>(
 /// `NONE`. If a key occurs more than once in `right`, also for every row of
 /// `right` the next one with the same key.
 pub fn matches(left: &Keys, right: &Keys, exact: bool) -> (Vec<u32>, Option<Vec<u32>>) {
+    match left.narrow() {
+        Some(n) => each_size!(&n.codes, codes => {
+            matches_of(left, |row| n.one(codes[row]) as u64, right, exact)
+        }),
+        None => matches_of(left, |row| left.numbers[row], right, exact),
+    }
+}
+
+fn matches_of(
+    left: &Keys,
+    of_left: impl Fn(usize) -> u64 + Sync,
+    right: &Keys,
+    exact: bool,
+) -> (Vec<u32>, Option<Vec<u32>>) {
     /// So many keys have a table that fits in the cache of a core.
     const IN_CACHE: usize = 1 << 14;
-    let (numbers, rows) = (&right.numbers[..], right.numbers.len());
+    let rows = right.rows;
+    let made = right.narrow().map(
+        |n| each_size!(&n.codes, codes => parallel::fill(rows, |row| n.one(codes[row]) as u64)),
+    );
+    let numbers = made.as_deref().unwrap_or(&right.numbers);
     let parts = parallel::parts(rows);
     let mut next = vec![NONE; rows];
     let link = Cells::of(&mut next);
@@ -359,8 +437,8 @@ pub fn matches(left: &Keys, right: &Keys, exact: bool) -> (Vec<u32>, Option<Vec<
             }
             repeats
         });
-        let first = parallel::fill(left.numbers.len(), |row| {
-            let place = left.numbers[row].wrapping_sub(low) as usize;
+        let first = parallel::fill(left.rows, |row| {
+            let place = of_left(row).wrapping_sub(low) as usize;
             heads.get(place).copied().unwrap_or(NONE)
         });
         (first, repeats.contains(&true))
@@ -368,22 +446,20 @@ pub fn matches(left: &Keys, right: &Keys, exact: bool) -> (Vec<u32>, Option<Vec<
         let all: Vec<(u64, u32)> = numbers.iter().copied().zip(0..).collect();
         // SAFETY: nothing else uses `next`.
         let (heads, repeats) = unsafe { Heads::new(&all, right, exact, &link) };
-        let first = parallel::fill(left.numbers.len(), |row| {
-            heads.first(&all, right, exact, left, (left.numbers[row], row as u32))
+        let first = parallel::fill(left.rows, |row| {
+            heads.first(&all, right, exact, left, (of_left(row), row as u32))
         });
         (first, repeats)
     } else {
         // Both sides are first sorted into bins by the hash of their key.
         let bins = (rows / IN_CACHE).next_power_of_two().min(512);
-        let sorted = |keys: &Keys| {
-            let rows = keys.numbers.len();
-            scatter(rows, bins, parallel::parts(rows), |row| {
-                let number = keys.numbers[row];
-                ((hash(number) >> 32) as usize & (bins - 1), (number, row as u32))
-            })
+        let bin = |row: usize, number: u64| {
+            ((hash(number) >> 32) as usize & (bins - 1), (number, row as u32))
         };
-        let ((l, l_starts), (r, r_starts)) = (sorted(left), sorted(right));
-        let mut first = Buffer::new(left.numbers.len());
+        let of_rows = parallel::parts(left.rows);
+        let (l, l_starts) = scatter(left.rows, bins, of_rows, |row| bin(row, of_left(row)));
+        let (r, r_starts) = scatter(rows, bins, parts, |row| bin(row, numbers[row]));
+        let mut first = Buffer::new(left.rows);
         let cells = first.cells();
         let repeats = AtomicBool::new(false);
         parallel::queue(bins, parts, |bin| {
@@ -427,10 +503,8 @@ pub fn latest(
         (None, None, 1)
     } else {
         let (ids, first) = group_ids(right, right_rows);
-        let only: Vec<Column> = right
-            .iter()
-            .map(|c| Column::new(first.iter().map(|row| c[*row as usize]).collect()))
-            .collect();
+        let only: Vec<Column> =
+            right.iter().map(|c| first.iter().map(|row| c.get(*row as usize)).collect()).collect();
         let (keys, exact) =
             number(&[(left.iter().collect(), left_rows), (only.iter().collect(), first.len())]);
         (Some(matches(&keys[0], &keys[1], exact).0), Some(ids), first.len())
@@ -539,7 +613,7 @@ impl Heads {
 pub fn different(groups: &[u32], values: &[i64], n: usize) -> Vec<(u32, i64)> {
     let rows = values.len();
     let parts = parallel::parts(rows);
-    let (low, high) = range(values).unwrap_or((0, 0));
+    let (low, high) = range(values.into()).unwrap_or((0, 0));
     let span = (high.wrapping_sub(low) as u64).saturating_add(1);
     // If there are not many possible pairs, each has a bit of its own.
     let places = span.saturating_mul(n as u64);

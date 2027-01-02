@@ -1,7 +1,7 @@
 //! Splitting work on rows between cores.
 use std::ops::Range;
-use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// Below this many rows per core, starting a thread costs more than it saves.
 const MIN_ROWS: usize = 32 * 1024;

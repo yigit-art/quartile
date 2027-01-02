@@ -3,6 +3,7 @@
 use crate::ast::JoinKind;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::cell;
+use crate::column::{Code, Codes, How, Narrow, Values, each_size};
 use crate::expect::{Check, Matches};
 use crate::host::{self, Clock, stop};
 use crate::import;
@@ -315,24 +316,25 @@ fn compute_made(
     captures: *const i64,
     agg: &AggCall,
 ) -> Option<(usize, Vec<i64>, i64)> {
-    const PIECE: usize = 4096;
     let wanted = agg.input.unwrap_or(0);
     // Columns that are there already are faster as a whole.
     if k.outputs.is_empty() || !is_written(k, k.outputs[wanted]) {
         return None;
     }
-    let inputs: Vec<*const i64> = table.columns.iter().map(|c| c.as_ptr()).collect();
-    let shared = Shared((inputs, captures));
+    let shared = Shared(captures);
     let total = Mutex::new((0, vec![0; k.filters.len()]));
     let read = |range: Range<usize>, give: &mut dyn FnMut(&[i64])| {
-        let (inputs, captures) = shared.get();
+        let captures = shared.get();
+        let mut inputs = Inputs::new(k, table, false);
         let mut buffers = vec![vec![0i64; PIECE.min(range.len())]; k.outputs.len()];
         let outputs: Vec<*mut i64> = buffers.iter_mut().map(|b| b.as_mut_ptr()).collect();
         let (mut rows, mut passed) = (0, vec![0; k.filters.len()]);
         for start in range.clone().step_by(PIECE) {
             let piece = start..range.end.min(start + PIECE);
             let mut kept = vec![0; k.filters.len()];
-            let n = call(k, compiled, funcs, inputs, piece, &outputs, *captures, &mut kept);
+            let count = 0..piece.len();
+            let inputs = inputs.at(piece);
+            let n = call(k, compiled, funcs, inputs, count, &outputs, *captures, &mut kept);
             passed.iter_mut().zip(kept).for_each(|(a, b)| *a += b);
             rows += n;
             give(&buffers[wanted][..n]);
@@ -394,81 +396,236 @@ pub fn run_kernel(
     table: &Table,
     captures: *const i64,
 ) -> (Table, Vec<i64>) {
-    let written: Vec<bool> = k.outputs.iter().map(|o| is_written(k, *o)).collect();
     let share = |o: Source| match o {
         Source::Input(i) => table.columns[i].clone(),
         Source::Derived(_) => unreachable!(),
         Source::Unused => Column::default(),
     };
-    if !written.contains(&true) && k.filters.is_empty() {
+    if !k.outputs.iter().any(|o| is_written(k, *o)) && k.filters.is_empty() {
         let columns = k.outputs.iter().map(|o| share(*o)).collect();
         return (
             Table { schema: k.schema.clone(), columns, rows: table.rows, large: None },
             Vec::new(),
         );
     }
-    let inputs: Vec<*const i64> = table.columns.iter().map(|c| c.as_ptr()).collect();
-    let mut buffers: Vec<Vec<i64>> =
-        written.iter().map(|w| Vec::with_capacity(if *w { table.rows } else { 0 })).collect();
-    let outputs: Vec<*mut i64> = buffers.iter_mut().map(|b| b.as_mut_ptr()).collect();
-    let shared = Shared((inputs, outputs, captures));
+    let mut buffers: Vec<Target> = k.outputs.iter().map(|o| Target::new(k, *o, table)).collect();
+    let places: Vec<Place> = buffers.iter_mut().map(Target::place).collect();
+    let all_wide = places.iter().all(|p| !matches!(p, Place::Narrow(..)));
+    let shared = Shared((places, captures));
     // Each part writes its rows from the start of its own range, so parts
     // never touch the same memory.
     let done = parallel::pieces(table.rows, |range| {
-        let (inputs, outputs, captures) = shared.get();
-        let mut passed = vec![0i64; k.filters.len()];
+        let (places, captures) = shared.get();
+        let mut inputs = Inputs::new(k, table, true);
+        let (mut rows, mut passed) = (0, vec![0i64; k.filters.len()]);
         let start = range.start;
-        let outputs: Vec<*mut i64> = outputs.iter().map(|p| p.wrapping_add(start)).collect();
-        let n = call(k, compiled, funcs, inputs, range, &outputs, *captures, &mut passed);
-        (start, n, passed)
+        // Without narrow columns there is nothing to do between the pieces.
+        let size = if inputs.narrow.is_empty() && all_wide { range.len().max(1) } else { PIECE };
+        let mut rooms: Vec<Vec<i64>> = places
+            .iter()
+            .map(|p| vec![0; if matches!(p, Place::Narrow(..)) { PIECE } else { 0 }])
+            .collect();
+        for from in range.clone().step_by(size) {
+            let piece = from..range.end.min(from + size);
+            let outputs: Vec<*mut i64> = places
+                .iter()
+                .zip(&mut rooms)
+                .map(|(place, room)| match place {
+                    Place::None => std::ptr::null_mut(),
+                    Place::Wide(p) => p.wrapping_add(start + rows),
+                    Place::Narrow(..) => room.as_mut_ptr(),
+                })
+                .collect();
+            let mut kept = vec![0i64; k.filters.len()];
+            let count = 0..piece.len();
+            let inputs = inputs.at(piece);
+            let n = call(k, compiled, funcs, inputs, count, &outputs, *captures, &mut kept);
+            for (place, room) in places.iter().zip(&rooms) {
+                if let Place::Narrow(to, how) = place {
+                    // SAFETY: as above, and there is room for every row of the range.
+                    unsafe { to.write(start + rows, &room[..n], *how) };
+                }
+            }
+            passed.iter_mut().zip(kept).for_each(|(a, b)| *a += b);
+            rows += n;
+        }
+        (start, rows, passed)
     });
     let rows: usize = done.iter().map(|d| d.1).sum();
     let mut passed = vec![0; k.filters.len()];
     for d in &done {
         passed.iter_mut().zip(&d.2).for_each(|(a, b)| *a += b);
     }
-    let close_gaps = |buffer: &mut Vec<i64>| {
-        let mut end = 0;
-        for (start, n, _) in &done {
-            // SAFETY: the kernel initialized `n` values from `start`, both
-            // ranges are inside the capacity, and `end <= start`.
-            unsafe {
-                let p = buffer.as_mut_ptr();
-                if end != *start {
-                    std::ptr::copy(p.add(*start), p.add(end), *n);
-                }
-            }
-            end += n;
-        }
-        // SAFETY: the first `rows` values are now initialized.
-        unsafe { buffer.set_len(rows) };
-        if rows * 2 < buffer.capacity() {
-            buffer.shrink_to_fit();
-        }
-    };
     let columns = k
         .outputs
         .iter()
         .zip(buffers)
-        .zip(&written)
-        .map(|((o, mut b), w)| {
-            if *w {
-                close_gaps(&mut b);
-                Arc::new(b)
-            } else {
-                share(*o)
+        .map(|(o, b)| match b {
+            Target::None => share(*o),
+            Target::Wide(mut b) => {
+                close_gaps(&mut b, &done, rows);
+                b.into()
+            }
+            Target::Narrow(mut codes, how, _) => {
+                each_size!(&mut codes, b => close_gaps(b, &done, rows));
+                Column::coded(codes, how)
             }
         })
         .collect();
     (Table { schema: k.schema.clone(), columns, rows, large: None }, passed)
 }
 
+/// Moves the rows that the parts of a kernel wrote together. Each part has the start of its range
+/// and how many rows it wrote from there.
+fn close_gaps<T>(buffer: &mut Vec<T>, done: &[(usize, usize, Vec<i64>)], rows: usize) {
+    let mut end = 0;
+    for (start, n, _) in done {
+        // SAFETY: the kernel initialized `n` values from `start`, both
+        // ranges are inside the capacity, and `end <= start`.
+        unsafe {
+            let p = buffer.as_mut_ptr();
+            if end != *start {
+                std::ptr::copy(p.add(*start), p.add(end), *n);
+            }
+        }
+        end += n;
+    }
+    // SAFETY: the first `rows` values are now initialized.
+    unsafe { buffer.set_len(rows) };
+    if rows * 2 < buffer.capacity() {
+        buffer.shrink_to_fit();
+    }
+}
+
+/// How many rows a kernel does at once if something has to happen before or after.
+const PIECE: usize = 4096;
+
+/// The columns that a kernel reads, a piece at a time. Narrow ones are made wide for it.
+struct Inputs<'a> {
+    table: &'a Table,
+    narrow: Vec<(usize, &'a Narrow, bool, Vec<i64>)>,
+    pointers: Vec<*const i64>,
+}
+
+impl<'a> Inputs<'a> {
+    /// With `raw`, columns that the kernel only copies stay codes.
+    fn new(k: &Kernel, table: &'a Table, raw: bool) -> Self {
+        let mut narrow = Vec::new();
+        for (i, column) in table.columns.iter().enumerate() {
+            let used = k.reads.contains(&i) || k.outputs.contains(&Source::Input(i));
+            if let Some(n) = column.narrow()
+                && used
+            {
+                let raw = raw && !k.reads[..k.for_stages].contains(&i);
+                narrow.push((i, n, raw, vec![0; PIECE.min(table.rows)]));
+            }
+        }
+        let pointers = vec![std::ptr::null(); table.columns.len()];
+        Inputs { table, narrow, pointers }
+    }
+
+    /// The first of these rows then has number 0.
+    fn at(&mut self, rows: Range<usize>) -> &[*const i64] {
+        for (pointer, column) in self.pointers.iter_mut().zip(&self.table.columns) {
+            if let Values::Wide(values) = column.values()
+                && values.len() >= rows.end
+            {
+                *pointer = values[rows.clone()].as_ptr();
+            }
+        }
+        for (i, narrow, raw, room) in &mut self.narrow {
+            let room = &mut room[..rows.len()];
+            match raw {
+                true => narrow.raw(rows.clone(), room),
+                false => narrow.widen(rows.clone(), room),
+            }
+            self.pointers[*i] = room.as_ptr();
+        }
+        &self.pointers
+    }
+}
+
+/// Where the values of an output of a kernel go.
+enum Target {
+    /// It is an input as it was, or nothing uses it.
+    None,
+    Wide(Vec<i64>),
+    /// The last part says how the kernel's numbers become codes: `None` if they are codes.
+    Narrow(Codes, How, Option<How>),
+}
+
+enum Place {
+    None,
+    Wide(*mut i64),
+    Narrow(CodesPlace, Option<How>),
+}
+
+enum CodesPlace {
+    One(*mut u8),
+    Two(*mut u16),
+    Four(*mut u32),
+}
+
+impl Target {
+    fn new(k: &Kernel, output: Source, table: &Table) -> Target {
+        if !is_written(k, output) {
+            return Target::None;
+        }
+        let rows = table.rows;
+        match output {
+            Source::Input(i) if let Some(n) = table.columns[i].narrow() => {
+                let codes = match &n.codes {
+                    Codes::One(_) => Codes::One(Vec::with_capacity(rows)),
+                    Codes::Two(_) => Codes::Two(Vec::with_capacity(rows)),
+                    Codes::Four(_) => Codes::Four(Vec::with_capacity(rows)),
+                };
+                let used = k.reads[..k.for_stages].contains(&i);
+                Target::Narrow(codes, n.how, used.then_some(n.how))
+            }
+            _ => Target::Wide(Vec::with_capacity(rows)),
+        }
+    }
+
+    fn place(&mut self) -> Place {
+        match self {
+            Target::None => Place::None,
+            Target::Wide(b) => Place::Wide(b.as_mut_ptr()),
+            Target::Narrow(codes, _, how) => Place::Narrow(
+                match codes {
+                    Codes::One(c) => CodesPlace::One(c.as_mut_ptr()),
+                    Codes::Two(c) => CodesPlace::Two(c.as_mut_ptr()),
+                    Codes::Four(c) => CodesPlace::Four(c.as_mut_ptr()),
+                },
+                *how,
+            ),
+        }
+    }
+}
+
+impl CodesPlace {
+    /// # Safety
+    /// There must be room from `start`, and no other thread may use it.
+    unsafe fn write(&self, start: usize, values: &[i64], how: Option<How>) {
+        unsafe fn to<C: Code>(place: *mut C, start: usize, values: &[i64], how: Option<How>) {
+            let out = unsafe { std::slice::from_raw_parts_mut(place.add(start), values.len()) };
+            match how {
+                Some(how) => how.narrow(values, out),
+                None => out.iter_mut().zip(values).for_each(|(o, v)| *o = C::from(*v)),
+            }
+        }
+        unsafe {
+            match self {
+                CodesPlace::One(p) => to(*p, start, values, how),
+                CodesPlace::Two(p) => to(*p, start, values, how),
+                CodesPlace::Four(p) => to(*p, start, values, how),
+            }
+        }
+    }
+}
+
 pub fn pick(columns: &[Column], index: &[u32]) -> Vec<Column> {
-    let pick = |c: &Column| match c.is_empty() {
-        // No step uses it.
-        true => c.clone(),
-        false => Arc::new(parallel::fill(index.len(), |i| c[index[i] as usize])),
-    };
+    // Nothing uses empty columns.
+    let pick = |c: &Column| if c.is_empty() { c.clone() } else { c.pick(index, MISSING) };
     columns.iter().map(pick).collect()
 }
 
@@ -501,10 +658,12 @@ fn distinct(table: &Table, by: &[usize]) -> Table {
         Base::Float => {
             let column = &table.columns[*i];
             let zero = (-0.0f64).to_bits() as i64;
-            Arc::new(parallel::fill(table.rows, |row| match column[row] {
+            let column = column.values().all();
+            let plain = parallel::fill(table.rows, |row| match column[row] {
                 v if v == zero => 0,
                 v => v,
-            }))
+            });
+            plain.into()
         }
         _ => table.columns[*i].clone(),
     };
@@ -522,7 +681,7 @@ fn take(table: &Table, n: usize) -> Table {
     if n >= table.rows {
         return table.clone();
     }
-    let columns = table.columns.iter().map(|c| Arc::new(c[..n.min(c.len())].to_vec())).collect();
+    let columns = table.columns.iter().map(|c| c.first(n)).collect();
     Table { schema: table.schema.clone(), columns, rows: n, large: None }
 }
 
@@ -547,7 +706,7 @@ pub fn aggregate_column(
     match agg.input {
         Some(i) => {
             let mut states = (agg.start)();
-            states.add(&table.columns[i], ids, n);
+            states.add(table.columns[i].values(), ids, n);
             states.finish()
         }
         None => {
@@ -571,7 +730,7 @@ fn group(table: &Table, keys: usize, aggs: &[AggCall], schema: Arc<Schema>, line
     };
     let mut columns = pick(&table.columns[..keys], &first);
     for agg in aggs {
-        columns.push(Arc::new(aggregate_column(table, agg, &ids, first.len(), line)));
+        columns.push(aggregate_column(table, agg, &ids, first.len(), line).into());
     }
     Table { schema, columns, rows: first.len(), large: None }
 }
@@ -652,10 +811,7 @@ pub fn join(left: &Table, right: &Table, step: &PlanStep) -> (Table, Matches) {
         };
         let missing = right.schema[*c].ty.base.missing();
         let column = &right.columns[*c];
-        columns.push(Arc::new(parallel::fill(r.len(), |i| match r[i] {
-            NONE => missing,
-            row => column[row as usize],
-        })));
+        columns.push(column.pick(&r, missing));
     }
     (Table { schema, columns, rows: r.len(), large: None }, matches)
 }

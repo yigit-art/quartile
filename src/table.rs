@@ -3,7 +3,7 @@ use crate::text;
 use crate::types::*;
 use std::sync::Arc;
 
-pub type Column = Arc<Vec<i64>>;
+pub use crate::column::Column;
 
 #[derive(Clone, Debug)]
 pub struct Table {

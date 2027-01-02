@@ -104,7 +104,7 @@ impl Sorter {
         let columns = std::mem::replace(&mut self.columns, empty);
         Table {
             schema: self.schema.clone(),
-            columns: columns.into_iter().map(Arc::new).collect(),
+            columns: columns.into_iter().map(Into::into).collect(),
             rows: std::mem::take(&mut self.rows),
             large: None,
         }
@@ -119,7 +119,7 @@ impl Sorter {
         let order = sort::order(&table, &self.by, self.limit);
         self.rows = order.len();
         let kept = pick(&table.columns, &order);
-        self.columns = kept.into_iter().map(Arc::unwrap_or_clone).collect();
+        self.columns = kept.into_iter().map(Column::into_vec).collect();
         self.shortened = true;
     }
 
@@ -245,7 +245,7 @@ impl Sorted {
                     let Some(c) = place else { return Column::default() };
                     let parts =
                         windows.iter().zip(&ends).map(|(w, end)| &w.columns[*c][w.from..*end]);
-                    Arc::new(parts.collect::<Vec<_>>().concat())
+                    parts.collect::<Vec<_>>().concat().into()
                 })
                 .collect();
             let rows = windows.iter().zip(&ends).map(|(w, end)| end - w.from).sum();
@@ -272,7 +272,7 @@ impl Sorted {
             new[..left.len()].copy_from_slice(left);
             let at = (c * run.rows + window.read) * size_of::<i64>();
             self.file.read_all(run.at + at as u64, bytes_mut(&mut new[left.len()..]))?;
-            Ok(Arc::new(new))
+            Ok(new.into())
         };
         let columns = parallel::each(jobs, one).into_iter().collect::<Result<_>>()?;
         window.columns = columns;

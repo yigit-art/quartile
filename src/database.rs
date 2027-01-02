@@ -168,7 +168,7 @@ fn read_rows(path: &Path, part: &Part) -> rusqlite::Result<Result<Table, String>
             && table.columns[c].iter().all(|v| field.ty.base.is_missing(*v))
         {
             field.ty.base = base;
-            table.columns[c] = Arc::new(vec![base.missing(); count]);
+            table.columns[c] = vec![base.missing(); count].into();
         }
     }
     Ok(Ok(table))

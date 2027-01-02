@@ -94,17 +94,17 @@ struct Part {
     only_dates: bool,
 }
 
+fn to_dates(times: Vec<i64>) -> Vec<i64> {
+    let date = |v: i64| if v == MISSING { v } else { v.div_euclid(date::DAY) };
+    times.into_iter().map(date).collect()
+}
+
 impl Part {
     fn finish(self, kind: Kind, base: Base) -> Vec<i64> {
-        if !matches!(kind, Kind::Time(_)) {
-            return self.values;
+        match (kind, base) {
+            (Kind::Time(_), Base::Date) => to_dates(self.values),
+            _ => self.values,
         }
-        let convert = |v: i64| match (v, base) {
-            (MISSING, _) => MISSING,
-            (_, Base::Date) => v.div_euclid(date::DAY),
-            _ => v,
-        };
-        self.values.into_iter().map(convert).collect()
     }
 }
 
@@ -313,8 +313,13 @@ fn reader(path: &Path) -> Result<SerializedFileReader<Anywhere>, String> {
     })
 }
 
-/// Reads these columns of these row groups; the result is in the same order.
-fn read_parts(file: &Outline, jobs: &[(usize, usize)]) -> Result<Vec<Part>, String> {
+/// Reads these columns of these row groups, and then does `then` with each; the result is in the
+/// same order.
+fn read_parts<T: Send>(
+    file: &Outline,
+    jobs: &[(usize, usize)],
+    then: impl Fn(Part, usize) -> T + Sync,
+) -> Result<Vec<T>, String> {
     if jobs.is_empty() {
         return Ok(Vec::new());
     }
@@ -322,11 +327,14 @@ fn read_parts(file: &Outline, jobs: &[(usize, usize)]) -> Result<Vec<Part>, Stri
     // threads.
     let few = if jobs.len() < parallel::cores() * 4 { parallel::cores() } else { 1 };
     let threads = parallel::cores().min(jobs.len());
-    let done = parallel::each((0..threads).collect(), |t: usize| -> Result<Vec<Part>, String> {
+    let done = parallel::each((0..threads).collect(), |t: usize| -> Result<Vec<T>, String> {
         jobs.iter()
             .skip(t)
             .step_by(threads)
-            .map(|(g, c)| files::survive(|| read_column(&file.reader, *g, *c, file.kinds[*c], few)))
+            .map(|(g, c)| {
+                let part = || read_column(&file.reader, *g, *c, file.kinds[*c], few);
+                Ok(then(files::survive(part)?, *c))
+            })
             .collect()
     });
     let mut done: Vec<_> =
@@ -376,16 +384,25 @@ pub fn read(path: &Path) -> Result<Table, String> {
     let file = outline(path)?;
     let width = file.names.len();
     let jobs: Vec<_> = (0..width).flat_map(|c| (0..file.groups).map(move |g| (g, c))).collect();
-    let mut parts = read_parts(&file, &jobs)?.into_iter();
+    // Each part is packed while it is still in the cache.
+    let pack = |part: Part, c: usize| {
+        let (missing, only_dates) = (part.missing, part.only_dates);
+        (Column::packed(part.values, base_of(file.kinds[c], false)), missing, only_dates)
+    };
+    let mut parts = read_parts(&file, &jobs, pack)?.into_iter();
     let (mut schema, mut columns) = (Vec::new(), Vec::new());
     for (name, kind) in file.names.into_iter().zip(file.kinds) {
-        let parts: Vec<Part> = parts.by_ref().take(file.groups).collect();
-        let base = base_of(kind, parts.iter().all(|p| p.only_dates));
-        let missing = parts.iter().map(|p| p.missing).sum();
+        let parts: Vec<_> = parts.by_ref().take(file.groups).collect();
+        let base = base_of(kind, parts.iter().all(|p| p.2));
+        let missing = parts.iter().map(|p| p.1).sum();
         let ty = Ty::new(base, missing > 0);
         schema.push(Field { name, ty, seen: Some((missing, file.rows)), origin: None, made: 0 });
-        let mut parts: Vec<Vec<i64>> = parts.into_iter().map(|p| p.finish(kind, base)).collect();
-        columns.push(Arc::new(if parts.len() == 1 { parts.remove(0) } else { parts.concat() }));
+        let parts = parts.into_iter().map(|p| p.0).collect();
+        let column = Column::join(parts, base_of(kind, false));
+        columns.push(match (kind, base) {
+            (Kind::Time(_), Base::Date) => Column::packed(to_dates(column.into_vec()), base),
+            _ => column,
+        });
     }
     Ok(Table { schema: Arc::new(schema), columns, rows: file.rows, large: None })
 }
@@ -623,7 +640,7 @@ pub fn each_group(
         }
         at_once = (at_once * 2).min(most);
         let jobs: Vec<_> = now.iter().flat_map(|g| wanted.iter().map(move |c| (*g, *c))).collect();
-        let mut parts = read_parts(&file, &jobs)?.into_iter();
+        let mut parts = read_parts(&file, &jobs, |part, _| part)?.into_iter();
         for g in now {
             let mut columns: Vec<Column> = vec![Default::default(); schema.len()];
             for (c, part) in wanted.iter().zip(parts.by_ref()) {
@@ -636,7 +653,7 @@ pub fn each_group(
                         schema[*c].name
                     ));
                 }
-                columns[*c] = Arc::new(part.finish(file.kinds[*c], schema[*c].ty.base));
+                columns[*c] = part.finish(file.kinds[*c], schema[*c].ty.base).into();
             }
             if !f(columns, rows(g)) {
                 return Ok(());
