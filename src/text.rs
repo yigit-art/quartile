@@ -1,5 +1,9 @@
 //! Every distinct text is stored once and handled as a number, so comparing
 //! and grouping text costs the same as comparing and grouping whole numbers.
+#[cfg(not(target_arch = "wasm32"))]
+use crate::keys::scatter;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::parallel::{self, Buffer};
 use std::cell::{RefCell, UnsafeCell};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -87,9 +91,9 @@ impl Shard {
         unsafe { std::str::from_utf8_unchecked(kept) }
     }
 
-    fn grow(&mut self) {
+    fn grow(&mut self, size: usize) {
         let old = std::mem::take(&mut self.slots);
-        self.slots = vec![(0, -1, ""); (old.len() * 4).max(64)];
+        self.slots = vec![(0, -1, ""); size];
         let mask = self.slots.len() - 1;
         for slot in old.into_iter().filter(|s| s.1 >= 0) {
             let mut i = slot.0 as usize & mask;
@@ -102,7 +106,7 @@ impl Shard {
 
     fn intern(&mut self, s: &str, hash: u64) -> i64 {
         if self.used * 2 >= self.slots.len() {
-            self.grow();
+            self.grow((self.slots.len() * 4).max(64));
         }
         let mask = self.slots.len() - 1;
         let mut i = hash as usize & mask;
@@ -151,26 +155,29 @@ fn intern_hashed(s: &str, hash: u64) -> i64 {
 /// The numbers of many texts, most of them different. Going shard by shard
 /// keeps what is needed in the cache.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn intern_all<'a>(texts: impl Iterator<Item = &'a str> + Clone) -> Vec<i64> {
-    let mut starts = [0; SHARDS + 1];
-    let hashes: Vec<u64> = texts.clone().map(hash).collect();
-    hashes.iter().for_each(|h| starts[shard(*h) + 1] += 1);
-    (0..SHARDS).for_each(|i| starts[i + 1] += starts[i]);
-    let mut places = starts;
-    let mut sorted = vec![(0, 0, ""); hashes.len()];
-    for (row, (s, hash)) in texts.zip(&hashes).enumerate() {
-        let place = &mut places[shard(*hash)];
-        sorted[*place] = (*hash, row, s);
-        *place += 1;
-    }
-    let mut ids = vec![0; hashes.len()];
-    for (i, ends) in starts.windows(2).enumerate() {
+pub fn intern_all(texts: &[&str], threads: usize) -> Vec<i64> {
+    let parts = parallel::parts(texts.len()).min(threads);
+    let hashes = parallel::fill(texts.len(), |row| hash(texts[row]));
+    let (sorted, starts) = scatter(texts.len(), SHARDS, parts, |row| {
+        (shard(hashes[row]), (hashes[row], row, texts[row]))
+    });
+    let mut ids = Buffer::new(texts.len());
+    let cells = ids.cells();
+    parallel::queue(SHARDS, parts, |i| {
+        let new = &sorted[starts[i]..starts[i + 1]];
         let mut shard = TEXTS[i].lock().unwrap();
-        for (hash, row, s) in &sorted[ends[0]..ends[1]] {
-            ids[*row] = shard.intern(s, *hash);
+        // Most are new, so growing once is enough.
+        let size = ((shard.used + new.len()) * 2 + 1).next_power_of_two();
+        if size > shard.slots.len() {
+            shard.grow(size);
         }
-    }
-    ids
+        for (hash, row, s) in new {
+            // SAFETY: every row is in one shard.
+            unsafe { cells.set(*row, shard.intern(s, *hash)) };
+        }
+    });
+    // SAFETY: the shards have all rows.
+    unsafe { ids.done() }
 }
 
 /// Finds the numbers of the cells of a column, which often repeat, without

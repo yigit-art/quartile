@@ -178,6 +178,7 @@ fn read_column(
     group: usize,
     c: usize,
     kind: Kind,
+    threads: usize,
 ) -> Result<Part, String> {
     let descriptor = reader.metadata().file_metadata().schema_descr().column(c);
     let name = descriptor.name();
@@ -259,7 +260,7 @@ fn read_column(
                     .map_err(|_| format!("column `{name}` holds bytes that are not text"))?;
                 let mut reader = text::Reader::default();
                 let ids = if reader.mostly_new(texts.iter().copied().take(1 << 13)) {
-                    text::intern_all(texts.iter().copied())
+                    text::intern_all(&texts, threads)
                 } else {
                     texts.iter().map(|s| reader.intern(s)).collect()
                 };
@@ -315,13 +316,15 @@ fn read_parts(file: &Outline, jobs: &[(usize, usize)]) -> Result<Vec<Part>, Stri
     if jobs.is_empty() {
         return Ok(Vec::new());
     }
-    // Neighboring jobs go to different threads.
+    // With few jobs, a column of text can use the other cores. Neighboring jobs go to different
+    // threads.
+    let few = if jobs.len() < parallel::cores() * 4 { parallel::cores() } else { 1 };
     let threads = parallel::cores().min(jobs.len());
     let done = parallel::each((0..threads).collect(), |t: usize| -> Result<Vec<Part>, String> {
         jobs.iter()
             .skip(t)
             .step_by(threads)
-            .map(|(g, c)| files::survive(|| read_column(&file.reader, *g, *c, file.kinds[*c])))
+            .map(|(g, c)| files::survive(|| read_column(&file.reader, *g, *c, file.kinds[*c], few)))
             .collect()
     });
     let mut done: Vec<_> =
@@ -421,7 +424,7 @@ pub fn scan(path: &Path, words: Option<&HashSet<String>>) -> Result<(Schema, usi
     let done = parallel::each((0..threads).collect(), |_: usize| -> Result<_, String> {
         let mut seen = vec![(0, true); width];
         while let Some((g, c)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            let part = files::survive(|| read_column(&file.reader, *g, *c, file.kinds[*c]))?;
+            let part = files::survive(|| read_column(&file.reader, *g, *c, file.kinds[*c], 1))?;
             seen[*c] = (seen[*c].0 + part.missing, seen[*c].1 && part.only_dates);
         }
         Ok(seen)

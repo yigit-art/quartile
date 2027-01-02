@@ -218,7 +218,8 @@ fn start() -> ExitCode {
         ["explain", file, ref column @ ..] if column.len() < 2 => {
             let Some(src) = read(file) else { return ExitCode::from(2) };
             let dir = folder_of(file, folder.as_deref());
-            match quartile::explain(file, &src, dir, options(Mode::Check), column.first().copied()) {
+            match quartile::explain(file, &src, dir, options(Mode::Check), column.first().copied())
+            {
                 true => ExitCode::SUCCESS,
                 false => ExitCode::FAILURE,
             }
