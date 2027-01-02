@@ -102,6 +102,8 @@ curl -fsSL https://raw.githubusercontent.com/yigit-art/quartile/main/install.sh 
 irm https://raw.githubusercontent.com/yigit-art/quartile/main/install.ps1 | iex
 ```
 
+Or with Python's package manager, on every system: `pip install quartile`.
+
 With [Rust](https://rustup.rs) 1.98 or newer, `cargo install --git https://github.com/yigit-art/quartile` works too.
 Then:
 
