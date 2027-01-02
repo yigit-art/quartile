@@ -5,7 +5,7 @@ use crate::text::FastHasher;
 use crate::types::MISSING;
 use std::borrow::Cow;
 use std::hash::Hasher;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 pub const NONE: u32 = u32::MAX;
 
@@ -533,4 +533,87 @@ impl Heads {
             i = (i + 1) & mask;
         }
     }
+}
+
+/// The different pairs of a group, below `n`, and a value.
+pub fn different(groups: &[u32], values: &[i64], n: usize) -> Vec<(u32, i64)> {
+    let rows = values.len();
+    let parts = parallel::parts(rows);
+    let (low, high) = range(values).unwrap_or((0, 0));
+    let span = (high.wrapping_sub(low) as u64).saturating_add(1);
+    // If there are not many possible pairs, each has a bit of its own.
+    let places = span.saturating_mul(n as u64);
+    if places <= (rows as u64 * 16).max(1 << 16) {
+        let bits: Vec<AtomicU64> = (0..places.div_ceil(64)).map(|_| AtomicU64::new(0)).collect();
+        parallel::map(rows, parts, |range| {
+            for (g, v) in groups[range.clone()].iter().zip(&values[range]) {
+                let place = *g as u64 * span + v.wrapping_sub(low) as u64;
+                let (word, bit) = (&bits[place as usize / 64], 1 << (place % 64));
+                // Most were seen before, and looking is much cheaper than writing.
+                if word.load(Relaxed) & bit == 0 {
+                    word.fetch_or(bit, Relaxed);
+                }
+            }
+        });
+        let found = parallel::map(bits.len(), parallel::parts(places as usize / 8), |range| {
+            let mut found = Vec::new();
+            for i in range {
+                let mut word = bits[i].load(Relaxed);
+                while word != 0 {
+                    let place = i as u64 * 64 + word.trailing_zeros() as u64;
+                    found.push(((place / span) as u32, low.wrapping_add((place % span) as i64)));
+                    word &= word - 1;
+                }
+            }
+            found
+        });
+        return found.concat();
+    }
+    let hash = |g: u32, v: i64| hash(v as u64 ^ (g as u64).wrapping_mul(0xa076_1d64_78bd_642f));
+    // Every core first looks for repeated pairs by itself, in a table that fits in its cache. What
+    // is left goes into bins, and then equal pairs are in the same one.
+    const BITS: u32 = 7;
+    const RECENT: usize = 1 << 13;
+    let left = parallel::map(rows, parts, |range| {
+        let mut recent = vec![(NONE, 0i64); RECENT];
+        let mut bins: Vec<Vec<(u32, i64)>> = vec![Vec::new(); 1 << BITS];
+        for (g, v) in groups[range.clone()].iter().zip(&values[range]) {
+            let h = hash(*g, *v);
+            let slot = &mut recent[h as usize % RECENT];
+            if *slot != (*g, *v) {
+                *slot = (*g, *v);
+                bins[(h >> (64 - BITS)) as usize].push((*g, *v));
+            }
+        }
+        bins
+    });
+    let found: Vec<std::sync::OnceLock<Vec<(u32, i64)>>> =
+        (0..1 << BITS).map(|_| Default::default()).collect();
+    parallel::queue(1 << BITS, parts, |b| {
+        let mut slots = vec![NONE; 1 << 10];
+        let mut pairs: Vec<(u32, i64)> = Vec::new();
+        for pair in left.iter().flat_map(|bins| &bins[b]) {
+            let mut i = hash(pair.0, pair.1) as usize & (slots.len() - 1);
+            while slots[i] != NONE && pairs[slots[i] as usize] != *pair {
+                i = (i + 1) & (slots.len() - 1);
+            }
+            if slots[i] != NONE {
+                continue;
+            }
+            slots[i] = pairs.len() as u32;
+            pairs.push(*pair);
+            if pairs.len() * 2 > slots.len() {
+                slots = vec![NONE; slots.len() * 4];
+                for (at, pair) in pairs.iter().enumerate() {
+                    let mut i = hash(pair.0, pair.1) as usize & (slots.len() - 1);
+                    while slots[i] != NONE {
+                        i = (i + 1) & (slots.len() - 1);
+                    }
+                    slots[i] = at as u32;
+                }
+            }
+        }
+        found[b].set(pairs).unwrap();
+    });
+    found.into_iter().flat_map(|f| f.into_inner().unwrap()).collect()
 }

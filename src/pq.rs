@@ -10,24 +10,26 @@ use crate::skip::{Seen, Skip};
 use crate::table::{Column, Table};
 use crate::text;
 use crate::types::*;
+use bytes::Bytes;
 use parquet::basic::{
-    Compression, ConvertedType, LogicalType, Repetition, TimeUnit, Type as Physical,
+    Compression, ConvertedType, Encoding, LogicalType, PageType, Repetition, TimeUnit,
+    Type as Physical,
 };
+use parquet::column::page::Page;
 use parquet::column::reader::{ColumnReader, ColumnReaderImpl};
-use parquet::data_type::{
-    BoolType, ByteArray, ByteArrayType, DataType, DoubleType, Int32Type, Int64Type,
-};
+use parquet::column::writer::{ColumnCloseResult, ColumnWriter, get_column_writer};
+use parquet::data_type::{ByteArray, DataType};
 use parquet::errors::ParquetError;
-use parquet::file::properties::WriterProperties;
+use parquet::file::properties::{WriterProperties, WriterPropertiesPtr};
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use parquet::file::statistics::Statistics;
-use parquet::file::writer::SerializedFileWriter;
-use parquet::schema::types::{ColumnDescriptor, Type as Node};
+use parquet::file::writer::{SerializedFileWriter, SerializedPageWriter, TrackedWrite};
+use parquet::schema::types::{ColumnDescPtr, ColumnDescriptor, Type as Node};
 use std::collections::HashSet;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 /// How the values of a column are stored.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -424,6 +426,12 @@ pub fn scan(path: &Path, words: Option<&HashSet<String>>) -> Result<(Schema, usi
     let done = parallel::each((0..threads).collect(), |_: usize| -> Result<_, String> {
         let mut seen = vec![(0, true); width];
         while let Some((g, c)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+            if file.kinds[*c] == Kind::Float
+                && let Some(missing) = files::survive(|| Ok(all_numbers(&file.reader, *g, *c)))?
+            {
+                seen[*c].0 += missing;
+                continue;
+            }
             let part = files::survive(|| read_column(&file.reader, *g, *c, file.kinds[*c], 1))?;
             seen[*c] = (seen[*c].0 + part.missing, seen[*c].1 && part.only_dates);
         }
@@ -442,6 +450,75 @@ pub fn scan(path: &Path, words: Option<&HashSet<String>>) -> Result<(Schema, usi
         made: 0,
     };
     Ok((seen.into_iter().enumerate().map(field).collect(), file.rows))
+}
+
+/// How many values of a part with decimal numbers are missing, if it is surely free of NaN. The
+/// file does not say that, but seeing it takes much less work than reading the values.
+fn all_numbers(reader: &SerializedFileReader<Anywhere>, group: usize, c: usize) -> Option<usize> {
+    let group = reader.get_row_group(group).ok()?;
+    let column = group.metadata().column(c);
+    let missing = column.statistics()?.null_count_opt()? as usize;
+    let (size, optional) = match column.column_type() {
+        Physical::DOUBLE => (8, column.column_descr().max_def_level() > 0),
+        Physical::FLOAT => (4, column.column_descr().max_def_level() > 0),
+        _ => return None,
+    };
+    let fine = |bytes: &[u8]| match size {
+        8 => {
+            let (values, rest) = bytes.as_chunks::<8>();
+            rest.is_empty()
+                && !values.iter().fold(false, |n, v| n | f64::from_le_bytes(*v).is_nan())
+        }
+        _ => {
+            let (values, rest) = bytes.as_chunks::<4>();
+            rest.is_empty()
+                && !values.iter().fold(false, |n, v| n | f32::from_le_bytes(*v).is_nan())
+        }
+    };
+    let in_list = |e: Encoding| matches!(e, Encoding::RLE_DICTIONARY | Encoding::PLAIN_DICTIONARY);
+    // Most files have a list of the different values of a part, and then only places in it.
+    let only_list = match (column.page_encoding_stats(), column.page_encoding_stats_mask()) {
+        (Some(pages), _) => {
+            pages.iter().all(|p| p.page_type == PageType::DICTIONARY_PAGE || in_list(p.encoding))
+        }
+        (_, Some(mask)) => mask.encodings().all(in_list),
+        _ => false,
+    };
+    let mut pages = group.get_column_page_reader(c).ok()?;
+    let mut list = false;
+    while let Some(page) = pages.get_next_page().ok()? {
+        let (buf, encoding, levels) = match page {
+            Page::DictionaryPage { buf, .. } => {
+                if !fine(&buf) {
+                    return None;
+                }
+                if only_list {
+                    return Some(missing);
+                }
+                list = true;
+                continue;
+            }
+            Page::DataPage { buf, encoding, def_level_encoding, .. } => {
+                let levels = match (optional, def_level_encoding) {
+                    (false, _) => 0,
+                    (true, Encoding::RLE) => {
+                        4 + u32::from_le_bytes(*buf.first_chunk::<4>()?) as usize
+                    }
+                    _ => return None,
+                };
+                (buf, encoding, levels)
+            }
+            Page::DataPageV2 {
+                buf, encoding, def_levels_byte_len, rep_levels_byte_len, ..
+            } => (buf, encoding, def_levels_byte_len as usize + rep_levels_byte_len as usize),
+        };
+        match encoding {
+            Encoding::PLAIN if fine(buf.get(levels..)?) => {}
+            e if in_list(e) && list => {}
+            _ => return None,
+        }
+    }
+    Some(missing)
 }
 
 /// How many values of a part are missing and whether its times are only dates, if the file says so.
@@ -614,42 +691,32 @@ impl Writer {
         self.groups(table).map_err(|e| e.to_string())
     }
 
+    /// Every column of every row group is packed for itself on any core, and then they are put into
+    /// the file in order.
     fn groups(&mut self, table: &Table) -> Result<(), ParquetError> {
-        for start in (0..table.rows).step_by(GROUP) {
-            let rows = start..table.rows.min(start + GROUP);
-            let mut group = self.file.next_row_group()?;
-            for (field, values) in table.schema.iter().zip(&table.columns) {
-                let (base, values) = (field.ty.base, &values[rows.clone()]);
-                let levels: Option<Vec<i16>> = can_miss(field.ty)
-                    .then(|| values.iter().map(|v| !base.is_missing(*v) as i16).collect());
-                let levels = levels.as_deref();
-                let there = values.iter().copied().filter(|v| !base.is_missing(*v));
-                let mut column = group.next_column()?.unwrap();
-                match base {
-                    Base::Int | Base::Time => {
-                        let v: Vec<i64> = there.collect();
-                        column.typed::<Int64Type>().write_batch(&v, levels, None)?
-                    }
-                    Base::Float => {
-                        let v: Vec<f64> = there.map(|v| f64::from_bits(v as u64)).collect();
-                        column.typed::<DoubleType>().write_batch(&v, levels, None)?
-                    }
-                    Base::Bool => {
-                        let v: Vec<bool> = there.map(|v| v != 0).collect();
-                        column.typed::<BoolType>().write_batch(&v, levels, None)?
-                    }
-                    Base::Date => {
-                        let v: Vec<i32> = there.map(|v| v as i32).collect();
-                        column.typed::<Int32Type>().write_batch(&v, levels, None)?
-                    }
-                    Base::Str => {
-                        let v: Vec<ByteArray> = there.map(|v| text::get(v).into()).collect();
-                        column.typed::<ByteArrayType>().write_batch(&v, levels, None)?
-                    }
-                };
-                column.close()?;
+        let starts: Vec<usize> = (0..table.rows).step_by(GROUP).collect();
+        let (width, cores) = (table.columns.len(), parallel::cores());
+        let columns = self.file.schema_descr().columns().to_vec();
+        let properties = self.file.properties().clone();
+        // So many groups are in memory at once.
+        for starts in starts.chunks((cores * 2).div_ceil(width)) {
+            let done: Vec<OnceLock<Result<Packed, ParquetError>>> =
+                (0..starts.len() * width).map(|_| OnceLock::new()).collect();
+            parallel::queue(done.len(), cores.min(table.rows / 10_000 + 1), |job| {
+                let (start, c) = (starts[job / width], job % width);
+                let rows = start..table.rows.min(start + GROUP);
+                let (ty, values) = (table.schema[c].ty, &table.columns[c][rows]);
+                let _ = done[job].set(pack(ty, values, columns[c].clone(), properties.clone()));
+            });
+            let mut done = done.into_iter().map(|d| d.into_inner().unwrap());
+            for _ in starts {
+                let mut group = self.file.next_row_group()?;
+                for packed in done.by_ref().take(width) {
+                    let (bytes, close) = packed?;
+                    group.append_column(&bytes, close)?;
+                }
+                group.close()?;
             }
-            group.close()?;
         }
         Ok(())
     }
@@ -657,6 +724,55 @@ impl Writer {
     pub fn finish(self) -> Result<(), String> {
         self.file.close().map(|_| ()).map_err(|e| e.to_string())
     }
+}
+
+/// A column of a row group as it is in the file, and what the file says about it.
+type Packed = (Bytes, ColumnCloseResult);
+
+fn pack(
+    ty: Ty,
+    values: &[i64],
+    column: ColumnDescPtr,
+    properties: WriterPropertiesPtr,
+) -> Result<Packed, ParquetError> {
+    let base = ty.base;
+    let mut out = TrackedWrite::new(Vec::new());
+    let pages = Box::new(SerializedPageWriter::new(&mut out));
+    let mut writer = get_column_writer(column, properties, pages);
+    // In pieces, so that the values are still in the cache when they are packed.
+    for values in values.chunks(1 << 14) {
+        let levels: Option<Vec<i16>> =
+            can_miss(ty).then(|| values.iter().map(|v| !base.is_missing(*v) as i16).collect());
+        let levels = levels.as_deref();
+        let there = values.iter().copied().filter(|v| !base.is_missing(*v));
+        match &mut writer {
+            ColumnWriter::Int64ColumnWriter(w) => {
+                let v: Vec<i64> = there.collect();
+                w.write_batch(&v, levels, None)?
+            }
+            ColumnWriter::DoubleColumnWriter(w) => {
+                let v: Vec<f64> = there.map(|v| f64::from_bits(v as u64)).collect();
+                w.write_batch(&v, levels, None)?
+            }
+            ColumnWriter::BoolColumnWriter(w) => {
+                let v: Vec<bool> = there.map(|v| v != 0).collect();
+                w.write_batch(&v, levels, None)?
+            }
+            ColumnWriter::Int32ColumnWriter(w) => {
+                let v: Vec<i32> = there.map(|v| v as i32).collect();
+                w.write_batch(&v, levels, None)?
+            }
+            ColumnWriter::ByteArrayColumnWriter(w) => {
+                // Texts stay where they are for as long as the program runs.
+                let bytes = |v| Bytes::from_static(text::get(v).as_bytes()).into();
+                let v: Vec<ByteArray> = there.map(bytes).collect();
+                w.write_batch(&v, levels, None)?
+            }
+            _ => unreachable!("the schema has no other types"),
+        };
+    }
+    let close = writer.close()?;
+    Ok((out.into_inner()?.into(), close))
 }
 
 pub fn write(table: &Table, path: &Path) -> Result<(), String> {
