@@ -124,6 +124,11 @@ visits |> derive hour = hour(came), day = to_date(came), next = add_months(came,
 visits |> derive minutes = minutes_between(came, left) |> show
 ```
 
+`tz_localize` and `tz_convert` are `to_utc(at, "Europe/Berlin")` and `to_zone(at, "Europe/Berlin")`; a time does not remember its zone.
+`asfreq` and `reindex` for days without a row are `complete day every day by city`. In `read_csv`, `decimal=","` with `thousands="."` is
+`load "a.csv" with price: float "1.234,5"`, `dayfirst=True` is `with day: date "day/month/year"`, and `encoding="cp1254"` is
+`load "a.csv" encoding "windows-1254"`.
+
 ## Missing values
 
 ```python
@@ -318,5 +323,5 @@ orders |> save "out.json"
 
 ## When to stay with pandas
 
-Quartile has only simple charts and no time zones, and scripts cannot use Python libraries. If your work needs those, pandas or Polars is
+Quartile has only simple charts, and scripts cannot use Python libraries. If your work needs those, pandas or Polars is
 the better tool today. If you miss one of them, [tell us](https://github.com/yigit-art/quartile/issues).

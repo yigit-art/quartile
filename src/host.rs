@@ -62,6 +62,13 @@ mod inner {
         std::process::exit(1)
     }
 
+    /// The same in the middle of anything, such as while asking for memory.
+    pub fn stop_at_once(message: &str) -> ! {
+        let _no_more = crate::files::remove_unfinished();
+        eprintln!("error: {message}");
+        std::process::exit(1)
+    }
+
     pub fn read_file(path: &Path) -> Result<Vec<u8>> {
         std::fs::read(path)
     }

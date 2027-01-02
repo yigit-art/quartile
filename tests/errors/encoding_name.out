@@ -1,0 +1,6 @@
+error: there is no encoding "windows-125"
+ --> tests/errors/encoding_name.qtl:1:37
+  |
+1 | load "../data/turkish.csv" encoding "windows-125" |> show
+  |                                     ^^^^^^^^^^^^^
+  = help: did you mean "windows-1250"?

@@ -1,0 +1,6 @@
+error: only numbers and dates can be written in several ways
+ --> tests/errors/form_text.qtl:1:38
+  |
+1 | load "../data/marks.csv" with a: str "1,234.5" |> show
+  |                                      ^^^^^^^^^
+  = help: leave out the text after the type

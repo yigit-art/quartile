@@ -1,0 +1,6 @@
+error: `n` may be missing here
+ --> tests/errors/complete_missing.qtl:1:96
+  |
+1 | table { day = [@2026-01-01, @2026-01-15], n = [1, 2] } |> complete day every day |> derive x = n + 1 |> show
+  |                                                                                                ^
+  = help: give a replacement with `n ?? ...`, or remove those rows first with `|> drop missing n`

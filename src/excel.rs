@@ -21,7 +21,7 @@ pub fn read(bytes: Vec<u8>, part: &Part) -> Result<Table, String> {
         calamine::open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(|e| broken(&e))?;
     let names = book.sheet_names();
     let name = match part {
-        Part::Only => names.first().cloned().ok_or("the file has no sheets")?,
+        Part::Only | Part::Encoding(_) => names.first().cloned().ok_or("the file has no sheets")?,
         Part::Sheet(s) if names.iter().any(|n| n == s) => s.clone(),
         Part::Sheet(s) | Part::Table(s) | Part::Query(s) => {
             let near = match closest(s, names.iter().map(String::as_str)) {

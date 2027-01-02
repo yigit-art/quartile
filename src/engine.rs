@@ -8,6 +8,7 @@ use crate::cell;
 use crate::column::{Code, Codes, How, Narrow, Values, each_size};
 use crate::expect::{self, Check, Matches};
 use crate::few;
+use crate::gaps;
 use crate::host::{self, Clock, stop};
 use crate::import;
 use crate::interpret;
@@ -16,6 +17,8 @@ use crate::kept::{self, Key, keys_of_steps};
 use crate::keys::{self, NONE, group_ids};
 use crate::large;
 use crate::loose;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::memory;
 use crate::page;
 use crate::parallel;
 use crate::pivot;
@@ -213,6 +216,8 @@ impl Engine {
                 _ => table.rows,
             };
             let mut notes: Vec<String> = Vec::new();
+            #[cfg(not(target_arch = "wasm32"))]
+            memory::set_step(large::verb(step).unwrap_or_default(), plan_ref.line);
             self.settle(&mut table, source, step);
             table = match step {
                 PlanStep::Kernel(k) => {
@@ -263,6 +268,13 @@ impl Engine {
                 PlanStep::Unpivot { keep, names, schema } => {
                     let t = pivot::long(&table, *keep, names, schema.clone());
                     notes.push(format!("unpivot: {before} rows became {}", t.rows));
+                    Arc::new(t)
+                }
+                PlanStep::Complete { column, every, by, ends, schema } => {
+                    let ends = ends.map(|(a, b)| (capture(a), capture(b)));
+                    let (what, line) = ((*column, *every), plan_ref.line);
+                    let t = gaps::complete(&table, what, by, ends, schema.clone(), line);
+                    notes.push(format!("complete: {before} rows became {}", t.rows));
                     Arc::new(t)
                 }
                 PlanStep::Stat(stat, schema) => {

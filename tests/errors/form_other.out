@@ -1,0 +1,6 @@
+error: `b` should be date, but on line 2 it is "03/04/2026"
+ --> tests/errors/form_other.qtl:1:51
+  |
+1 | load "../data/marks.csv" with a: float "1.234,5", b: date "day.month.year" |> show
+  |                                                   ^
+  = help: 2 of 2 rows are not written like "day.month.year"; correct them in the file, or load the column with `b: str` and turn it into what you need

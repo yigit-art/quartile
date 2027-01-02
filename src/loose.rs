@@ -97,7 +97,9 @@ pub fn before(step: &PlanStep, table: &Table) -> Option<Table> {
         PlanStep::Kernel(k) => settled(table, k.reads.iter().copied()),
         PlanStep::Take { .. } | PlanStep::Show | PlanStep::Save(_) => None,
         PlanStep::Sort(by) => settled(table, by.iter().map(|b| b.0)),
-        PlanStep::Distinct(by) => settled(table, by.iter().copied()),
+        PlanStep::Distinct(by) | PlanStep::Complete { by, .. } => {
+            settled(table, by.iter().copied())
+        }
         PlanStep::Join { left, .. } => settled(table, left.iter().copied()),
         PlanStep::Compute(agg) => settled(table, agg.input.into_iter()),
         _ => settled(table, 0..table.columns.len()),

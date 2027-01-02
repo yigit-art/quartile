@@ -8,7 +8,9 @@ use crate::diag::{Error, Result, Span, closest, err, err_help, line_of};
 use crate::expect::{Rule, RuleKind};
 use crate::explain::{Stories, Used};
 use crate::files::{self, Format, Wish};
+use crate::forms::Form;
 use crate::functions;
+use crate::gaps::Every;
 use crate::hints;
 use crate::host::Clock;
 use crate::ir::*;
@@ -22,10 +24,11 @@ use crate::stats::Stat;
 use crate::table;
 use crate::table::Table;
 use crate::text;
-use crate::typed::{self, Problem};
+use crate::typed::{self, Problem, Wanted};
 use crate::types::*;
 use crate::units::{self, Change, Effect, Unit};
 use crate::window::{self, Fold, WindowCall};
+use crate::zone;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -109,7 +112,7 @@ struct Checker<'a> {
 }
 
 /// A file, the part of it, and the types that the script gives to its columns.
-type FileKey = (PathBuf, Part, Vec<(String, Ty)>);
+type FileKey = (PathBuf, Part, Vec<Wanted>);
 
 /// A function on tables, checked for tables with these columns.
 struct Copy {
@@ -1068,7 +1071,14 @@ impl Checker<'_> {
             ExprKind::Load(file, part, types) => {
                 self.tables_allowed(e.span)?;
                 let path = files::place(&self.dir, file);
-                let wanted: Vec<_> = types.iter().map(|(n, ty)| (n.text.clone(), *ty)).collect();
+                let wanted: Vec<_> = types
+                    .iter()
+                    .map(|(n, ty, form)| Wanted {
+                        name: n.text.clone(),
+                        ty: *ty,
+                        form: form.clone(),
+                    })
+                    .collect();
                 let key = (path.clone(), part.clone(), wanted.clone());
                 let id = match self.files.get(&key) {
                     Some(id) => *id,
@@ -1090,7 +1100,7 @@ impl Checker<'_> {
                                     Some(all) => self.described(all, file, part, e.span)?,
                                     None => self.read_file(file, &path, part, &wish, e.span)?,
                                 };
-                                let table = self.typed(table, types, &path)?;
+                                let table = self.typed(table, types, &wanted, (&path, part))?;
                                 if let Some(key) = keep {
                                     let words = self.words.as_ref();
                                     kept::keep_load(key, table.clone(), start.took(), words);
@@ -1115,7 +1125,7 @@ impl Checker<'_> {
                         self.tables.push(Arc::new(table));
                         self.files.insert(key, id);
                         let (file, part) = (file.clone(), part.clone());
-                        let typed = wanted.into_iter().map(|w| w.0).collect();
+                        let typed = wanted.into_iter().map(|w| w.name).collect();
                         self.loads.push(Load { file, part, typed, table: id });
                         id
                     }
@@ -1146,9 +1156,15 @@ impl Checker<'_> {
     }
 
     /// A table with the types that the script gives to its columns.
-    fn typed(&self, table: Table, types: &[(Name, Ty)], path: &Path) -> Result<Table> {
-        let mut columns: Vec<(usize, Ty)> = Vec::new();
-        for (n, ty) in types {
+    fn typed(
+        &self,
+        table: Table,
+        types: &[(Name, Ty, Option<Form>)],
+        wanted: &[Wanted],
+        (path, part): (&Path, &Part),
+    ) -> Result<Table> {
+        let mut columns: Vec<(usize, &Wanted)> = Vec::new();
+        for ((n, ..), wanted) in types.iter().zip(wanted) {
             let Some(c) = table.schema.iter().position(|f| f.name == n.text) else {
                 let near = closest(&n.text, table.schema.iter().map(|f| f.name.as_str()));
                 let help = no_column_help(&n.text, &inputs(&table.schema), near);
@@ -1157,11 +1173,12 @@ impl Checker<'_> {
             if columns.iter().any(|(other, _)| *other == c) {
                 return err(n.span, format!("`{}` is listed twice", n.text));
             }
-            columns.push((c, *ty));
+            columns.push((c, wanted));
         }
         let rows = table.rows;
+        let for_hints = table.clone();
         typed::apply(table, &columns).or_else(|(column, problem)| {
-            let (name, ty) = &types[columns.iter().position(|c| c.0 == column).unwrap()];
+            let (name, ty, form) = &types[columns.iter().position(|c| c.0 == column).unwrap()];
             let n = &name.text;
             let (message, help) = match problem {
                 Problem::Type(have) if ty.base == Base::Str => (
@@ -1176,16 +1193,29 @@ impl Checker<'_> {
                     format!(
                         "`{n}` should be {}, but {} it is {}",
                         ty.sure(),
-                        typed::place(path, row),
+                        typed::place(path, part, row),
                         quote(&text)
                     ),
-                    format!(
-                        "{count} of {rows} rows are like that; correct them in the file, or load \
-                         the column with `{n}: str` and turn it into what you need"
-                    ),
+                    match (form, typed::forms(&for_hints, column, ty.base)) {
+                        (None, fit) if !fit.is_empty() => say_form(n, *ty, &fit),
+                        (form, _) => {
+                            let said = form.as_ref().map(|f| {
+                                let text = quote(&f.text);
+                                format!(" not written like {text}; correct them")
+                            });
+                            format!(
+                                "{count} of {rows} rows are{} in the file, or load the column \
+                                 with `{n}: str` and turn it into what you need",
+                                said.as_deref().unwrap_or(" like that; correct them")
+                            )
+                        }
+                    },
                 ),
                 Problem::Missing(row, count) => (
-                    format!("`{n}` should be {ty}, but {} it is missing", typed::place(path, row)),
+                    format!(
+                        "`{n}` should be {ty}, but {} it is missing",
+                        typed::place(path, part, row)
+                    ),
                     format!(
                         "{count} of {rows} rows have no `{n}`; write `{n}: {ty}?` if that is fine"
                     ),
@@ -1218,10 +1248,22 @@ impl Checker<'_> {
             if load.typed.contains(&name) {
                 continue;
             }
-            let Some((what, row, text, n, all)) = typed::mostly(&self.tables[id], c) else {
-                continue;
+            let table = &self.tables[id];
+            let Some((what, row, text, n, all)) = typed::mostly(table, c) else {
+                let fit = [Base::Float, Base::Date, Base::Time].map(|base| {
+                    (
+                        base,
+                        if table.rows > 50_000_000 { vec![] } else { typed::forms(table, c, base) },
+                    )
+                });
+                let Some((base, fit)) = fit.iter().find(|f| !f.1.is_empty()) else { continue };
+                let cause = say_form(&name, Ty::new(*base, table.schema[c].ty.maybe), fit);
+                let cause =
+                    format!("`{name}` is text because of the way its values are written; {cause}");
+                e.help = Some(e.help.map_or(cause.clone(), |help| format!("{cause}; {help}")));
+                break;
             };
-            let place = typed::place(&files::place(&self.dir, &load.file), row);
+            let place = typed::place(&files::place(&self.dir, &load.file), &load.part, row);
             let cause = if crate::csv::is_code(&text) {
                 format!(
                     "`{name}` is text because values such as {} would lose their zeros",
@@ -1910,6 +1952,13 @@ impl Checker<'_> {
                 "signs such as `( [ { . * + ? ^ $ |` have a meaning in patterns; put `\\` in front of one that is meant as it is, as in r\"\\$5\"",
             );
         }
+        if zone::USERS.contains(&f.name)
+            && let TKind::Const(name) = typed[1].kind
+            && let Some(help) = zone::problem(text::get(name))
+        {
+            let name = quote(text::get(name));
+            return err_help(args[1].span, format!("there is no time zone {name}"), help);
+        }
         let (params, ret) = f.code.signature();
         let unit = self.unit_of_call(f.name, &mut typed, args, span)?;
         let mut out = Vec::new();
@@ -2479,6 +2528,66 @@ impl Checker<'_> {
                     self.restart(&mut kernel, &schema);
                     let names = names.iter().map(|n| text::intern(&n.text)).collect();
                     out.push(PlanStep::Unpivot { keep, names, schema });
+                }
+                StepKind::Complete(name, every, names, ends) => {
+                    let column = self.col(name)?;
+                    let ty = self.cols()[column].field.ty;
+                    if !matches!(ty.base, Base::Date | Base::Time) {
+                        return err(
+                            name.span,
+                            format!(
+                                "`complete` needs a date or a datetime, but `{}` is {ty}",
+                                name.text
+                            ),
+                        );
+                    }
+                    if ty.base == Base::Date && matches!(every, Every::Micros(_)) {
+                        return err(
+                            name.span,
+                            format!("`{}` is a date, so it has no {}s", name.text, every.name()),
+                        );
+                    }
+                    if ty.maybe {
+                        return err_help(
+                            name.span,
+                            format!("`{}` may be missing here", name.text),
+                            format!("remove those rows first with `|> drop missing {}`", name.text),
+                        );
+                    }
+                    let mut by = Vec::new();
+                    for n in names {
+                        let c = self.col(n)?;
+                        if c == column || by.contains(&c) {
+                            return err(n.span, format!("`{}` is listed twice", n.text));
+                        }
+                        by.push(c);
+                    }
+                    let ends = match ends {
+                        None => None,
+                        Some((from, to)) => {
+                            let mut end = |e: &Expr| -> Result<usize> {
+                                let t = self.outside(e)?;
+                                let t =
+                                    self.coerce(t, Ty::new(ty.base, false), e.span, "this end")?;
+                                Ok(self.rows.as_mut().unwrap().capture(t))
+                            };
+                            Some((end(from)?, end(to)?))
+                        }
+                    };
+                    self.flush(&mut kernel, &mut out);
+                    let made = self.tell("", step.span);
+                    let mut schema: Schema = self.cols().iter().map(|c| c.field.clone()).collect();
+                    for (i, field) in schema.iter_mut().enumerate() {
+                        field.seen = None;
+                        if i == column {
+                            (field.origin, field.made) = (None, made);
+                        }
+                        // A new row only has the day and its group.
+                        field.ty.maybe |= i != column && !by.contains(&i);
+                    }
+                    let schema = Arc::new(schema);
+                    self.restart(&mut kernel, &schema);
+                    out.push(PlanStep::Complete { column, every: *every, by, ends, schema });
                 }
                 StepKind::Compute(agg) => {
                     if i + 1 < steps.len() {
@@ -3358,4 +3467,13 @@ fn no_column_help(name: &str, cols: &[Col], near: Option<&str>) -> String {
     let more =
         if cols.len() > 12 { format!(" and {} more", cols.len() - 12) } else { String::new() };
     format!("the columns are {}{more}", names.join(", "))
+}
+
+/// How to load a column whose values are all written in a way that is known.
+fn say_form(name: &str, ty: Ty, fit: &[(Form, String, String)]) -> String {
+    let way = |(form, text, value): &(Form, String, String)| {
+        format!("with `{name}: {ty} {}`, {} is {value}", quote(&form.text), quote(text))
+    };
+    let ways: Vec<String> = fit.iter().map(way).collect();
+    format!("say after `load` how they are written: {}", ways.join(", or "))
 }

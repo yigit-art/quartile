@@ -37,7 +37,7 @@ pub fn sql(part: &Part, names: &[(String, String)]) -> Result<String, String> {
         Part::Only if names.len() == 1 => Ok(all(&names[0].1)),
         Part::Only if names.is_empty() => Err(list()),
         Part::Only => Err(format!("say which table, as in `table \"{}\"`; {}", names[0].0, list())),
-        Part::Sheet(_) => Err("a database has tables, not sheets".into()),
+        Part::Sheet(_) | Part::Encoding(_) => Err("a database has tables, not sheets".into()),
     }
 }
 

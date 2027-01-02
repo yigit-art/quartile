@@ -1,0 +1,1 @@
+load "../data/utf16.csv" encoding "windows-1254" |> show

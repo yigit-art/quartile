@@ -43,6 +43,9 @@ load "visits.csv"
 - `add_hours`, `add_minutes`, `add_seconds` and `add_months` move a time, and a whole number that is added moves it by days.
   `hours_between`, `minutes_between` and `seconds_between` measure; one time minus another is the number of days, such as `0.5`.
 - A time has no time zone. Where a file gives one, such as `Z` or `+03:00`, the time is turned into UTC, and the zone is not kept.
+- `to_zone(at, "Europe/Istanbul")` gives what clocks there show at a time in UTC, and `to_utc(shown, "Europe/Istanbul")` goes back.
+  When summer time starts and ends, clocks skip an hour and show another one twice; `to_utc` gives missing for both, so the
+  compiler asks what to do. The rules of the zones are part of the program, so they do not depend on the computer.
 
 Use `in` and `not in` to compare a value with a list, for example
 `city in ["Lima", "Osaka"]` or `day not in [@2026-01-01, @2026-12-31]`.
@@ -129,6 +132,33 @@ load "sales.csv" with amount: float, day: date, code: str, discount: float?
 - `str` keeps the text just as it is in a CSV file, such as `1.50`.
 - Columns that are not listed get their type from the file as always. It works with every kind of file, and with many files as one.
 
+### Numbers and dates written in another way
+
+A file may have `1.234,5` or `31/12/2026`. These stay text until you say how to read them:
+
+```
+load "sales.csv" with amount: float "1.234,5", sold: int "1.234", day: date "day/month/year"
+```
+
+- For a number, write any example with the marks of the file. `"1,234"` alone is an error for a `float`, because it could be both
+  1.234 and 1234.
+- For a date, the words `year`, `month`, `day`, `hour`, `minute` and `second` say the order, as in
+  `datetime "day.month.year hour:minute"`. The year has four digits.
+- A cell that does not fit stops the script before it starts: `12/31/2026` has no month 31, and `1.23` has too few digits after the dot
+  for thousands. Nothing is tried in a second way.
+
+If you only write `day: date`, the error shows which ways fit every cell, and what the first one would be in each.
+
+### Text that is not UTF-8
+
+```
+load "old.csv" encoding "windows-1254" with price: float "1.234,5"
+```
+
+This works for CSV, TSV and JSON, under the [names that browsers use](https://encoding.spec.whatwg.org/#names-and-labels). A file that
+starts with the mark of UTF-16 needs nothing, since the mark is no guess. Otherwise the script does not start if a file is not UTF-8, and the error
+shows the same place of the file in two usual encodings. Files are always saved as UTF-8.
+
 ### What files say about their types
 
 In a JSON file, an object inside an object becomes columns with a dot: `` `place.city` ``. Lists stay as text. A file
@@ -156,6 +186,7 @@ A pipeline passes a table through steps. It gives a new table and never changes 
 | `window city { total = running_sum(paid) }` | adds columns that look at other rows, and keeps every row |
 | `pivot city by year { sum(paid) }` | one row for each city, one column for each year |
 | `unpivot jan, feb to month, paid` | the reverse: one row for each of the columns |
+| `complete day every day by city` | adds a row for each day that no row has; see [Days that no row has](#days-that-no-row-has) |
 | `join rates on country` | adds the columns of matching rows; rows without a match are left out |
 | `left_join rates on country` | keeps rows without a match; the new columns may be missing |
 | `expect price > 0, id is unique` | stops the script if the data is not like this; see [Rules for the data](#rules-for-the-data) |
@@ -400,6 +431,24 @@ with other values are left out. A name that is not a plain word goes in backquot
 `unpivot jan, feb to month, price` goes the other way: each row becomes two, with the name of the old column in `month` and
 its value in `price`. The other columns are repeated.
 
+## Days that no row has
+
+A group by day has no row for a day without sales, and then a chart or a moving mean looks as if that day did not exist.
+`complete` adds these rows:
+
+```
+orders
+    |> group city, day { n = count() }
+    |> complete day every day by city
+    |> derive n = n ?? 0
+```
+
+Every city gets a row for each day from the first to the last one in the whole table. The other columns are missing in the new
+rows, so the compiler asks for a value, and nothing turns into 0 by itself. `every` can be `minute`, `hour`, `day`, `week`, `month`,
+`quarter` or `year`; for months and longer, the values have to be the first day of one, as `month_start` gives them. Weeks count from
+the first day. `complete day every day from @2026-01-01 to @2026-12-31 by city` goes at least that far. The rows come out by city and
+then by day.
+
 ## Steps of your own
 
 A function whose first parameter is a `table` works as a step:
@@ -574,6 +623,8 @@ columns it uses. Later pipelines on the same file, outside of `if` and loops, re
 count as large long before 1 GB. `where`, `derive`, `join`, `group`, `summarize`, `compute`, `take`, and a final `show` or `save` need no more
 memory for a longer file. The other steps, such as `window` and `pivot`, and the aggregates `median` and `distinct`, keep the rows and columns that reach them, so put `where`
 and `select` first. So does a step of your own that is not the first one in the pipeline. A large table on the right side of a `join` is read into memory as a whole.
+`--trace` says how much such a step keeps. If it is more than there is, the script stops and names the step; on Linux, it asks before
+each large piece of memory, as the system would end the program without a word.
 
 **Filters skip what they can.** A Parquet file says the lowest and the highest value of each of its row groups. A `where` at the
 start of a pipeline that compares a column with a value, such as `where day >= @2026-03-01`, leaves out the groups

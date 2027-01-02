@@ -41,6 +41,7 @@ pub fn title(file: &str, part: &Part) -> String {
         Part::Sheet(name) => ("sheet", name),
         Part::Table(name) => ("table", name),
         Part::Query(sql) => ("query", sql),
+        Part::Encoding(name) => ("encoding", name),
     };
     format!("{} {word} {}", quote(file), quote(name))
 }
@@ -103,6 +104,9 @@ pub fn parse(src: &str) -> Result<Vec<Described>> {
             }
             [Tok::Str(file), Tok::Ident(word), Tok::Str(sql)] if word == "query" => {
                 (file, Part::Query(sql.clone()))
+            }
+            [Tok::Str(file), Tok::Ident(word), Tok::Str(name)] if word == "encoding" => {
+                (file, Part::Encoding(name.clone()))
             }
             _ => {
                 let Some(file) = files.last_mut() else {

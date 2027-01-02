@@ -364,6 +364,7 @@ pub fn script(shown: &str, load: &str, part: &Part, to: &str, findings: Vec<Find
         match part {
             Part::Sheet(s) => format!(" sheet {}", literal(s)),
             Part::Table(t) => format!(" table {}", literal(t)),
+            Part::Encoding(e) => format!(" encoding {}", literal(e)),
             _ => String::new(),
         }
     );

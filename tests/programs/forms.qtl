@@ -1,0 +1,9 @@
+# Files that are not UTF-8, and numbers and dates that are written in other ways.
+let sales = load "../data/turkish.csv" encoding "windows-1254" with
+    amount: float "1.234,5", day: date "day/month/year"
+sales |> show
+sales |> summarize { total = sum(amount), last = max(day) } |> show
+# The first bytes of this one say that it is UTF-16.
+load "../data/utf16.csv" with amount: float? "1.234,5" |> show
+load "../data/marks.csv" with a: int "1,234", b: date "month/day/year" |> show
+load "../data/marks.csv" with a: float "1234,5", b: date "day/month/year" |> show

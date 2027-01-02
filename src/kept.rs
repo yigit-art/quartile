@@ -70,7 +70,7 @@ pub fn key_of_load(path: &Path, part: &Part, wish: &Wish) -> Option<Key> {
         write!(all, "\n{:?} {} {changed:?}", file.canonicalize().ok()?, about.len()).unwrap();
     }
     // Units are numbers that another run may give to others.
-    wish.types.iter().all(|t| t.1.unit == Unit::NONE).then(|| Key::of(None, &all))
+    wish.types.iter().all(|t| t.ty.unit == Unit::NONE).then(|| Key::of(None, &all))
 }
 
 /// The key of a small table in the script itself.
@@ -318,6 +318,11 @@ impl Describer<'_> {
             PlanStep::Unpivot { keep, names, schema } => {
                 self.add(format_args!("unpivot {keep}"));
                 names.iter().for_each(|v| self.value(Some(Base::Str), *v));
+                schema
+            }
+            PlanStep::Complete { column, every, by, ends, schema } => {
+                let ends = ends.map(|(a, b)| ((self.captures)(a), (self.captures)(b)));
+                self.add(format_args!("complete {column} {every:?} {by:?} {ends:?}"));
                 schema
             }
             PlanStep::Stat(stat, schema) => {

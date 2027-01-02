@@ -82,13 +82,13 @@ pub fn read(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
     let mut opened: Vec<_> = found.iter().map(|_| OnceLock::new()).collect();
     parallel::queue(if in_batches { found.len() } else { 0 }, parallel::cores(), |i| {
         if Format::of(&found[i]) == Format::Parquet {
-            let _ = opened[i].set(large::open(&found[i], wish));
+            let _ = opened[i].set(large::open(&found[i], part, wish));
         }
     });
     for (i, file) in found.iter().enumerate() {
         let fails = |e: String| format!("{}: {e}", name(file));
         let table = match in_batches && large::can_batch(file) {
-            true => opened[i].take().unwrap_or_else(|| large::open(file, wish)),
+            true => opened[i].take().unwrap_or_else(|| large::open(file, part, wish)),
             false => files::read_for(file, part, wish),
         };
         let table = table.map_err(fails)?;
@@ -112,7 +112,7 @@ pub fn read(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
                 (Base::Int, Base::Float) | (Base::Float, Base::Int) => Base::Float,
                 (Base::Date, Base::Time) | (Base::Time, Base::Date) => Base::Time,
                 (a, b) => {
-                    let want = wish.types.iter().find(|w| w.0 == new.name).map(|w| w.1);
+                    let want = wish.types.iter().find(|w| w.name == new.name);
                     for (table, file) in [(&*tables[first[c]], &found[first[c]]), (&table, file)] {
                         let column = table.schema.iter().position(|f| f.name == new.name).unwrap();
                         if let Some(Problem::Text(row, text, _)) =
@@ -121,8 +121,8 @@ pub fn read(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
                             return Err(format!(
                                 "`{}` should be {}, but {} of {} it is {}",
                                 new.name,
-                                want.unwrap().sure(),
-                                typed::place(file, row),
+                                want.unwrap().ty.sure(),
+                                typed::place(file, part, row),
                                 name(file),
                                 quote(&text)
                             ));

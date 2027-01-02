@@ -25,7 +25,7 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 | 0.16 | Speed: one pass over a large file for several results, `--watch` keeps what did not change, faster Parquet files, filters, groups by text and first rows |
 | 0.17 | `quantile`, `describe`, `covariance`, paired t-tests and tests against a number, regular expressions |
 | 0.18 | Rules about values in another table, joins that say how rows go together, files for the rows that break a rule, `--rules` |
-| 0.19 | [Files as they come](#019-files-as-they-come) |
+| 0.19 | Files in other encodings, numbers such as `1.234,5` and dates such as `31/12/2026`, time zones, rows for days without one, a clear end when memory runs out |
 | 0.20 | [Tools for writing scripts](#020-tools-for-writing-scripts) |
 | 0.21 | [Charts](#021-charts) |
 | 0.22 | [Proof](#022-proof) |
@@ -35,16 +35,6 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 ## What comes next
 
 A task is done when what stands behind it is true, the guide describes it, and tests hold it.
-
-### 0.19 Files as they come
-
-| Task | Done when |
-|---|---|
-| CSV files in other encodings, such as UTF-16 and Windows-1254 | the same table comes out as from the UTF-8 file, and a guess is never silent |
-| Numbers with a decimal comma, and dates such as `31/12/2026`, as part of the types written by hand | a value that fits two ways is an error, not a guess |
-| Time zones | changes to and from summer time agree with Python's `zoneinfo` |
-| Groups by day or month that also show empty ones | no row is invented without a step that says so |
-| Every step that needs memory says how much, or uses the disk | each step was tried with a table larger than memory |
 
 ### 0.20 Tools for writing scripts
 

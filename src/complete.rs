@@ -96,6 +96,11 @@ pub const STEPS: &[(&str, &str, &str)] = &[
     ),
     ("pivot", "pivot city by year { sum(price) }", "Turns the values of a column into columns."),
     ("unpivot", "unpivot jan, feb to month, price", "Turns columns into rows."),
+    (
+        "complete",
+        "complete day every day by city",
+        "Adds a row for each day or month that no row has.",
+    ),
     ("join", "join cities on city", "Adds the columns of matching rows of another table."),
     ("left_join", "left_join cities on city", "Like `join`, but keeps rows without a match."),
     (
@@ -254,6 +259,7 @@ fn in_code(before: &str, dir: &Path, given: &[Given]) -> Offers {
         " by x",
         " on x",
         " to x, y",
+        " every day",
         " = 1",
         ": m",
         " .. 1 { }",
@@ -433,6 +439,7 @@ mod tests {
             "|> compare height by ",
             "|> regress ",
             "|> unpivot age, ",
+            "|> complete ",
             "|> rename x = ",
         ] {
             assert_eq!(at(&format!("{load}{step}")), people, "{step}");

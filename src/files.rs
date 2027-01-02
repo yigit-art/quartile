@@ -4,6 +4,7 @@ use crate::csv;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::database;
 use crate::diag::closest;
+use crate::encoding;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::excel;
 use crate::host;
@@ -16,7 +17,7 @@ use crate::postgres;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::pq;
 use crate::table::Table;
-use crate::types::Ty;
+use crate::typed::{self, Wanted};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::web;
 use std::collections::HashSet;
@@ -144,7 +145,7 @@ pub struct Wish<'a> {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub words: Option<&'a HashSet<String>>,
     /// The types that it gives to columns. Those that are to be text are not read as numbers.
-    pub types: &'a [(String, Ty)],
+    pub types: &'a [Wanted],
 }
 
 /// Reads a table.
@@ -154,6 +155,14 @@ pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
 
 /// Reads a table for a script. The numbers of its texts can be loose.
 pub fn read_for(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
+    read_plain(path, part, wish).map(|table| typed::read_forms(table, wish.types))
+}
+
+fn read_plain(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
+    const NOT_TEXT: &str = "only CSV, TSV and JSON files have an encoding";
+    if matches!(part, Part::Encoding(_)) && is_server(&path.to_string_lossy()) {
+        return Err(NOT_TEXT.into());
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(address) = path.to_str().filter(|p| is_server(p)) {
         return postgres::read(address, part);
@@ -188,18 +197,21 @@ pub fn read_for(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> 
                         database ends in .sqlite, .sqlite3, .db or .db3"
                 .into());
         }
+        Part::Encoding(_) if !matches!(format, Format::Csv | Format::Json | Format::JsonLines) => {
+            return Err(NOT_TEXT.into());
+        }
         _ => {}
     }
     if gzip.is_none() && large::is_large(path) {
-        return large::open(path, wish);
+        return large::open(path, part, wish);
     }
     let bytes = || match gzip {
         Some(_) => read_gzip(path),
         None => host::read_file(path).map_err(|e| cannot_read(path, e)),
     };
     match format {
-        Format::Csv => csv::from_bytes(bytes()?, csv::separator(name), wish.types),
-        Format::Json | Format::JsonLines => json::read(bytes()?),
+        Format::Csv => csv::from_bytes(bytes()?, csv::separator(name), part, wish.types),
+        Format::Json | Format::JsonLines => json::read(encoding::text(bytes()?, part)?),
         #[cfg(not(target_arch = "wasm32"))]
         Format::Parquet => {
             std::fs::File::open(path).map_err(|e| cannot_read(path, e))?;

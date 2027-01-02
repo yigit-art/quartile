@@ -103,6 +103,8 @@ signatures! {
     TimeFloatToTime: (a: Time = TIME, b: f64 = FLOAT) -> Time = TIME;
     Time2ToFloat: (a: Time = TIME, b: Time = TIME) -> f64 = FLOAT;
     StrToMaybeTime: (a: &'static str = STR) -> Option<Time> = Ty::new(Base::Time, true);
+    TimeStrToTime: (a: Time = TIME, b: &'static str = STR) -> Time = TIME;
+    TimeStrToMaybeTime: (a: Time = TIME, b: &'static str = STR) -> Option<Time> = Ty::new(Base::Time, true);
     BoolToStr: (a: bool = BOOL) -> String = STR;
 }
 
@@ -117,6 +119,11 @@ impl Date {
 
 /// A date with a time, in microseconds.
 pub struct Time(pub i64);
+
+/// A time that was calculated, unless it is not in the years 1 to 9999.
+pub fn in_range(micros: i64) -> Time {
+    if date::is_time(micros) { Time(micros) } else { no_such_date() }
+}
 
 impl Time {
     pub fn date(&self) -> Date {

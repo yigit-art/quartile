@@ -1,0 +1,1 @@
+load "../data/marks.csv" with a: float "1.234,5", b: date "day.month.year" |> show

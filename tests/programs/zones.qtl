@@ -1,0 +1,7 @@
+# Times in UTC and what clocks show.
+let t = table { zone = ["Europe/Istanbul", "America/New_York", "Asia/Kolkata"], at = [@2026-07-01 12:00, @2026-01-01 03:30, @2026-12-31 23:59:59] }
+t |> derive shown = to_zone(at, zone) |> derive back = to_utc(shown, zone) |> show
+# Clocks in Berlin skip one of these, and show the other twice.
+table { shown = [@2026-03-29 02:30, @2026-10-25 02:30, @2026-10-25 03:00] }
+    |> derive utc = to_utc(shown, "Europe/Berlin")
+    |> show

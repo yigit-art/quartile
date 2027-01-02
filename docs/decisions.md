@@ -24,7 +24,12 @@ Short answers to questions that data languages answer differently, and the reaso
 | What unit has the `100` in `price > 100`? | That of `price`. Only numbers that are written out adapt like this, not columns or variables. | It is short, and you see both sides. |
 | Do capital letters matter? | Yes: `Lima` and `lima` are two values. `lower` and `upper` follow Unicode, and `lower(city, "tr")` uses the Turkish pairs İ i and I ı. `inspect` shows values that differ only in this. | |
 | Which order do texts have? | That of their characters in Unicode, so `Zebra` comes before `apple`. | It is the same on every computer. |
-| Do times have a time zone? | No. Times with a zone in a file become UTC. | |
+| Do times have a time zone? | No. Times with a zone in a file become UTC, and `to_zone` and `to_utc` change between UTC and what clocks show. | One kind of time is enough to calculate with. |
+| What is 02:30 on the night when clocks skip it or show it twice? | `to_utc` gives missing. | Both answers of other tools are a guess. |
+| Is `03/04/2026` in March or in April? | It stays text until the script says `day: date "day/month/year"`. The same goes for `1,234`. | No rule is right for all files, and a wrong one gives numbers that look fine. |
+| What if a file is not UTF-8? | The script does not start until it names the encoding. Only a mark at the start of the file counts as an answer. | Every byte is a letter in most old encodings, so a wrong one is not seen by the program. |
+| Do days without a row show up in a `group`? | No, only after `complete`, and their values are missing, not 0. | No sales and no data are not the same. |
+| Is a rule of `expect` checked before the script runs? | No, while it runs, and only for the rows that get there. `--rules` shows how many. | The compiler cannot know values without reading them. |
 | What if a file changes while a script reads it? | The script stops. | Half old and half new rows are wrong in a way that nobody sees. |
-| What if there is not enough memory for a `sort`? | It goes on with a temporary file on disk. Other steps on whole tables need the memory. | |
+| What if there is not enough memory for a `sort`? | It goes on with a temporary file on disk. Other steps on whole tables need the memory, and the script stops with a message that names the step. | |
 | Is the same script always the same result? | Yes, with any number of cores. Only the last digits of sums of floats can change, if the same rows come in another way, such as from another file format or after a new version of Quartile. | The order in which floats are added changes the last digits, so that order does not depend on the computer. |

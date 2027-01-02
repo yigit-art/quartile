@@ -1,6 +1,6 @@
 // Colors for scripts and errors, for the playground and the tutorial.
 
-const words = "let|mut|fn|if|else|while|for|in|return|break|continue|true|false|missing|and|or|not|is|import|from|load|sheet|query|table|test|assert|where|derive|select|drop|rename|units|sort|distinct|take|group|summarize|compute|window|pivot|unpivot|describe|correlate|covariance|regress|compare|bars|boxes|histogram|plot|by|to|join|left_join|on|expect|with|show|save";
+const words = "let|mut|fn|if|else|while|for|in|return|break|continue|true|false|missing|and|or|not|is|import|from|load|sheet|encoding|query|table|test|assert|where|derive|select|drop|rename|units|sort|distinct|take|group|summarize|compute|window|pivot|unpivot|complete|describe|correlate|covariance|regress|compare|bars|boxes|histogram|plot|by|to|join|left_join|on|expect|with|show|save";
 const syntax = new RegExp(`(?<c>#.*)|(?<s>\\br"[^"\\n]*"|"(?:\\\\.|[^"\\\\\\n])*"?)|(?<q>\`[^\`\\n]*\`?)|(?<n>@[\\w-]+(?:(?: \\d\\d)?:\\d\\d(?::\\d\\d(?:\\.\\d+)?)?)?|\\b\\d[\\d_]*(?:\\.\\d+)?(?:e[+-]?\\d+)?)|(?<k>\\b(?:${words})\\b|^unit\\b(?= +[a-z_])|\\bas\\b(?= +[\\w(])|\\blatest\\b(?= +[a-z_]))`, "gmu");
 
 function span(kind, text) {

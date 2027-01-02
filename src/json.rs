@@ -20,8 +20,7 @@ struct Reader<'a> {
 
 type Result<T> = std::result::Result<T, String>;
 
-pub fn read(bytes: Vec<u8>) -> Result<Table> {
-    let src = String::from_utf8(bytes).map_err(|_| "the file is not UTF-8 text".to_string())?;
+pub fn read(src: String) -> Result<Table> {
     let mut r = Reader {
         src: src.strip_prefix('\u{feff}').unwrap_or(&src),
         pos: 0,

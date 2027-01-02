@@ -5,6 +5,7 @@ use crate::chart::Chart;
 use crate::diag::Span;
 use crate::expect::{Rule, RuleKind};
 use crate::functions::Function;
+use crate::gaps::Every;
 use crate::kept::Key;
 use crate::schema::Load;
 use crate::stats::Stat;
@@ -164,6 +165,14 @@ pub enum PlanStep {
         names: Vec<i64>,
         schema: Arc<Schema>,
     },
+    /// Adds rows for the values of a column that are not there.
+    Complete {
+        column: usize,
+        every: Every,
+        by: Vec<usize>,
+        ends: Option<(usize, usize)>,
+        schema: Arc<Schema>,
+    },
     /// Uses all columns of the table before it.
     Stat(Stat, Arc<Schema>),
     Join {
@@ -247,6 +256,9 @@ impl Plan {
                 // These give their columns on as they are.
                 PlanStep::Sort(by) => also(needs, by.iter().map(|b| b.0)),
                 PlanStep::Distinct(by) => also(needs, by.iter().copied()),
+                PlanStep::Complete { column, by, .. } => {
+                    also(needs, by.iter().copied().chain([*column]))
+                }
                 PlanStep::Take { .. } => needs,
                 PlanStep::Window { keys, calls, schema } => {
                     let kept = schema.len() - calls.len();

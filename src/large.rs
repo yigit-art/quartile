@@ -2,10 +2,11 @@
 //! once for its schema; every pipeline on it then reads it again, a batch of
 //! rows at a time, and only the columns that it uses.
 use crate::aggregates::Running;
-use crate::ast::Promise;
+use crate::ast::{Part, Promise};
 use crate::csv::{self, Layout};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::disk;
+use crate::encoding::{self, Decoder};
 use crate::engine::{
     Engine, KernelFn, filter_notes, join, join_note, pick, run_kernel, show, stop_at_matches,
     stop_at_no_rows,
@@ -14,12 +15,16 @@ use crate::expect::{Check, Matches, RuleKind};
 use crate::few;
 use crate::files::{self, Format, Wish};
 use crate::host::{Clock, stop};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::import;
 use crate::ir::{AggCall, Kernel, Plan, PlanStep, TFunc};
 use crate::json;
 use crate::kept;
 use crate::keys::{self, group_ids};
 use crate::loose;
 use crate::many::Piece;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::memory;
 use crate::page;
 use crate::parallel;
 use crate::skip::{self, Rule, Seen, Skip};
@@ -28,6 +33,7 @@ use crate::text::{self, FastMap};
 use crate::types::*;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{excel, pq};
+use encoding_rs::Encoding;
 use std::cell::Cell;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
@@ -173,7 +179,7 @@ pub fn weight(path: &Path) -> u64 {
 }
 
 /// Reads a file for its schema.
-pub fn open(path: &Path, wish: &Wish) -> Result<Table, String> {
+pub fn open(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
     let stamp = Stamp::of(path).ok_or_else(|| format!("cannot read {}", path.display()))?;
     let finish = |schema: Schema, rows, layout| {
         if Stamp::of(path).as_ref() != Some(&stamp) {
@@ -187,10 +193,16 @@ pub fn open(path: &Path, wish: &Wish) -> Result<Table, String> {
         let (schema, rows) = pq::scan(path, wish.words)?;
         return finish(schema, rows, None);
     }
-    let mut batches = Batches::new(path)?;
+    let mut file = File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let mut start = Vec::new();
+    let read = (&mut file).take(4).read_to_end(&mut start);
+    read.map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let encoding = encoding::of(&start, part)?;
+    let mut batches = Batches::new(path, encoding)?;
     let Some(first) = batches.next()? else { return Err("the file is empty".into()) };
-    let (layout, start) = Layout::read(first, csv::separator(path))?;
-    let mut scan = csv::Scan::new(&layout, wish.types);
+    let (mut layout, start) = Layout::read(first, csv::separator(path))?;
+    layout.encoding = encoding;
+    let mut scan = csv::Scan::new(&mut layout, wish.types);
     scan.add(&first[start..], 1 + csv::lines(&first[..start]), &layout)?;
     loop {
         let line = batches.line;
@@ -210,6 +222,8 @@ struct Batches<'a> {
     buffer: Vec<u8>,
     /// How much of the buffer was given out last time.
     used: usize,
+    /// For files that are not UTF-8.
+    decoder: Option<Decoder>,
     size: usize,
     ended: bool,
     /// The line on which the next batch starts, counted from 1.
@@ -217,11 +231,22 @@ struct Batches<'a> {
 }
 
 impl<'a> Batches<'a> {
-    fn new(path: &'a Path) -> Result<Self, String> {
+    fn new(path: &'a Path, encoding: Option<&'static Encoding>) -> Result<Self, String> {
         let file = File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let size = batch_for_testing().unwrap_or(BATCH);
         let sep = csv::separator(path);
-        Ok(Batches { path, sep, file, buffer: Vec::new(), used: 0, size, ended: false, line: 1 })
+        let decoder = encoding.map(Decoder::new);
+        Ok(Batches {
+            path,
+            sep,
+            file,
+            buffer: Vec::new(),
+            used: 0,
+            decoder,
+            size,
+            ended: false,
+            line: 1,
+        })
     }
 
     fn failed(&self, e: std::io::Error) -> String {
@@ -236,8 +261,13 @@ impl<'a> Batches<'a> {
         loop {
             if !self.ended {
                 let mut more = (&self.file).take(self.size as u64);
-                let n = more.read_to_end(&mut self.buffer);
+                let mut raw = Vec::new();
+                let to = if self.decoder.is_some() { &mut raw } else { &mut self.buffer };
+                let n = more.read_to_end(to);
                 self.ended = n.map_err(|e| self.failed(e))? < self.size;
+                if let Some(decoder) = &mut self.decoder {
+                    decoder.add(&raw, self.ended, &mut self.buffer)?;
+                }
             }
             if self.ended && self.buffer.is_empty() {
                 return Ok(None);
@@ -260,9 +290,7 @@ impl<'a> Batches<'a> {
             }
         }
         let text = std::str::from_utf8(&self.buffer[..self.used]).map_err(|e| {
-            let line =
-                self.line + self.buffer[..e.valid_up_to()].iter().filter(|b| **b == b'\n').count();
-            format!("the file is not UTF-8 text (first bad character on line {line})")
+            encoding::not_utf8(&self.buffer[..self.used], e.valid_up_to(), self.line)
         })?;
         self.line += csv::lines(text);
         Ok(Some(text))
@@ -324,7 +352,7 @@ pub fn each_batch(table: &Table, needed: &[bool], skip: Skip, f: &mut dyn FnMut(
         }
         return;
     };
-    let mut batches = Batches::new(path).unwrap_or_else(|e| stop(&e));
+    let mut batches = Batches::new(path, layout.encoding).unwrap_or_else(|e| stop(&e));
     let mut is_first = true;
     loop {
         let text = match batches.next() {
@@ -444,7 +472,54 @@ pub struct Collected {
     rows: usize,
 }
 
+#[cfg(target_arch = "wasm32")]
+fn check_memory(_: usize, _: Option<&PlanStep>, _: usize) {}
+
+/// Stops before the system ends the program, which would not say why. `size` is how much a step
+/// keeps until now, if that is known.
+#[cfg(not(target_arch = "wasm32"))]
+fn check_memory(size: usize, step: Option<&PlanStep>, line: usize) {
+    // Joining the pieces of a column needs some more.
+    let Some(free) = memory::is_short(size / 8) else { return };
+    let what = match step.and_then(verb) {
+        Some(verb) => format!("`{verb}` on {}", import::at(line)),
+        None => "this script".into(),
+    };
+    let size = match size {
+        0 => String::new(),
+        n => format!(", {} until now", memory::text(n as u64)),
+    };
+    stop(&format!(
+        "there is not enough memory: {what} keeps what it needs there{size}, and only {} are free; \
+         use `where` and `select` first to give it fewer rows and columns",
+        memory::text(free)
+    ))
+}
+
+/// How a script calls a step that keeps rows.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn verb(step: &PlanStep) -> Option<&'static str> {
+    Some(match step {
+        PlanStep::Window { .. } => "window",
+        PlanStep::Pivot { .. } => "pivot",
+        PlanStep::Unpivot { .. } => "unpivot",
+        PlanStep::Complete { .. } => "complete",
+        PlanStep::Distinct(_) => "distinct",
+        PlanStep::Sort(_) => "sort",
+        PlanStep::Join { .. } => "join",
+        PlanStep::Group { .. } => "group",
+        PlanStep::Compute(_) => "compute",
+        PlanStep::Stat(stat, _) => stat.name(),
+        PlanStep::Expect { .. } => "expect",
+        _ => return None,
+    })
+}
+
 impl Collected {
+    fn size(&self) -> usize {
+        self.columns.iter().flatten().map(Column::size).sum()
+    }
+
     pub fn add(&mut self, batch: &Table, limit: usize) {
         self.columns.resize_with(batch.columns.len(), Vec::new);
         let n = batch.rows.min(limit);
@@ -470,6 +545,7 @@ pub fn whole(table: &Arc<Table>) -> Arc<Table> {
     let mut all = Collected::default();
     each_batch(table, &vec![true; table.schema.len()], Skip::NOTHING, &mut |batch| {
         all.add(&batch, usize::MAX);
+        check_memory(all.size(), None, 0);
         true
     });
     Arc::new(all.table(table.schema.clone()))
@@ -607,6 +683,8 @@ enum End<'a> {
 /// The first steps of a pipeline, which gets its rows batch by batch.
 pub struct Stream<'a> {
     plan: &'a Plan,
+    /// The steps before this one are done.
+    from: usize,
     needed: Vec<bool>,
     works: Vec<Work<'a>>,
     end: End<'a>,
@@ -657,6 +735,8 @@ impl<'a> Stream<'a> {
         };
         let schema = schema.clone();
         let rest = &all[works.len()..];
+        #[cfg(not(target_arch = "wasm32"))]
+        memory::set_step(rest.first().and_then(verb).unwrap_or_default(), plan.line);
         let end = match rest.first() {
             Some(PlanStep::Group { keys, aggs, schema }) => {
                 End::Group(Groups::new(*keys, aggs), schema.clone())
@@ -690,6 +770,7 @@ impl<'a> Stream<'a> {
         };
         Stream {
             plan,
+            from,
             needed: needed(plan, from, table),
             works,
             end,
@@ -737,8 +818,13 @@ impl<'a> Stream<'a> {
                 Work::Expect(check) => check.add(&batch, false),
             };
         }
+        let next = self.plan.steps.get(self.from + self.works.len());
         let more = match &mut self.end {
-            End::Group(groups, _) | End::Compute(groups) => groups.add(&batch),
+            End::Group(groups, _) | End::Compute(groups) => {
+                let more = groups.add(&batch);
+                check_memory(0, next, self.plan.line);
+                more
+            }
             End::Take(all, n) => {
                 all.add(&batch, *n - all.rows);
                 all.rows < *n
@@ -756,6 +842,7 @@ impl<'a> Stream<'a> {
             }
             End::Collect(all) => {
                 all.add(&batch, usize::MAX);
+                check_memory(all.size(), next, self.plan.line);
                 true
             }
         };
@@ -824,7 +911,17 @@ impl<'a> Stream<'a> {
                 (done, shown) = (files, shows);
                 Table { rows, ..top.table(schema) }
             }
-            End::Collect(all) => all.table(schema),
+            End::Collect(all) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(verb) = self.plan.steps.get(self.from + self.works.len()).and_then(verb)
+                {
+                    let (rows, size) = (all.rows, memory::text(all.size() as u64));
+                    extra.push(format!(
+                        "{verb}: needs all {rows} rows in memory, which take {size}"
+                    ));
+                }
+                all.table(schema)
+            }
         };
         let mut notes = Vec::new();
         let mut checked = checked.into_iter();

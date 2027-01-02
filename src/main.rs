@@ -6,6 +6,9 @@ use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 
+#[global_allocator]
+static MEMORY: quartile::memory::Careful = quartile::memory::Careful;
+
 /// `println!` that does not mind if nobody reads to the end, as with `| head`.
 macro_rules! say {
     ($($part:tt)*) => { quartile::host::print(&(format!($($part)*) + "\n")) };

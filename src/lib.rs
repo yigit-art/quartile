@@ -26,6 +26,7 @@ mod diag;
 mod diff;
 #[cfg(not(target_arch = "wasm32"))]
 mod disk;
+mod encoding;
 mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 mod excel;
@@ -35,7 +36,9 @@ mod few;
 mod files;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod fix;
+mod forms;
 pub mod functions;
+mod gaps;
 mod hints;
 pub mod host;
 pub mod import;
@@ -58,7 +61,7 @@ mod lexer;
 mod loose;
 mod many;
 #[cfg(not(target_arch = "wasm32"))]
-mod memory;
+pub mod memory;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod page;
 #[cfg(not(target_arch = "wasm32"))]
@@ -88,6 +91,7 @@ pub mod units;
 #[cfg(not(target_arch = "wasm32"))]
 mod web;
 pub mod window;
+mod zone;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

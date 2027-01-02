@@ -1,0 +1,6 @@
+error: `a` should be float, but on line 2 it is "1,234"
+ --> tests/errors/form.qtl:1:31
+  |
+1 | load "../data/marks.csv" with a: float |> show
+  |                               ^
+  = help: say after `load` how they are written: with `a: float "1234,5"`, "1,234" is 1.234, or with `a: float "1,234.5"`, "1,234" is 1234.0

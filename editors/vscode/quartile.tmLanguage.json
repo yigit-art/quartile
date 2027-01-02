@@ -13,7 +13,7 @@
     { "match": "\\b\\d[\\d_]*(\\.\\d[\\d_]*)?([eE][+-]?\\d+)?\\b", "name": "constant.numeric.quartile" },
     { "match": "\\b(true|false|missing)\\b", "name": "constant.language.quartile" },
     {
-      "match": "(\\|>)\\s*(where|derive|select|drop|rename|units|sort|distinct|take|describe|correlate|covariance|regress|compare|bars|boxes|histogram|plot|group|summarize|compute|window|pivot|unpivot|join|left_join|expect|show|save)\\b(?:\\s+(missing)\\b)?",
+      "match": "(\\|>)\\s*(where|derive|select|drop|rename|units|sort|distinct|take|describe|correlate|covariance|regress|compare|bars|boxes|histogram|plot|group|summarize|compute|window|pivot|unpivot|complete|join|left_join|expect|show|save)\\b(?:\\s+(missing)\\b)?",
       "captures": {
         "1": { "name": "keyword.operator.pipe.quartile" },
         "2": { "name": "keyword.control.step.quartile" },
@@ -25,7 +25,7 @@
       "captures": { "1": { "name": "storage.type.function.quartile" }, "2": { "name": "entity.name.function.quartile" } }
     },
     { "match": "\\b(let|mut)\\b", "name": "storage.type.quartile" },
-    { "match": "\\b(if|else|while|for|in|return|break|continue|import|from|load|sheet|query|table|test|assert)\\b", "name": "keyword.control.quartile" },
+    { "match": "\\b(if|else|while|for|in|return|break|continue|import|from|load|sheet|encoding|query|table|test|assert)\\b", "name": "keyword.control.quartile" },
     { "match": "\\bexpect\\s+one\\b|\\bwith\\b(?=\\s+([\\p{L}_][\\p{L}\\p{N}_]*|`[^`]*`)\\s*:)", "name": "keyword.control.quartile" },
     { "match": "^\\s*unit\\b(?=\\s+[\\p{L}_])", "name": "keyword.control.quartile" },
     {

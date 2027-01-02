@@ -26,6 +26,10 @@ const STEPS: Hints = &[
     ),
     (&["head", "limit", "top", "first"], "use `take`, such as `|> take 10`"),
     (&["dropna", "drop_na", "drop_nulls"], "use `drop missing`, such as `|> drop missing age`"),
+    (
+        &["asfreq", "resample", "upsample", "generate_series", "date_range", "fill_gaps"],
+        "use `complete` for days that no row has, such as `|> complete day every day by city`",
+    ),
     (&["fillna", "fill_na", "fill_null"], "use `??`, such as `|> derive age = age ?? 0`"),
     (
         &["merge_asof", "join_asof", "asof_join", "asof", "join_last"],

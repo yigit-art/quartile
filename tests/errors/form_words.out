@@ -1,0 +1,6 @@
+error: "dd/mm/yyyy" does not say how a date is written
+ --> tests/errors/form_words.qtl:1:39
+  |
+1 | load "../data/marks.csv" with b: date "dd/mm/yyyy" |> show
+  |                                       ^^^^^^^^^^^^
+  = help: write the order with words, as in "day/month/year"; the words are year, month, day, hour, minute and second

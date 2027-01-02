@@ -1,0 +1,16 @@
+# Days, months and hours that no row has.
+let sales = table {
+    city = ["Lima", "Lima", "Oslo", "Lima"]
+    day = [@2026-01-30, @2026-02-02, @2026-01-31, @2026-02-02]
+    n = [3, 1, 2, 5]
+}
+sales |> complete day every day by city |> show
+sales |> group day { n = sum(n) } |> complete day every day from @2026-01-29 to @2026-02-01 |> derive n = n ?? 0 |> show
+sales
+    |> derive month = month_start(day)
+    |> group month { n = sum(n) }
+    |> complete month every month from @2025-11-01 to @2025-12-01
+    |> show
+table { t = [@2026-01-01 22:00, @2026-01-02 01:00], x = [1.5, 2.5] } |> complete t every hour |> show
+table { d = [@2026-01-07, @2026-01-28] } |> complete d every week |> show
+sales |> where n > 100 |> complete day every day |> show

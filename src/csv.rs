@@ -3,13 +3,18 @@
 //! A file is split between cores. Each column is read as the type its values
 //! have had so far. When a later value shows that to be wrong, the column is
 //! read again as the type that fits every value.
+use crate::ast;
 use crate::date;
+use crate::encoding;
+use crate::forms::Form;
 use crate::host;
 use crate::kept;
 use crate::parallel;
 use crate::table::{Column, Table};
 use crate::text::Reader;
+use crate::typed::Wanted;
 use crate::types::*;
+use encoding_rs::Encoding;
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
@@ -148,18 +153,20 @@ struct Part {
 }
 
 impl Part {
-    fn see(&mut self, cell: &Cell, ids: &mut Reader) {
+    fn see(&mut self, cell: &Cell, form: Option<&Form>, ids: &mut Reader) {
         if is_missing(&cell.text) {
             self.missing += 1;
             self.values.push(self.base.unwrap_or(Base::Str).missing());
             return;
         }
-        if let Some(v) = self.base.and_then(|b| convert(b, cell, ids)) {
+        if let Some(v) = self.base.and_then(|b| convert(b, form, cell, ids)) {
             self.values.push(v);
             return;
         }
-        let (base, v) =
-            wider(self.base).iter().find_map(|b| Some((*b, convert(*b, cell, ids)?))).unwrap();
+        let (base, v) = wider(self.base, form)
+            .iter()
+            .find_map(|b| Some((*b, convert(*b, None, cell, ids)?)))
+            .unwrap();
         self.stale = self.base.is_some();
         if self.base.is_none() {
             // Only missing values so far; they may be stored in another way.
@@ -171,8 +178,10 @@ impl Part {
 }
 
 /// The types to try for a value that does not fit the type so far.
-fn wider(base: Option<Base>) -> &'static [Base] {
+fn wider(base: Option<Base>, form: Option<&Form>) -> &'static [Base] {
     match base {
+        // Other ways to read a value would be a guess.
+        _ if form.is_some() => &[Base::Str],
         None => &[Base::Int, Base::Float, Base::Date, Base::Time, Base::Bool, Base::Str],
         Some(Base::Int) => &[Base::Float, Base::Str],
         Some(Base::Date) => &[Base::Time, Base::Str],
@@ -180,9 +189,11 @@ fn wider(base: Option<Base>) -> &'static [Base] {
     }
 }
 
-fn convert(base: Base, cell: &Cell, ids: &mut Reader) -> Option<i64> {
+fn convert(base: Base, form: Option<&Form>, cell: &Cell, ids: &mut Reader) -> Option<i64> {
     let s = &*cell.text;
     match base {
+        Base::Str => Some(ids.intern(s)),
+        _ if form.is_some() => form.unwrap().value(s),
         Base::Int => to_int(s),
         Base::Float => to_float(s).map(|v| v.to_bits() as i64),
         Base::Date => date::parse(s),
@@ -192,7 +203,6 @@ fn convert(base: Base, cell: &Cell, ids: &mut Reader) -> Option<i64> {
             "false" | "False" | "FALSE" => Some(0),
             _ => None,
         },
-        Base::Str => Some(ids.intern(s)),
     }
 }
 
@@ -204,12 +214,13 @@ pub fn common(a: Option<Base>, b: Option<Base>) -> Option<Base> {
     }
 }
 
-pub fn from_bytes(bytes: Vec<u8>, sep: u8, types: &[(String, Ty)]) -> Result<Table, String> {
-    let src = String::from_utf8(bytes).map_err(|e| {
-        let line =
-            e.as_bytes()[..e.utf8_error().valid_up_to()].iter().filter(|b| **b == b'\n').count();
-        format!("the file is not UTF-8 text (first bad character on line {})", line + 1)
-    })?;
+pub fn from_bytes(
+    bytes: Vec<u8>,
+    sep: u8,
+    part: &ast::Part,
+    types: &[Wanted],
+) -> Result<Table, String> {
+    let src = encoding::text(bytes, part)?;
     parse(&src, sep, types)
 }
 
@@ -219,6 +230,10 @@ pub struct Layout {
     names: Vec<String>,
     width: usize,
     sep: u8,
+    /// How the values of a column are written, if the script says it.
+    forms: Vec<Option<Form>>,
+    /// If it is not UTF-8.
+    pub encoding: Option<&'static Encoding>,
 }
 
 impl Layout {
@@ -228,17 +243,29 @@ impl Layout {
     }
 
     pub fn note(&self, notes: &mut kept::Notes) {
-        let Layout { names, width, sep } = self;
+        let Layout { names, width, sep, forms, encoding } = self;
         notes.number(names.len() as i64);
         names.iter().for_each(|n| notes.text(n));
         notes.number(*width as i64);
         notes.number(*sep as i64);
+        for form in forms {
+            notes.text(form.as_ref().map_or("", |f| &f.text));
+            notes.number(kept::number_of(form.as_ref().map_or(Base::Str, |f| f.base)));
+        }
+        notes.text(encoding.map_or("", Encoding::name));
     }
 
     pub fn from_notes(notes: &mut kept::Reading) -> Option<Layout> {
         let count = notes.size()?;
         let names = (0..count).map(|_| notes.text()).collect::<Option<_>>()?;
-        Some(Layout { names, width: notes.size()?, sep: notes.number()? as u8 })
+        let (width, sep) = (notes.size()?, notes.number()? as u8);
+        let mut form = || {
+            let (text, base) = (notes.text()?, notes.base()?);
+            Some(if text.is_empty() { None } else { Some(Form::new(&text, base).ok()?) })
+        };
+        let forms = (0..width).map(|_| form()).collect::<Option<_>>()?;
+        let name = notes.text()?;
+        Some(Layout { names, width, sep, forms, encoding: Encoding::for_label(name.as_bytes()) })
     }
 
     /// Also returns where the rows start.
@@ -262,20 +289,24 @@ impl Layout {
             return Err("the file is empty".into());
         }
         let width = names.len();
-        Ok((Layout { names, width, sep }, cells.pos.min(src.len())))
+        let forms = vec![None; width];
+        Ok((Layout { names, width, sep, forms, encoding: None }, cells.pos.min(src.len())))
     }
 }
 
 impl Layout {
-    fn first_types(&self, types: &[(String, Ty)]) -> Vec<Option<Base>> {
-        let is_text = |n| types.iter().any(|(name, ty)| name == n && ty.base == Base::Str);
-        self.names.iter().map(|n| is_text(n).then_some(Base::Str)).collect()
+    /// The types that are known from the start. Also notes how values are written.
+    fn first_types(&mut self, types: &[Wanted]) -> Vec<Option<Base>> {
+        let wanted = |n: &String| types.iter().find(|w| w.name == *n);
+        self.forms = self.names.iter().map(|n| wanted(n)?.form.clone()).collect();
+        let known = |w: &&Wanted| w.form.is_some() || w.ty.base == Base::Str;
+        self.names.iter().map(|n| wanted(n).filter(known).map(|w| w.ty.base)).collect()
     }
 }
 
 /// Whether a cell with this text can have a type.
 pub fn reads_as(base: Base, text: &str) -> bool {
-    fits(base, &Cell { text: text.into(), last: true })
+    fits(base, None, &Cell { text: text.into(), last: true })
 }
 
 /// The line on which a row starts.
@@ -359,7 +390,7 @@ pub struct Scan {
 }
 
 impl Scan {
-    pub fn new(layout: &Layout, types: &[(String, Ty)]) -> Scan {
+    pub fn new(layout: &mut Layout, types: &[Wanted]) -> Scan {
         let first = layout.first_types(types);
         Scan { seen: first.iter().map(|base| (*base, 0)).collect(), rows: 0, first }
     }
@@ -375,8 +406,11 @@ impl Scan {
                 let (base, missing): &mut (Option<Base>, usize) = &mut seen[c];
                 if is_missing(&cell.text) {
                     *missing += 1;
-                } else if !base.is_some_and(|b| fits(b, cell)) {
-                    *base = wider(*base).iter().copied().find(|b| fits(*b, cell));
+                } else if !base.is_some_and(|b| fits(b, layout.forms[c].as_ref(), cell)) {
+                    *base = wider(*base, layout.forms[c].as_ref())
+                        .iter()
+                        .copied()
+                        .find(|b| fits(*b, None, cell));
                 }
             })
             .map_err(|(offset, found)| {
@@ -407,8 +441,8 @@ impl Scan {
     }
 }
 
-fn fits(base: Base, cell: &Cell) -> bool {
-    base == Base::Str || convert(base, cell, &mut Reader::none()).is_some()
+fn fits(base: Base, form: Option<&Form>, cell: &Cell) -> bool {
+    base == Base::Str || convert(base, form, cell, &mut Reader::none()).is_some()
 }
 
 /// Reads rows of which the types are known. `None` if a value does not fit.
@@ -426,7 +460,11 @@ pub fn read_known(
             rows += (c == 0) as usize;
             if needed[c] {
                 let missing = is_missing(&cell.text);
-                let v = if missing { None } else { convert(bases[c], cell, &mut ids) };
+                let v = if missing {
+                    None
+                } else {
+                    convert(bases[c], layout.forms[c].as_ref(), cell, &mut ids)
+                };
                 fit &= missing || v.is_some();
                 columns[c].push(v.unwrap_or(bases[c].missing()));
             }
@@ -444,10 +482,10 @@ pub fn read_known(
 }
 
 /// Of `types`, only the columns that are text matter here.
-pub fn parse(src: &str, sep: u8, types: &[(String, Ty)]) -> Result<Table, String> {
-    let (layout, start) = Layout::read(src, sep)?;
+pub fn parse(src: &str, sep: u8, types: &[Wanted]) -> Result<Table, String> {
+    let (mut layout, start) = Layout::read(src, sep)?;
     let first = layout.first_types(types);
-    let (names, width) = (layout.names, layout.width);
+    let (names, width, forms) = (layout.names, layout.width, layout.forms);
     let body = &src[start..];
     let chunks = split(body);
     let read = parallel::each(chunks.clone(), |chunk| -> Result<_, (usize, Option<usize>)> {
@@ -456,7 +494,7 @@ pub fn parse(src: &str, sep: u8, types: &[(String, Ty)]) -> Result<Table, String
             .iter()
             .map(|base| Part { base: *base, values: Vec::new(), missing: 0, stale: false })
             .collect();
-        each_cell(chunk, sep, width, |c, cell| part[c].see(cell, &mut ids))?;
+        each_cell(chunk, sep, width, |c, cell| part[c].see(cell, forms[c].as_ref(), &mut ids))?;
         Ok(part)
     });
     let mut parts = Vec::new();
@@ -489,7 +527,11 @@ pub fn parse(src: &str, sep: u8, types: &[(String, Ty)]) -> Result<Table, String
             let _ = each_cell(chunk, sep, width, |c, cell| {
                 if again[c] {
                     let missing = is_missing(&cell.text);
-                    let v = if missing { None } else { convert(bases[c], cell, &mut ids) };
+                    let v = if missing {
+                        None
+                    } else {
+                        convert(bases[c], forms[c].as_ref(), cell, &mut ids)
+                    };
                     part[c].values.push(v.unwrap_or(bases[c].missing()));
                 }
             });

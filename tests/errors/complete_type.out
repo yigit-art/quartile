@@ -1,0 +1,5 @@
+error: `complete` needs a date or a datetime, but `n` is int
+ --> tests/errors/complete_type.qtl:1:68
+  |
+1 | table { day = [@2026-01-01, @2026-01-15], n = [1, 2] } |> complete n every day |> show
+  |                                                                    ^

@@ -1,5 +1,7 @@
 use crate::chart::Chart;
 use crate::diag::Span;
+use crate::forms::Form;
+use crate::gaps::Every;
 use crate::stats::Stat;
 use crate::types::Ty;
 use crate::units::Unit;
@@ -59,7 +61,7 @@ pub enum ExprKind {
     If(Box<Expr>, Block, Option<Block>),
     /// A file or a database, and which table in it.
     /// With the types that it gives to columns.
-    Load(String, Part, Vec<(Name, Ty)>),
+    Load(String, Part, Vec<(Name, Ty, Option<Form>)>),
     Table(Vec<(Name, Vec<Expr>)>),
     Pipe(Box<Expr>, Vec<Step>),
 }
@@ -146,6 +148,8 @@ pub enum StepKind {
     Pivot(Vec<Name>, Name, Option<Vec<Expr>>, Agg),
     /// The columns to put into rows, and the names for their names and values.
     Unpivot(Vec<Name>, Name, Name),
+    /// A column, how far its values are apart, the columns of the groups, and the ends.
+    Complete(Name, Every, Vec<Name>, Option<(Expr, Expr)>),
     Join(JoinKind, Name, Vec<Name>, Matching),
     /// What has to be true of the data.
     /// The file is for the rows that break a rule.
@@ -233,4 +237,6 @@ pub enum Part {
     Table(String),
     /// What a database answers to this SQL.
     Query(String),
+    /// How the text of a file is stored, if it is not UTF-8.
+    Encoding(String),
 }

@@ -2,7 +2,11 @@ use crate::aggregates;
 use crate::ast::*;
 use crate::chart::Chart;
 use crate::diag::{Error, Result, Span, closest, err, err_help};
+use crate::encoding;
+use crate::forms::Form;
+use crate::gaps;
 use crate::hints;
+use crate::json::quote;
 use crate::lexer::{Tok, lex};
 use crate::stats::Stat;
 use crate::types::*;
@@ -42,6 +46,7 @@ pub const STEPS: &[&str] = &[
     "window",
     "pivot",
     "unpivot",
+    "complete",
     "join",
     "left_join",
     "expect",
@@ -855,6 +860,33 @@ impl Parser {
                 self.need(",")?;
                 StepKind::Unpivot(columns, name, self.name("a name for the column of values")?)
             }
+            "complete" => {
+                let column = self.name("a column name")?;
+                if !self.word("every") {
+                    return self.expected("`every`, as in `complete day every day`");
+                }
+                let unit = self.name("a unit of time")?;
+                let Some((_, every)) = gaps::EVERY.iter().find(|e| e.0 == unit.text) else {
+                    let names: Vec<&str> = gaps::EVERY.iter().map(|e| e.0).collect();
+                    return err_help(
+                        unit.span,
+                        format!("`complete` does not know `{}`", unit.text),
+                        format!("it can be {}", names.join(", ")),
+                    );
+                };
+                let ends = match self.word("from") {
+                    false => None,
+                    true => {
+                        let from = self.binary(0)?;
+                        if !self.word("to") {
+                            return self.expected("`to`");
+                        }
+                        Some((from, self.binary(0)?))
+                    }
+                };
+                let by = if self.word("by") { self.names("a column name")? } else { Vec::new() };
+                StepKind::Complete(column, *every, by, ends)
+            }
             "compute" => StepKind::Compute(self.agg()?),
             "join" | "left_join" => {
                 let table = self.name("a table name")?;
@@ -1364,6 +1396,17 @@ impl Parser {
                         Part::Table(self.string("the name of a table in quotes")?)
                     } else if self.word("query") {
                         Part::Query(self.string("SQL in quotes")?)
+                    } else if self.word("encoding") {
+                        let at = self.span();
+                        let name = self.string("the name of an encoding in quotes")?;
+                        if let Some(help) = encoding::problem(&name) {
+                            return err_help(
+                                at,
+                                format!("there is no encoding {}", quote(&name)),
+                                help,
+                            );
+                        }
+                        Part::Encoding(name)
                     } else {
                         Part::Only
                     };
@@ -1386,7 +1429,18 @@ impl Parser {
                                         ),
                                     );
                                 }
-                                Ok((name, ty))
+                                let at = p.span();
+                                let form = match p.peek().clone() {
+                                    Tok::Str(text) => {
+                                        p.pos += 1;
+                                        let form = Form::new(&text, ty.base);
+                                        Some(form.or_else(|(message, help)| {
+                                            err_help(at, message, help)
+                                        })?)
+                                    }
+                                    _ => None,
+                                };
+                                Ok((name, ty, form))
                             })?
                         }
                     };

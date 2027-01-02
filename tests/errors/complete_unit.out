@@ -1,0 +1,6 @@
+error: `complete` does not know `fortnight`
+ --> tests/errors/complete_unit.qtl:1:78
+  |
+1 | table { day = [@2026-01-01, @2026-01-15], n = [1, 2] } |> complete day every fortnight |> show
+  |                                                                              ^^^^^^^^^
+  = help: it can be minute, hour, day, week, month, quarter, year

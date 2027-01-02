@@ -79,7 +79,10 @@ impl Sorter {
     }
 
     pub fn add(&mut self, batch: &Table) {
-        let width = batch.columns.iter().filter(|c| !c.is_empty()).count() * size_of::<i64>();
+        // What it takes to find the order of a row, besides its values.
+        const TO_SORT: usize = 32;
+        let used = batch.columns.iter().filter(|c| !c.is_empty()).count();
+        let width = used * size_of::<i64>() + TO_SORT;
         let room = self.room;
         let too_many = |rows: usize| rows * width > room || rows > 1 << 31;
         if self.rows > 0 && too_many(self.rows + batch.rows) {
@@ -89,6 +92,10 @@ impl Sorter {
             }
         }
         for (all, new) in self.columns.iter_mut().zip(&batch.columns) {
+            // A vector would take twice as much when it is full, and there may not be so much.
+            if all.capacity() - all.len() < new.len() {
+                all.reserve_exact(new.len().max(all.len() / 4));
+            }
             all.extend_from_slice(new);
         }
         self.rows += batch.rows;
