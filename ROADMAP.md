@@ -23,7 +23,7 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 | 0.14 | Filters that skip parts of Parquet files, sorting tables larger than memory, `quartile explain`, which tells where a column comes from |
 | 0.15 | Speed: small values take less memory, two or four rows are calculated at once, all cores write Parquet files |
 | 0.16 | Speed: one pass over a large file for several results, `--watch` keeps what did not change, faster Parquet files, filters, groups by text and first rows |
-| 0.17 | [Statistics and text patterns](#017-statistics-and-text-patterns) |
+| 0.17 | `quantile`, `describe`, `covariance`, paired t-tests and tests against a number, regular expressions |
 | 0.18 | [Stricter rules and joins](#018-stricter-rules-and-joins) |
 | 0.19 | [Files as they come](#019-files-as-they-come) |
 | 0.20 | [Tools for writing scripts](#020-tools-for-writing-scripts) |
@@ -35,17 +35,6 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 ## What comes next
 
 A task is done when what stands behind it is true, the guide describes it, and tests hold it.
-
-### 0.17 Statistics and text patterns
-
-| Task | Done when |
-|---|---|
-| `quantile(price, 0.9)` | it agrees with pandas and R on random tables, in `group`, `summarize` and `window`, and with any number of cores |
-| `covariance` next to `correlate` | it agrees with NumPy |
-| More tests in `compare`: against a fixed number, and paired | `low`, `high` and `p_value` agree with SciPy |
-| `describe`, a table with the main numbers of every column | each number is the same as that of the aggregate alone |
-| Regular expressions: `matches`, `extract`, `replace_matches` | a wrong pattern is an error before the script runs, and no pattern can take exponential time |
-| The statistics have a list of reference results | SciPy, statsmodels or R made them, and the tests compare with them |
 
 ### 0.18 Stricter rules and joins
 

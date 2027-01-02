@@ -27,18 +27,22 @@ pub fn with<T>(pattern: &'static str, f: impl FnOnce(&Regex) -> T) -> T {
     /// More patterns than this come from a column, and then old ones are forgotten.
     const KEPT: usize = 256;
     thread_local! {
-        static READ: RefCell<HashMap<*const u8, (usize, Regex)>> = RefCell::default();
+        /// The one that was used last, and all. Texts never move, so the address says which it is.
+        static LAST: RefCell<Option<(*const str, Regex)>> = const { RefCell::new(None) };
+        static READ: RefCell<HashMap<*const str, Regex>> = RefCell::default();
     }
-    READ.with_borrow_mut(|read| {
-        if read.len() > KEPT {
-            read.clear();
+    let key = pattern as *const str;
+    LAST.with_borrow_mut(|last| {
+        if last.as_ref().is_none_or(|l| !std::ptr::eq(l.0, key)) {
+            let regex = READ.with_borrow_mut(|read| {
+                if read.len() > KEPT {
+                    read.clear();
+                }
+                read.entry(key).or_insert_with(|| new(pattern)).clone()
+            });
+            *last = Some((key, regex));
         }
-        // Texts stay where they are, but one can begin where another does.
-        let known = read.entry(pattern.as_ptr()).or_insert_with(|| (pattern.len(), new(pattern)));
-        if known.0 != pattern.len() {
-            *known = (pattern.len(), new(pattern));
-        }
-        f(&known.1)
+        f(&last.as_ref().expect("set above").1)
     })
 }
 

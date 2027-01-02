@@ -2,6 +2,7 @@
 //! of the columns that it was given.
 use crate::aggregates::between;
 use crate::keys;
+use crate::parallel;
 use crate::table::{Column, Table};
 use crate::text;
 use crate::types::*;
@@ -126,38 +127,47 @@ fn is_constant(length: f64, mean: f64, n: usize) -> bool {
 
 /// The main numbers of each column. For texts and dates only the counts make sense.
 fn describe(table: &Table) -> Vec<Column> {
-    let mut counts = [Vec::new(), Vec::new(), Vec::new()];
-    let mut numbers: [Vec<f64>; 7] = Default::default();
-    for (field, c) in table.schema.iter().zip(&table.columns) {
-        let none = field.ty.base.missing();
-        let missing = c.iter().filter(|v| **v == none).count();
+    let columns = table.schema.iter().zip(&table.columns).collect();
+    let found = parallel::each(columns, |(field, c): (&Field, &Column)| {
+        let base = field.ty.base;
+        let missing = c.iter().filter(|v| base.is_missing(**v)).count();
         let (_, first) = keys::group_ids(std::slice::from_ref(c), table.rows);
-        counts[0].push((table.rows - missing) as i64);
-        counts[1].push(missing as i64);
-        counts[2].push((first.len() - (missing > 0) as usize) as i64);
-        let mut found = [f64::NAN; 7];
-        if missing < table.rows && matches!(field.ty.base, Base::Int | Base::Float | Base::Bool) {
-            let read = |v: &i64| match field.ty.base {
+        let distinct = first.len() - (missing > 0) as usize;
+        let mut numbers = [f64::NAN; 7];
+        if missing < table.rows && matches!(base, Base::Int | Base::Float | Base::Bool) {
+            let read = |v: &i64| match base {
                 Base::Float => f64::from_bits(*v as u64),
                 _ => *v as f64,
             };
-            let mut v: Vec<f64> = c.iter().filter(|v| **v != none).map(read).collect();
-            v.sort_unstable_by(f64::total_cmp);
-            let n = v.len();
-            let at = |share: f64| {
-                let at = (n - 1) as f64 * share;
-                let low = at as usize;
-                between(v[low], v[(low + 1).min(n - 1)], at.fract())
-            };
-            let (min, q1, median, q3, max) = (v[0], at(0.25), at(0.5), at(0.75), v[n - 1]);
-            let mean = center(&mut v);
-            let std = (n > 1).then(|| (dot(&v, &v) / (n - 1) as f64).sqrt());
-            found = [mean, std.unwrap_or(f64::NAN), min, q1, median, q3, max];
+            let there = c.iter().filter(|v| !base.is_missing(**v));
+            numbers = main_numbers(there.map(read).collect());
         }
-        numbers.iter_mut().zip(found).for_each(|(all, v)| all.push(v));
-    }
+        ([table.rows - missing, missing, distinct], numbers)
+    });
     let names = table.schema.iter().map(|f| text::intern(&f.name)).collect();
-    [names].into_iter().chain(counts.map(Column::from)).chain(numbers.map(column)).collect()
+    let counts = (0..3).map(|i| found.iter().map(|f| f.0[i] as i64).collect());
+    let numbers = (0..7).map(|i| column(found.iter().map(|f| f.1[i])));
+    [names].into_iter().chain(counts).chain(numbers).collect()
+}
+
+/// Mean, standard deviation, smallest value, quartiles and largest value.
+fn main_numbers(mut v: Vec<f64>) -> [f64; 7] {
+    let n = v.len();
+    let (min, max) =
+        v.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), v| (a.min(*v), b.max(*v)));
+    let mut sorted = 0;
+    let quarters = [0.25, 0.5, 0.75].map(|share| {
+        let at = (n - 1) as f64 * share;
+        // What is before the last quarter is smaller and not needed again.
+        let (_, low, above) =
+            v[sorted..].select_nth_unstable_by(at as usize - sorted, f64::total_cmp);
+        sorted = at as usize;
+        let high = above.iter().copied().min_by(f64::total_cmp);
+        between(*low, high.unwrap_or(*low), at.fract())
+    });
+    let mean = center(&mut v);
+    let std = if n > 1 { (dot(&v, &v) / (n - 1) as f64).sqrt() } else { f64::NAN };
+    [mean, std, min, quarters[0], quarters[1], quarters[2], max]
 }
 
 /// The t-test of whether the mean of a column differs from `other`, which can be another value in
