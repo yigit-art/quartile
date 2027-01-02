@@ -122,6 +122,9 @@ struct Copy {
     ty: Type,
 }
 
+/// One side of an operator: its type, what it is and where.
+type Side<'a> = (&'a Ty, &'a TExpr, Span);
+
 /// Whether two tables have the same columns.
 fn alike(a: &Schema, b: &Schema) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.name == b.name && a.ty == b.ty)
@@ -1260,7 +1263,9 @@ impl Checker<'_> {
                 let cause = say_form(&name, Ty::new(*base, table.schema[c].ty.maybe), fit);
                 let cause =
                     format!("`{name}` is text because of the way its values are written; {cause}");
-                e.help = Some(e.help.map_or(cause.clone(), |help| format!("{cause}; {help}")));
+                // Reading the text with a function would not know how it is written.
+                let help = e.help.filter(|h| !h.starts_with("`to_"));
+                e.help = Some(help.map_or(cause.clone(), |help| format!("{cause}; {help}")));
                 break;
             };
             let place = typed::place(&files::place(&self.dir, &load.file), &load.part, row);
@@ -1431,12 +1436,40 @@ impl Checker<'_> {
         Ok(Table { schema: Arc::new(schema), columns, rows, large: None })
     }
 
+    /// What to do when a text meets a number.
+    fn text_or_number(&self, text: Side, number: Side) -> Option<String> {
+        let written = |s: Span| Some(self.src[s.start..s.end].trim()).filter(|t| !t.contains('\n'));
+        let (to, zero) = match number.0.base {
+            Base::Int => ("to_int", "0"),
+            Base::Float => ("to_float", "0.0"),
+            _ => return None,
+        };
+        let is_const = |side: Side| matches!(side.1.kind, TKind::Const(_));
+        if text.0.base != Base::Str || is_const(text) {
+            return None;
+        }
+        let t = written(text.2).filter(|t| !t.starts_with('"'))?;
+        let n = written(number.2)?;
+        let read = format!(
+            "`{to}({t}) ?? {zero}` reads the text as a number, with {zero} for what is not one"
+        );
+        Some(match is_const(number) {
+            true => format!("{read}; `\"{n}\"` in quotes is a text"),
+            false => read,
+        })
+    }
+
     /// Brings two expressions to one type.
     fn unify(&self, a: TExpr, b: TExpr, sa: Span, sb: Span) -> Result<(TExpr, TExpr, Ty)> {
         let ty = match (&a.ty, &b.ty) {
             (Type::Value(x), Type::Value(y)) => {
                 let Some(base) = x.base.common(y.base) else {
-                    return err(sb, format!("this is {y}, but the other side is {x}"));
+                    let message = format!("this is {y}, but the other side is {x}");
+                    let (sides, text) = ([(x, &a, sa), (y, &b, sb)], x.base == Base::Str);
+                    return match self.text_or_number(sides[!text as usize], sides[text as usize]) {
+                        Some(help) => err_help(sb, message, help),
+                        None => err(sb, message),
+                    };
                 };
                 let unit = match (x.unit, y.unit) {
                     (u, v) if u == v => u,

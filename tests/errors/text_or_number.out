@@ -1,0 +1,6 @@
+error[wrong-type]: this is float, but the other side is str
+ --> tests/errors/text_or_number.qtl:1:52
+  |
+1 | table { size = ["4", "about 5"] } |> where size == 4.5 |> show
+  |                                                    ^^^
+  = help: `to_float(size) ?? 0.0` reads the text as a number, with 0.0 for what is not one; `"4.5"` in quotes is a text

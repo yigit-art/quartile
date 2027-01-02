@@ -26,6 +26,29 @@ pub fn separator(path: &Path) -> u8 {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")) { b'\t' } else { b',' }
 }
 
+/// Many European programs put `;` between the cells. That is so if the header has one, and no comma,
+/// outside of quotes. `sep` is what the name of the file says.
+pub fn separator_in(text: &[u8], sep: u8) -> u8 {
+    let (mut before, mut quoted, mut found) = (b';', false, sep);
+    for &b in text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text) {
+        match b {
+            // A space stands for a quote that closed a cell; another one right after it goes on.
+            b'"' if quoted => {
+                (quoted, before) = (false, b' ');
+                continue;
+            }
+            b'"' => quoted = matches!(before, b';' | b' '),
+            _ if quoted => {}
+            b'\n' => break,
+            b',' => return sep,
+            b';' if sep == b',' => found = b';',
+            _ => {}
+        }
+        before = if b == b' ' { 0 } else { b };
+    }
+    found
+}
+
 /// Splits CSV text into cells.
 struct Cells<'a> {
     src: &'a str,
@@ -272,6 +295,7 @@ impl Layout {
     /// Also returns where the rows start.
     pub fn read(src: &str, sep: u8) -> Result<(Layout, usize), String> {
         let mark = if src.starts_with('\u{feff}') { 3 } else { 0 };
+        let sep = separator_in(src.as_bytes(), sep);
         let unclosed = |()| "a quote in the file is never closed".to_string();
         let mut cells = Cells { src, pos: mark, sep };
         let mut names: Vec<String> = Vec::new();
@@ -313,7 +337,7 @@ pub fn reads_as(base: Base, text: &str) -> bool {
 /// The line on which a row starts.
 pub fn line_of_row(src: &str, sep: u8, row: usize) -> Option<usize> {
     let (layout, start) = Layout::read(src, sep).ok()?;
-    let mut cells = Cells { src, pos: start, sep };
+    let mut cells = Cells { src, pos: start, sep: layout.sep };
     let mut rows = 0;
     while cells.pos < src.len() {
         let rest = &src[cells.pos..];
@@ -375,9 +399,8 @@ fn split(body: &str, sep: u8) -> Vec<&str> {
     if parts == 1 || memchr(b'"', b).is_none() {
         return guesses.windows(2).map(|w| &body[w[0]..w[1].max(w[0])]).collect();
     }
-    let ends = parallel::each((0..parts).collect(), |i| {
-        next_row(b, sep, guesses[i], guesses[i + 1])
-    });
+    let ends =
+        parallel::each((0..parts).collect(), |i| next_row(b, sep, guesses[i], guesses[i + 1]));
     let mut start = 0;
     (0..parts)
         .map(|i| {
@@ -525,7 +548,7 @@ pub fn read_known(
 pub fn parse(src: &str, sep: u8, types: &[Wanted]) -> Result<Table, String> {
     let (mut layout, start) = Layout::read(src, sep)?;
     let first = layout.first_types(types);
-    let (names, width, forms) = (layout.names, layout.width, layout.forms);
+    let (names, width, sep, forms) = (layout.names, layout.width, layout.sep, layout.forms);
     let body = &src[start..];
     let chunks = split(body, sep);
     let read = parallel::each(chunks.clone(), |chunk| -> Result<_, (usize, Option<usize>)> {
@@ -696,7 +719,8 @@ mod tests {
     #[test]
     fn rows_are_split_where_they_end() {
         // Quotes in all places, also at line ends where a core could begin.
-        let cells = ["1", "", "\"a\nb\"", "5\" pipe", "\"x\"\"\n\"", "\"\"", "\"q\"r", "\"\n\n,\"", "é"];
+        let cells =
+            ["1", "", "\"a\nb\"", "5\" pipe", "\"x\"\"\n\"", "\"\"", "\"q\"r", "\"\n\n,\"", "é"];
         let mut n = 7u64;
         for round in 0..30 {
             let mut body = String::new();
@@ -718,6 +742,29 @@ mod tests {
             }
             assert_eq!(found, rows);
         }
+    }
+
+    #[test]
+    fn semicolons_between_the_cells_are_found() {
+        for (header, sep) in [
+            ("a;b\n1,5;2", b';'),
+            ("\u{feff}\"a, b\";c\n", b';'),
+            ("\"a\"\", b\";c", b';'),
+            ("5\" pipe;c", b';'),
+            ("a;b,c\n", b','),
+            ("\"a;b\"\n1;2", b','),
+            ("a\n1;2", b','),
+        ] {
+            assert_eq!(separator_in(header.as_bytes(), b','), sep, "{header}");
+            assert_eq!(separator_in(header.as_bytes(), b'\t'), b'\t', "{header}");
+        }
+        let t = parse("name;\"note, long\"\nAda;\"x;y\"\nBob;3,5\n", b',', &[]).unwrap();
+        assert_eq!(
+            t.schema.iter().map(|f| &f.name[..]).collect::<Vec<_>>(),
+            ["name", "note, long"]
+        );
+        let notes: Vec<_> = t.columns[1].iter().map(|v| crate::text::get(*v)).collect();
+        assert_eq!(notes, ["x;y", "3,5"]);
     }
 
     #[test]

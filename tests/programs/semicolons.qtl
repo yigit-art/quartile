@@ -1,0 +1,3 @@
+# Many European programs put `;` between the cells.
+load "../data/semicolons.csv" |> where price > 12 |> show
+load "../data/semicolons.csv" |> derive city = title(upper(city)) |> show
