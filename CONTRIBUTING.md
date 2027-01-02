@@ -84,7 +84,7 @@ cargo fmt && cargo clippy --all-targets
 | `editors/vscode/` | the VS Code extension; `node editors/vscode/test.js` checks it |
 | `docs/demo.py` | draws the animation at the top of the README from what Quartile prints |
 | `python/` | the Python package; `python python/test.py` checks it, and `python/wheels.py` packs it for PyPI |
-| `files.rs`, `csv.rs`, `pq.rs`, `pages.rs`, `table.rs`, `column.rs`, `text.rs` | files (`pages.rs` takes the pages of most Parquet files apart), tables, how columns keep small values in little space, and the text table |
+| `files.rs`, `csv.rs`, `pq.rs`, `pages.rs`, `table.rs`, `column.rs`, `text.rs`, `loose.rs` | files (`pages.rs` takes the pages of most Parquet files apart), tables, how columns keep small values in little space, the text table, and texts that are only put into it when a step needs that |
 
 To test a change to the language, add a script to `tests/programs`, or to `tests/errors` if it should
 fail, and run `BLESS=1 cargo test --test golden`. That writes the output to a `.out` file; read it

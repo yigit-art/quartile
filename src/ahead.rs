@@ -8,6 +8,7 @@ use crate::engine::{Engine, KernelFn};
 use crate::ir::*;
 use crate::kept;
 use crate::large::{self, Start, Stream};
+use crate::loose;
 use crate::parallel::STACK;
 use crate::table::Table;
 use crate::types::*;
@@ -281,7 +282,7 @@ impl Job {
             }
         }
         let _failed = Failed(shared);
-        let other = |id: i64| self.constants[id as usize].clone();
+        let other = |id: i64| loose::whole(self.constants[id as usize].clone());
         let plan = &self.plans[self.plan];
         let mut stream = Stream::new(
             plan,

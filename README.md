@@ -167,7 +167,7 @@ This is one machine, and times vary from run to run; small joins take about as l
 files that stay on disk, and both do far more than Quartile. DuckDB is made for SQL on tables that stay on
 disk or in a database; here it works on tables in memory, sorts into a new table, and its window functions are told the order
 of the rows, because SQL tables have none. For the latest earlier rows, the time of Polars and pandas contains the sorting
-that they need first. Loading a Parquet file with a million different texts is also much faster in Polars. All give the same
+that they need first. Loading a Parquet file with millions of different texts is also about three times as fast in Polars. All give the same
 results. The scripts are in [`bench/`](bench); run them on your own computer.
 
 ## What is missing

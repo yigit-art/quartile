@@ -17,6 +17,7 @@ use crate::ir::{AggCall, Kernel, Plan, PlanStep, TFunc};
 use crate::json;
 use crate::kept;
 use crate::keys::{self, group_ids};
+use crate::loose;
 use crate::many::Piece;
 use crate::page;
 use crate::parallel;
@@ -487,7 +488,8 @@ pub fn values(table: &Table, column: usize, limit: usize) -> Option<Vec<i64>> {
         true
     };
     if table.large.is_none() {
-        look(&table.columns[column]);
+        let usual = loose::column(&table.columns[column], base);
+        look(usual.as_ref().unwrap_or(&table.columns[column]));
     } else {
         let needed: Vec<bool> = (0..table.schema.len()).map(|i| i == column).collect();
         each_batch(table, &needed, Skip::NOTHING, &mut |batch| look(&batch.columns[column]));
@@ -852,7 +854,7 @@ impl Engine {
         #[cfg(not(target_arch = "wasm32"))]
         let followers = if from == 0 { self.followers(number, table) } else { vec![] };
         let kernels = self.kernels.as_ref().map(|k| &k[number][..]);
-        let other = |id: i64| self.tables[id as usize].clone();
+        let other = |id: i64| loose::whole(self.tables[id as usize].clone());
         let mut stream = Stream::new(plan, from, kernels, &self.funcs, table, captures, &other);
         let rules = rules(plan, from, &|i| unsafe { *captures.add(i) });
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]

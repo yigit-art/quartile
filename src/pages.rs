@@ -342,7 +342,7 @@ fn convert(
 }
 
 /// Calls `f` with each text of a list.
-fn texts(mut bytes: &[u8], count: usize, mut f: impl FnMut(&str)) -> Option<()> {
+fn texts<'a>(mut bytes: &'a [u8], count: usize, mut f: impl FnMut(&'a str)) -> Option<()> {
     for _ in 0..count {
         let (size, rest) = bytes.split_first_chunk()?;
         let (text, rest) = rest.split_at_checked(u32::from_le_bytes(*size) as usize)?;
@@ -355,7 +355,7 @@ fn texts(mut bytes: &[u8], count: usize, mut f: impl FnMut(&str)) -> Option<()> 
 /// Whether the values of such a column can be read here.
 fn can(column: &ColumnChunkMetaData, kind: Kind) -> bool {
     match (column.column_type(), kind) {
-        (Physical::BYTE_ARRAY, Kind::Text) => only_list(column),
+        (Physical::BYTE_ARRAY, Kind::Text) => true,
         (Physical::INT32 | Physical::INT64 | Physical::FLOAT | Physical::DOUBLE, _) => {
             kind != Kind::Unsigned64
         }
@@ -410,12 +410,43 @@ fn gather<T: Copy>(
     Some(out)
 }
 
+/// What the texts of a column that has no list are for.
+#[derive(Clone, Copy)]
+pub struct Texts {
+    /// Whether they can get loose numbers, see `loose.rs`.
+    pub loose: bool,
+    /// So many threads can look for their numbers.
+    pub threads: usize,
+}
+
+/// The numbers of the texts that are written out in the pages.
+fn plain_texts(pages: &[(Data, usize)], to: Texts) -> Option<Vec<i64>> {
+    let plain = || pages.iter().filter(|(page, there)| !page.in_list && *there > 0);
+    let mut all = Vec::with_capacity(plain().map(|p| p.1.min(p.0.bytes.len())).sum());
+    for (page, there) in plain() {
+        texts(&page.bytes[page.start..], *there, |s| all.push(s))?;
+    }
+    let mut reader = text::Reader::default();
+    if !reader.mostly_new(all.iter().copied().take(1 << 13)) {
+        return Some(all.iter().map(|s| reader.intern(s)).collect());
+    }
+    if !to.loose {
+        return Some(text::intern_all(&all, to.threads));
+    }
+    // The pages stay in memory, and the texts where they are in them.
+    plain().for_each(|(page, _)| std::mem::forget(page.bytes.clone()));
+    // SAFETY: the bytes of a page never move, and now they are never freed.
+    let all = unsafe { std::mem::transmute::<Vec<&str>, Vec<&'static str>>(all) };
+    Some(text::add_loose(&all).collect())
+}
+
 pub fn read(
     reader: &SerializedFileReader<Anywhere>,
     group: usize,
     c: usize,
     kind: Kind,
     base: Base,
+    to: Texts,
 ) -> Option<Part> {
     let group = reader.get_row_group(group).ok()?;
     let column = group.metadata().column(c);
@@ -466,11 +497,18 @@ pub fn read(
             None => gather(&data, &list, gone, optional, rows)?.into(),
         }
     } else {
+        let mut ids = match kind {
+            Kind::Text => plain_texts(&data, to)?,
+            _ => Vec::new(),
+        }
+        .into_iter();
         let mut out = Vec::with_capacity(rows);
         for (page, there) in &data {
             if *there == 0 {
             } else if page.in_list {
                 page.values(list.as_ref()?, *there, &mut out)?;
+            } else if kind == Kind::Text {
+                out.extend(ids.by_ref().take(*there));
             } else {
                 convert(&page.bytes[page.start..], *there, physical, kind, &mut out)?;
             }
@@ -499,7 +537,7 @@ pub fn look(
     let group = reader.get_row_group(group).ok()?;
     let column = group.metadata().column(c);
     let (rows, physical) = (group.metadata().num_rows() as usize, column.column_type());
-    if !can(column, kind) {
+    if !can(column, kind) || kind == Kind::Text && !only_list(column) {
         return None;
     }
     let optional = column.column_descr().max_def_level() > 0;

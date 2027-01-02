@@ -122,6 +122,11 @@ pub(crate) use each_size;
 const ROUND: f64 = (3u64 << 51) as f64;
 
 impl How {
+    /// No value is lower.
+    pub fn low(self) -> i64 {
+        self.low
+    }
+
     /// For `kept`.
     pub fn numbers(self) -> [i64; 4] {
         let (kind, step) = match self.form {

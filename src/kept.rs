@@ -9,6 +9,7 @@ use crate::files::{self, Wish};
 use crate::host;
 use crate::ir::*;
 use crate::large::Large;
+use crate::loose;
 use crate::many;
 use crate::table::{Table, value_text};
 use crate::text;
@@ -549,6 +550,8 @@ struct Texts {
 
 impl Texts {
     fn of(column: &Column) -> Texts {
+        let usual = loose::column(column, Base::Str);
+        let column = usual.as_ref().unwrap_or(column);
         let mut numbers = vec![u32::MAX; text::count()];
         let (mut codes, mut sizes) = (Vec::with_capacity(column.len()), Vec::new());
         let mut all = Vec::new();

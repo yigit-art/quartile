@@ -15,6 +15,7 @@ use crate::ir::*;
 use crate::kept::{self, Key, keys_of_steps};
 use crate::keys::{self, NONE, group_ids};
 use crate::large;
+use crate::loose;
 use crate::page;
 use crate::parallel;
 use crate::pivot;
@@ -180,7 +181,10 @@ impl Engine {
             keep(done, &|| kept::Entry::Table(Table::clone(&table)), start.took);
         }
         // A kernel whose values only go into an aggregate needs no table.
-        if let [PlanStep::Kernel(k), PlanStep::Compute(agg)] = &plan_ref.steps[done..] {
+        if let [step @ PlanStep::Kernel(k), PlanStep::Compute(agg)] = &plan_ref.steps[done..]
+            && !loose::reaches(k, agg.input, &table)
+        {
+            self.settle(&mut table, source, step);
             let started = Clock::start();
             let compiled = kernels.clone().next();
             if let Some((rows, passed, value)) =
@@ -209,6 +213,7 @@ impl Engine {
                 _ => table.rows,
             };
             let mut notes: Vec<String> = Vec::new();
+            self.settle(&mut table, source, step);
             table = match step {
                 PlanStep::Kernel(k) => {
                     let (t, passed) = run_kernel(k, kernels.next(), &self.funcs, &table, captures);
@@ -280,7 +285,12 @@ impl Engine {
                     return value;
                 }
                 PlanStep::Join { capture: c, label, .. } => {
-                    let other = &large::whole(&self.tables[capture(*c) as usize]);
+                    let at = capture(*c) as usize;
+                    let mut other = large::whole(&self.tables[at]);
+                    if let Some(t) = loose::other(step, &other) {
+                        other = self.replace(at, &other, t);
+                    }
+                    let other = &other;
                     let (t, matches) = join(&table, other, step);
                     stop_at_matches(step, &matches);
                     notes.push(join_note(label, step, t.rows, &matches));
@@ -335,6 +345,24 @@ impl Engine {
             .all(|s| matches!(s, PlanStep::Show | PlanStep::Save(_) | PlanStep::Chart(..)));
         let last = keys.last().map(|k| k.0).or(self.keys[source]).filter(|_| only_output);
         self.keep(table, last)
+    }
+
+    /// Gives the texts that a step needs them for their usual numbers.
+    fn settle(&mut self, table: &mut Arc<Table>, source: usize, step: &PlanStep) {
+        if let Some(new) = loose::before(step, table) {
+            *table = self.replace(source, table, new);
+        }
+    }
+
+    /// Uses `new` from now on wherever `old` is a loaded table, so that this is done once.
+    fn replace(&mut self, at: usize, old: &Arc<Table>, new: Table) -> Arc<Table> {
+        let new = Arc::new(new);
+        if Arc::ptr_eq(&self.tables[at], old) {
+            let same = |t: &&mut Arc<Table>| Arc::ptr_eq(t, old);
+            let all = self.tables.iter_mut().chain(&mut self.constants);
+            all.filter(same).for_each(|t| *t = new.clone());
+        }
+        new
     }
 
     /// Shows what a step did, for `--trace`.

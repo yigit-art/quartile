@@ -425,6 +425,49 @@ fn many_parquet_files() {
     }
 }
 
+/// A Parquet file has no list of its texts if there are too many, and then equal ones are only
+/// found for the steps that need it.
+#[test]
+fn many_different_texts() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("texts");
+    std::fs::create_dir_all(&dir).unwrap();
+    let long = "-".repeat(90);
+    let code = |i: usize| format!("{}{long}", i * 7919 % 20_000);
+    let rows = (0..40_000).map(|i| {
+        let other = if i % 9 == 0 { String::new() } else { code(i * 3 % 30_011) };
+        format!("{i},{},{other},{}\n", code(i), i % 7)
+    });
+    let csv = "id,a,b,n\n".to_string() + &rows.collect::<String>();
+    std::fs::write(dir.join("t.csv"), csv).unwrap();
+    let (message, ok) = run(&dir, "load \"t.csv\" |> save \"t.parquet\"", &[], &[]);
+    assert!(ok, "{message}");
+    for steps in [
+        "print(t |> where contains(a, \"123\") |> compute count())",
+        "print(t |> drop missing b |> where a == b |> compute count())",
+        "print(t |> where (b ?? a) == a |> compute distinct(a))",
+        "print(t |> compute distinct(a), t |> compute distinct(a + \"!\"), t |> compute max(a))",
+        "t |> group a { n = count(), b = first(b ?? a) } |> sort -n, a |> save \"out.csv\"",
+        "t |> where n < 2 |> distinct a |> sort a |> save \"out.csv\"",
+        "let u = t |> where n == 1 |> derive m = n * 2 |> select a, m |> distinct
+         t |> left_join u on a |> group m { n = count(), d = distinct(a) } |> show",
+        "t |> window a { before = previous(b) } |> sort id |> save \"out.csv\"",
+        "t |> unpivot a, b to name, code |> group code { n = count() } |> sort -n, code |> show",
+        "t |> describe a, b |> show",
+        "t |> expect a is unique",
+    ] {
+        let of = |file: &str, settings: &[(&str, &str)]| {
+            let _ = std::fs::remove_file(dir.join("out.csv"));
+            let result = run(&dir, &format!("let t = load \"{file}\"\n{steps}"), settings, &[]);
+            (result, std::fs::read(dir.join("out.csv")).ok())
+        };
+        let expected = of("t.csv", &[]);
+        assert_eq!(expected.0.1, !steps.contains("is unique"), "{steps}: {}", expected.0.0);
+        for settings in [&[][..], &[("QUARTILE_BATCH", "9000")], INTERPRETED] {
+            assert!(of("t.parquet", settings) == expected, "{steps}: {:?}", expected.0);
+        }
+    }
+}
+
 fn gzip(bytes: &[u8]) -> Vec<u8> {
     use std::io::Write;
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), Default::default());

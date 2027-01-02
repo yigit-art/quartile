@@ -5,7 +5,7 @@
 use crate::anywhere::Anywhere;
 use crate::date;
 use crate::files;
-use crate::pages::{self, Part};
+use crate::pages::{self, Part, Texts};
 use crate::parallel;
 use crate::skip::{self, Seen};
 use crate::table::{Column, Table};
@@ -165,15 +165,17 @@ fn spread_all<T: Copy>(
     if fine { Ok(out) } else { spread(raw, base, slow) }
 }
 
+const ALONE: Texts = Texts { loose: false, threads: 1 };
+
 fn read_column(
     reader: &SerializedFileReader<Anywhere>,
     group: usize,
     c: usize,
     kind: Kind,
-    threads: usize,
+    to: Texts,
 ) -> Result<Part, String> {
     let base = base_of(kind, false);
-    if let Some(part) = pages::read(reader, group, c, kind, base) {
+    if let Some(part) = pages::read(reader, group, c, kind, base, to) {
         return Ok(part);
     }
     let descriptor = reader.metadata().file_metadata().schema_descr().column(c);
@@ -255,7 +257,7 @@ fn read_column(
                     .map_err(|_| format!("column `{name}` holds bytes that are not text"))?;
                 let mut reader = text::Reader::default();
                 let ids = if reader.mostly_new(texts.iter().copied().take(1 << 13)) {
-                    text::intern_all(&texts, threads)
+                    text::intern_all(&texts, to.threads)
                 } else {
                     texts.iter().map(|s| reader.intern(s)).collect()
                 };
@@ -317,13 +319,14 @@ fn read_parts<T: Send>(
     // With few jobs, a column of text can use the other cores. Neighboring jobs go to different
     // threads.
     let few = if jobs.len() < parallel::cores() * 4 { parallel::cores() } else { 1 };
+    let to = Texts { loose: true, threads: few };
     let threads = parallel::cores().min(jobs.len());
     let done = parallel::each((0..threads).collect(), |t: usize| -> Result<Vec<T>, String> {
         jobs.iter()
             .skip(t)
             .step_by(threads)
             .map(|(g, c)| {
-                let part = || read_column(&file.reader, *g, *c, file.kinds[*c], few);
+                let part = || read_column(&file.reader, *g, *c, file.kinds[*c], to);
                 Ok(then(files::survive(part)?, *c))
             })
             .collect()
@@ -371,6 +374,7 @@ pub fn cells(path: &Path) -> Option<u64> {
     Some((file.rows as u64).saturating_mul(file.names.len() as u64))
 }
 
+/// The numbers of texts can be loose, see `loose.rs`.
 pub fn read(path: &Path) -> Result<Table, String> {
     let file = outline(path)?;
     let width = file.names.len();
@@ -444,7 +448,7 @@ pub fn scan(path: &Path, words: Option<&HashSet<String>>) -> Result<(Schema, usi
                 seen[*c] = (seen[*c].0 + missing, seen[*c].1 && only_dates);
                 continue;
             }
-            let part = files::survive(|| read_column(&file.reader, *g, *c, file.kinds[*c], 1))?;
+            let part = files::survive(|| read_column(&file.reader, *g, *c, file.kinds[*c], ALONE))?;
             seen[*c] = (seen[*c].0 + part.missing, seen[*c].1 && part.only_dates);
         }
         Ok(seen)
@@ -604,7 +608,13 @@ fn read_columns(groups: &[Group], jobs: &[(usize, usize)]) -> Vec<Result<Column,
         let (at, c) = jobs[job];
         let (Opened { file, .. }, group) = (&*groups[at].0, groups[at].1);
         let read = || {
-            let part = read_column(&file.reader, group, c, file.kinds[c], threads)?;
+            let part = read_column(
+                &file.reader,
+                group,
+                c,
+                file.kinds[c],
+                Texts { loose: false, threads },
+            )?;
             groups[at].0.column(part, c)
         };
         let _ = done[job].set(files::survive(read));

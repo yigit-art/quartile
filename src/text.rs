@@ -42,7 +42,8 @@ pub type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
 
 /// Texts by number. Block `b` holds `FIRST_BLOCK << b` of them, so a text never
 /// moves and is read without a lock.
-static BLOCKS: [OnceLock<Box<[Slot]>>; 48] = [const { OnceLock::new() }; 48];
+/// The second half is for loose numbers.
+static BLOCKS: [OnceLock<Box<[Slot]>>; 96] = [const { OnceLock::new() }; 96];
 const FIRST_BLOCK: usize = 1024;
 
 struct Slot(UnsafeCell<MaybeUninit<&'static str>>);
@@ -51,10 +52,21 @@ struct Slot(UnsafeCell<MaybeUninit<&'static str>>);
 // any other thread can know that number.
 unsafe impl Sync for Slot {}
 
+/// Numbers from here on are loose: equal texts can have different ones. See `loose.rs`.
+pub const LOOSE: i64 = 1 << 40;
+
+#[inline]
 fn slot(id: i64) -> (usize, usize) {
-    let at = id as usize / FIRST_BLOCK + 1;
-    let block = at.ilog2() as usize;
-    (block, id as usize - ((1 << block) - 1) * FIRST_BLOCK)
+    let (id, half) = if id < LOOSE { (id as usize, 0) } else { ((id - LOOSE) as usize, 48) };
+    let block = (id / FIRST_BLOCK + 1).ilog2() as usize;
+    (half + block, id - ((1 << block) - 1) * FIRST_BLOCK)
+}
+
+fn block(at: usize) -> &'static [Slot] {
+    BLOCKS[at].get_or_init(|| {
+        let size = FIRST_BLOCK << (at % 48);
+        (0..size).map(|_| Slot(UnsafeCell::new(MaybeUninit::uninit()))).collect()
+    })
 }
 
 static COUNT: AtomicI64 = AtomicI64::new(0);
@@ -102,7 +114,13 @@ impl Shard {
         }
     }
 
-    fn intern(&mut self, s: &str, hash: u64) -> i64 {
+    /// `keep` gives the text in memory that stays.
+    fn intern<'a>(
+        &mut self,
+        s: &'a str,
+        hash: u64,
+        keep: impl Fn(&mut Shard, &'a str) -> &'static str,
+    ) -> i64 {
         if self.used * 2 >= self.slots.len() {
             self.grow((self.slots.len() * 4).max(64));
         }
@@ -115,16 +133,11 @@ impl Shard {
                 _ => i = (i + 1) & mask,
             }
         }
-        let kept = self.keep(s);
+        let kept = keep(self, s);
         let id = COUNT.fetch_add(1, Ordering::Relaxed);
-        let (block, at) = slot(id);
-        let block = BLOCKS[block].get_or_init(|| {
-            (0..FIRST_BLOCK << block)
-                .map(|_| Slot(UnsafeCell::new(MaybeUninit::uninit())))
-                .collect()
-        });
+        let (at, place) = slot(id);
         // SAFETY: no other thread has this number yet.
-        unsafe { (*block[at].0.get()).write(kept) };
+        unsafe { (*block(at)[place].0.get()).write(kept) };
         self.slots[i] = (hash, id, kept);
         self.used += 1;
         id
@@ -147,12 +160,45 @@ fn shard(hash: u64) -> usize {
 }
 
 fn intern_hashed(s: &str, hash: u64) -> i64 {
-    TEXTS[shard(hash)].lock().unwrap().intern(s, hash)
+    TEXTS[shard(hash)].lock().unwrap().intern(s, hash, Shard::keep)
 }
 
 /// The numbers of many texts, most of them different. Going shard by shard
 /// keeps what is needed in the cache.
 pub fn intern_all(texts: &[&str], threads: usize) -> Vec<i64> {
+    intern_each(texts, threads, Shard::keep)
+}
+
+/// The same for texts that stay where they are.
+pub fn intern_kept(texts: &[&'static str]) -> Vec<i64> {
+    intern_each(texts, parallel::cores(), |_, s| s)
+}
+
+/// Gives each text a loose number, one after the other.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn add_loose(texts: &[&'static str]) -> std::ops::Range<i64> {
+    static NEXT: AtomicI64 = AtomicI64::new(LOOSE);
+    let first = NEXT.fetch_add(texts.len() as i64, Ordering::Relaxed);
+    let (mut id, mut rest) = (first, texts);
+    while !rest.is_empty() {
+        let (at, place) = slot(id);
+        let places = &block(at)[place..];
+        let (now, later) = rest.split_at(rest.len().min(places.len()));
+        for (place, s) in places.iter().zip(now) {
+            // SAFETY: no other thread has these numbers yet.
+            unsafe { (*place.0.get()).write(s) };
+        }
+        id += now.len() as i64;
+        rest = later;
+    }
+    first..id
+}
+
+fn intern_each<'a>(
+    texts: &[&'a str],
+    threads: usize,
+    keep: impl Fn(&mut Shard, &'a str) -> &'static str + Sync,
+) -> Vec<i64> {
     let parts = parallel::parts(texts.len()).min(threads);
     let hashes = parallel::fill(texts.len(), |row| hash(texts[row]));
     let (sorted, starts) = scatter(texts.len(), SHARDS, parts, |row| {
@@ -170,7 +216,7 @@ pub fn intern_all(texts: &[&str], threads: usize) -> Vec<i64> {
         }
         for (hash, row, s) in new {
             // SAFETY: every row is in one shard.
-            unsafe { cells.set(*row, shard.intern(s, *hash)) };
+            unsafe { cells.set(*row, shard.intern(s, *hash, &keep)) };
         }
     });
     // SAFETY: the shards have all rows.
@@ -226,7 +272,7 @@ pub fn get(id: i64) -> &'static str {
     unsafe { (*BLOCKS[block].get().unwrap()[at].0.get()).assume_init() }
 }
 
-/// All numbers of texts are below this.
+/// All numbers of texts are below this, except loose ones.
 pub fn count() -> usize {
     COUNT.load(Ordering::Relaxed) as usize
 }

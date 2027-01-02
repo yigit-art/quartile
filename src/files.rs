@@ -9,6 +9,7 @@ use crate::excel;
 use crate::host;
 use crate::json;
 use crate::large;
+use crate::loose;
 use crate::many;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::postgres;
@@ -148,10 +149,10 @@ pub struct Wish<'a> {
 
 /// Reads a table.
 pub fn read(path: &Path, part: &Part) -> Result<Table, String> {
-    read_for(path, part, &Wish::default())
+    read_for(path, part, &Wish::default()).map(loose::settle_all)
 }
 
-/// Reads a table for a script.
+/// Reads a table for a script. The numbers of its texts can be loose.
 pub fn read_for(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(address) = path.to_str().filter(|p| is_server(p)) {

@@ -54,6 +54,8 @@ mod pairs;
 mod ir;
 mod large;
 mod lexer;
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+mod loose;
 mod many;
 #[cfg(not(target_arch = "wasm32"))]
 mod memory;
