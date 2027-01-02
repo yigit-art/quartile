@@ -147,7 +147,7 @@ impl Engine {
                         _ => usize::MAX,
                     };
                     sorted = before;
-                    Arc::new(sort(&table, by, limit))
+                    Arc::new(sort(table, by, limit))
                 }
                 PlanStep::Distinct(by) => {
                     let t = distinct(&table, by);
@@ -461,12 +461,15 @@ pub fn check_size(rows: usize) {
 }
 
 /// Sorts a table and keeps the first `limit` rows.
-fn sort(table: &Table, by: &[(usize, bool)], limit: usize) -> Table {
+fn sort(table: Arc<Table>, by: &[(usize, bool)], limit: usize) -> Table {
     check_size(table.rows);
-    let order = sort::order(table, by, limit);
+    let order = sort::order(&table, by, limit);
+    let table = Arc::unwrap_or_clone(table);
+    // Each column goes as soon as it is sorted, so that there are never two of all of them.
+    let sorted = |c| pick(&[c], &order).remove(0);
     Table {
-        schema: table.schema.clone(),
-        columns: pick(&table.columns, &order),
+        schema: table.schema,
+        columns: table.columns.into_iter().map(sorted).collect(),
         rows: order.len(),
         large: None,
     }
@@ -501,7 +504,7 @@ fn take(table: &Table, n: usize) -> Table {
     if n >= table.rows {
         return table.clone();
     }
-    let columns = table.columns.iter().map(|c| Arc::new(c[..n].to_vec())).collect();
+    let columns = table.columns.iter().map(|c| Arc::new(c[..n.min(c.len())].to_vec())).collect();
     Table { schema: table.schema.clone(), columns, rows: n, large: None }
 }
 

@@ -224,6 +224,19 @@ impl Plan {
                     let own = needs.into_iter().filter(|i| *i < width);
                     own.chain(left.iter().copied()).collect()
                 }),
+                // These give their columns on as they are.
+                PlanStep::Sort(by) => also(needs, by.iter().map(|b| b.0)),
+                PlanStep::Distinct(by) => also(needs, by.iter().copied()),
+                PlanStep::Take { .. } => needs,
+                PlanStep::Window { keys, calls, schema } => {
+                    let kept = schema.len() - calls.len();
+                    let inputs = calls.iter().filter_map(|call| match call {
+                        WindowCall::Aggregate(agg) => agg.input,
+                        WindowCall::Window { input, .. } => *input,
+                    });
+                    let needs = needs.map(|n| n.into_iter().filter(|i| *i < kept).collect());
+                    also(needs, inputs.chain(keys.iter().copied()))
+                }
                 _ => None,
             };
         }
@@ -251,4 +264,9 @@ pub struct Module {
     pub values: HashMap<(usize, usize), Vec<i64>>,
     /// The variables that `Keep` hands on, in this order.
     pub kept: Vec<(String, bool, Type)>,
+}
+
+/// More columns that are used. `None` stands for all.
+fn also(needs: Option<Vec<usize>>, more: impl Iterator<Item = usize>) -> Option<Vec<usize>> {
+    needs.map(|n| n.into_iter().chain(more).collect())
 }
