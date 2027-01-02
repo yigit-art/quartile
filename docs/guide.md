@@ -760,6 +760,37 @@ is not in this form.
 Only spaces can change. Before it writes a file, Quartile compares all words and comments with those of the old one. A script with a
 mistake in its syntax is left as it is.
 
+## Warnings
+
+`quartile lint report.qtl` warns of what is allowed, but probably not meant. It only looks at the script, so it needs no data.
+
+```
+warning: this makes a second `total`, and the one outside this block stays as it is [hidden-variable]
+ --> report.qtl:4:9
+  |
+4 |     let total = total + i
+  |         ^^^^^
+  = help: leave out `let` to change that one, or choose another name: `total = ...`
+```
+
+| Warning | What it finds |
+|---|---|
+| `unused-variable` | nothing uses a variable; a name that starts with `_`, such as `_total`, is never one |
+| `unused-function` | nothing uses a function, in a script that also does something itself |
+| `unused-import` | nothing uses what an `import` brings |
+| `hidden-variable` | `let` in a block makes a second variable with the same name |
+| `needless-mut` | a variable with `mut` never changes |
+| `no-effect` | nothing uses a value or a table, or `derive` gives a column its own value |
+| `same-sides` | both sides of a comparison, `and`, `or`, `-`, `/`, `//` or `%` are the same |
+| `constant-condition` | a condition is just `true` or `false` |
+| `unreachable` | something comes after `return`, `break` or `continue` |
+
+If a warning is wrong, write `# lint: ignore` at the end of the line or above it, best with the reason:
+`# lint: ignore, as other scripts import this`. In CI, `quartile lint *.qtl` fails if there is a warning.
+
+No warning does not mean that a script is right. `quartile check` compares it with the data, and your own `test` blocks with what
+you expect.
+
 ## What changed between two files
 
 `quartile diff` compares two versions of a file, such as last week's export and today's:

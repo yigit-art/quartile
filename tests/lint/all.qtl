@@ -1,0 +1,26 @@
+import tax from "x.qtl"
+fn twice(x: int) -> int {
+    return x * 2
+    print("no")
+}
+fn never(x: int) -> int { x }
+let mut total = 0
+let mut fixed = 3
+let rate = 2
+let _later = 5
+for i in 0..3 {
+    let total = total + i * fixed
+    print(total, twice(i))
+}
+let mut lost = 1
+lost = 2
+let t = table { a = [1, 2], b = [2.0, 3.0] }
+t |> where a > 1
+t |> where a == a and b < b |> derive a = a, c = b - b |> show
+t |> where true |> show # lint: ignore
+# lint: ignore, as the data has both spellings
+t |> where a in [1] or a in [1] |> show
+t |> where a > 1 and a > 1 |> show
+rate + 1
+if false { print("x") }
+t |> where a < 2

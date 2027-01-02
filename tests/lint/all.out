@@ -1,0 +1,105 @@
+warning: nothing uses `tax` [unused-import]
+ --> tests/lint/all.qtl:1:8
+  |
+1 | import tax from "x.qtl"
+  |        ^^^
+  = help: remove it from the `import`
+
+warning: this never runs [unreachable]
+ --> tests/lint/all.qtl:4:5
+  |
+4 |     print("no")
+  |     ^^^^^^^^^^^
+  = help: the line before it leaves this block; remove one of them
+
+warning: nothing uses the function `never` [unused-function]
+ --> tests/lint/all.qtl:6:4
+  |
+6 | fn never(x: int) -> int { x }
+  |    ^^^^^
+  = help: remove it, or write `# lint: ignore` above it if other scripts import it
+
+warning: `total` never changes [needless-mut]
+ --> tests/lint/all.qtl:7:9
+  |
+7 | let mut total = 0
+  |         ^^^^^
+  = help: leave out `mut`
+
+warning: `fixed` never changes [needless-mut]
+ --> tests/lint/all.qtl:8:9
+  |
+8 | let mut fixed = 3
+  |         ^^^^^
+  = help: leave out `mut`
+
+warning: this makes a second `total`, and the one outside this block stays as it is [hidden-variable]
+  --> tests/lint/all.qtl:12:9
+   |
+12 |     let total = total + i * fixed
+   |         ^^^^^
+   = help: leave out `let` to change that one, or choose another name: `total = ...`
+
+warning: `lost` gets values, but nothing uses them [unused-variable]
+  --> tests/lint/all.qtl:15:9
+   |
+15 | let mut lost = 1
+   |         ^^^^
+   = help: remove it, or call it `_lost` if that is on purpose
+
+warning: this pipeline makes a table, but nothing uses it [no-effect]
+  --> tests/lint/all.qtl:18:1
+   |
+18 | t |> where a > 1
+   | ^^^^^^^^^^^^^^^^
+   = help: show it with `|> show`, save it, or give it a name with `let`
+
+warning: both sides are the same [same-sides]
+  --> tests/lint/all.qtl:19:12
+   |
+19 | t |> where a == a and b < b |> derive a = a, c = b - b |> show
+   |            ^^^^^^
+   = help: one of them should probably be something else
+
+warning: both sides are the same [same-sides]
+  --> tests/lint/all.qtl:19:23
+   |
+19 | t |> where a == a and b < b |> derive a = a, c = b - b |> show
+   |                       ^^^^^
+   = help: one of them should probably be something else
+
+warning: `a = a` changes nothing [no-effect]
+  --> tests/lint/all.qtl:19:39
+   |
+19 | t |> where a == a and b < b |> derive a = a, c = b - b |> show
+   |                                       ^^^^^
+   = help: remove it
+
+warning: both sides are the same [same-sides]
+  --> tests/lint/all.qtl:19:50
+   |
+19 | t |> where a == a and b < b |> derive a = a, c = b - b |> show
+   |                                                  ^^^^^
+   = help: one of them should probably be something else
+
+warning: both sides are the same [same-sides]
+  --> tests/lint/all.qtl:23:12
+   |
+23 | t |> where a > 1 and a > 1 |> show
+   |            ^^^^^^^^^^^^^^^
+   = help: one of them is enough, if the other should not be something else
+
+warning: nothing uses this value [no-effect]
+  --> tests/lint/all.qtl:24:1
+   |
+24 | rate + 1
+   | ^^^^^^^^
+   = help: print it, give it a name with `let`, or remove it
+
+warning: this condition is always false [constant-condition]
+  --> tests/lint/all.qtl:25:4
+   |
+25 | if false { print("x") }
+   |    ^^^^^
+   = help: remove it, or write what it should depend on
+

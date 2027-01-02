@@ -58,6 +58,8 @@ mod pairs;
 mod ir;
 mod large;
 mod lexer;
+#[cfg(not(target_arch = "wasm32"))]
+mod lint;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod loose;
 mod many;
@@ -351,6 +353,17 @@ pub fn explain(file: &str, src: &str, dir: &Path, options: Options, column: Opti
     }
     host::print("\n");
     true
+}
+
+/// The warnings for a script, ready to print.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn lint(file: &str, src: &str) -> Result<Vec<String>, String> {
+    let found = lint::lint(src).map_err(|e| e.render(file, src))?;
+    let text = |w: lint::Warning| {
+        let text = w.what.render(file, src).replacen("error:", "warning:", 1);
+        text.replacen('\n', &format!(" [{}]\n", w.rule), 1)
+    };
+    Ok(found.into_iter().map(text).collect())
 }
 
 /// The files that a name such as `*.qtl` stands for, as not every shell replaces it itself.

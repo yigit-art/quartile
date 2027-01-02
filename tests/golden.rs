@@ -1433,3 +1433,36 @@ fn profiles_name_every_step() {
         assert!((85..=115).contains(&all), "{all}: {profile}");
     }
 }
+
+#[test]
+fn warnings() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lint = |files: &[&str]| {
+        let mut quartile = Command::new(env!("CARGO_BIN_EXE_quartile"));
+        let out = quartile.current_dir(root).arg("lint").args(files).output().unwrap();
+        (String::from_utf8(out.stderr).unwrap().replace('\\', "/"), out.status.code())
+    };
+    let (got, code) = lint(&["tests/lint/all.qtl"]);
+    let want = root.join("tests/lint/all.out");
+    if std::env::var_os("BLESS").is_some() {
+        std::fs::write(&want, &got).unwrap();
+    }
+    assert_eq!(got, std::fs::read_to_string(want).unwrap().replace("\r\n", "\n"));
+    assert_eq!(code, Some(1));
+    // Each rule of the guide is there, and the other way round.
+    let guide = std::fs::read_to_string(root.join("docs/guide.md")).unwrap();
+    let table = guide.split("| Warning |").nth(1).unwrap().split("\n\n").next().unwrap();
+    let described: Vec<&str> =
+        table.lines().filter_map(|l| l.strip_prefix("| `")?.split('`').next()).collect();
+    for rule in &described {
+        assert!(got.contains(&format!("[{rule}]")), "{rule}");
+    }
+    for line in got.lines().filter(|l| l.starts_with("warning: ")) {
+        let rule = line.rsplit('[').next().unwrap().trim_end_matches(']');
+        assert!(described.contains(&rule), "{rule}");
+    }
+    // The examples are as they should be.
+    let clean = lint(&["examples/*.qtl", "examples/gallery/*.qtl", "bench/*.qtl"]);
+    assert_eq!(clean, (String::new(), Some(0)));
+    assert_eq!(lint(&["tests/errors/nothing.qtl"]).1, Some(2));
+}

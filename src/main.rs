@@ -32,6 +32,7 @@ Quartile, a compiled language for data
                                 the file itself stays as it is
   quartile fmt FILE...          give scripts the usual spaces and indents; `-` reads a script from
                                 the input and prints it
+  quartile lint FILE...         warn of what is allowed, but probably not meant; needs no data
   quartile diff OLD NEW [NAME]  show which rows, columns and values changed between two files;
                                 ends with 1 if something did, and with 2 if it cannot tell
   quartile functions            list the built-in functions, aggregates and window functions
@@ -263,6 +264,7 @@ fn start() -> ExitCode {
             }
         }
         ["fmt", ref files @ ..] if !files.is_empty() => format(files, only_check),
+        ["lint", ref files @ ..] if !files.is_empty() => lint(files),
         ["functions"] => {
             list();
             ExitCode::SUCCESS
@@ -423,17 +425,43 @@ fn read(file: &str) -> Option<String> {
     src.inspect_err(|e| eprintln!("error: cannot read {file}: {e}")).ok()
 }
 
-fn format(files: &[&str], only_check: bool) -> ExitCode {
-    let (mut changed, mut failed) = (false, false);
-    let mut all = Vec::new();
+/// The files that were named, also with `*`. Says which ones are not there.
+fn named(files: &[&str]) -> (Vec<String>, bool) {
+    let (mut all, mut fine) = (Vec::new(), true);
     for file in files {
         let mut found = quartile::named(file);
         if found.is_empty() {
             eprintln!("error: there is no file {file}");
-            failed = true;
+            fine = false;
         }
         all.append(&mut found);
     }
+    (all, fine)
+}
+
+/// Ends with 1 if there are warnings, and with 2 if it could not look.
+fn lint(files: &[&str]) -> ExitCode {
+    let (all, fine) = named(files);
+    let (mut warned, mut failed) = (false, !fine);
+    for file in &all {
+        match read(file).map(|src| quartile::lint(file, &src)) {
+            Some(Ok(found)) => {
+                warned |= !found.is_empty();
+                found.iter().for_each(|w| eprintln!("{w}"));
+            }
+            Some(Err(e)) => {
+                eprint!("{e}");
+                failed = true;
+            }
+            None => failed = true,
+        }
+    }
+    ExitCode::from(if failed { 2 } else { warned as u8 })
+}
+
+fn format(files: &[&str], only_check: bool) -> ExitCode {
+    let (all, fine) = named(files);
+    let (mut changed, mut failed) = (false, !fine);
     for file in &all {
         let mut src = String::new();
         if file == "-" {
