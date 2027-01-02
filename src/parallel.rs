@@ -80,7 +80,8 @@ pub fn pieces<T: Send>(rows: usize, f: impl Fn(Range<usize>) -> T + Sync) -> Vec
 
 /// Runs `f` on every item, each on its own thread, and returns the results in order.
 pub fn each<I: Send, T: Send>(items: Vec<I>, f: impl Fn(I) -> T + Sync) -> Vec<T> {
-    if items.len() == 1 {
+    // A browser has no threads.
+    if items.len() == 1 || cfg!(target_arch = "wasm32") {
         return items.into_iter().map(f).collect();
     }
     let mut items = items.into_iter();

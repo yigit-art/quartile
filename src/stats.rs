@@ -127,8 +127,7 @@ fn is_constant(length: f64, mean: f64, n: usize) -> bool {
 
 /// The main numbers of each column. For texts and dates only the counts make sense.
 fn describe(table: &Table) -> Vec<Column> {
-    let columns = table.schema.iter().zip(&table.columns).collect();
-    let found = parallel::each(columns, |(field, c): (&Field, &Column)| {
+    let one = |(field, c): (&Field, &Column)| {
         let base = field.ty.base;
         let missing = c.iter().filter(|v| base.is_missing(**v)).count();
         let (_, first) = keys::group_ids(std::slice::from_ref(c), table.rows);
@@ -143,7 +142,11 @@ fn describe(table: &Table) -> Vec<Column> {
             numbers = main_numbers(there.map(read).collect());
         }
         ([table.rows - missing, missing, distinct], numbers)
-    });
+    };
+    let columns: Vec<_> = table.schema.iter().zip(&table.columns).collect();
+    // Each column needs memory, so there are never more at once than cores.
+    let found: Vec<_> =
+        columns.chunks(parallel::cores()).flat_map(|c| parallel::each(c.to_vec(), one)).collect();
     let names = table.schema.iter().map(|f| text::intern(&f.name)).collect();
     let counts = (0..3).map(|i| found.iter().map(|f| f.0[i] as i64).collect());
     let numbers = (0..7).map(|i| column(found.iter().map(|f| f.1[i])));
