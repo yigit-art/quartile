@@ -2,6 +2,7 @@
 use crate::aggregates::Starter;
 use crate::ast::{JoinKind, Op};
 use crate::chart::Chart;
+use crate::expect::{Rule, RuleKind};
 use crate::functions::Function;
 use crate::schema::Load;
 use crate::stats::Stat;
@@ -169,6 +170,15 @@ pub enum PlanStep {
         take: Vec<Option<usize>>,
         schema: Arc<Schema>,
         label: String,
+        /// For `expect one`: the line.
+        one: Option<usize>,
+    },
+    /// Stops if a rule is broken. Columns beyond the schema are only there for the rules.
+    Expect {
+        rules: Vec<Rule>,
+        schema: Arc<Schema>,
+        numbered: bool,
+        line: usize,
     },
     /// Draws all columns of the table before it, to a file if there is one.
     Chart(Chart, Option<String>),
@@ -236,6 +246,15 @@ impl Plan {
                     });
                     let needs = needs.map(|n| n.into_iter().filter(|i| *i < kept).collect());
                     also(needs, inputs.chain(keys.iter().copied()))
+                }
+                PlanStep::Expect { rules, schema, .. } => {
+                    let needs =
+                        needs.map(|n| n.into_iter().filter(|i| *i < schema.len()).collect());
+                    let used = rules.iter().flat_map(|r| match &r.kind {
+                        RuleKind::True(rule, shown) => [&[*rule], &shown[..]].concat(),
+                        RuleKind::Unique(columns) => columns.clone(),
+                    });
+                    also(needs, used)
                 }
                 _ => None,
             };

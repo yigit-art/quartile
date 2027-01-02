@@ -22,6 +22,7 @@ mod diff;
 mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 mod excel;
+mod expect;
 mod files;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod fix;

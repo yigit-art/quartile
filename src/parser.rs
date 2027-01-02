@@ -39,6 +39,7 @@ pub const STEPS: &[&str] = &[
     "unpivot",
     "join",
     "left_join",
+    "expect",
     "show",
     "save",
 ];
@@ -683,8 +684,19 @@ impl Parser {
                     return self.expected("`on`");
                 }
                 let kind = if verb == "join" { JoinKind::Inner } else { JoinKind::Left };
-                StepKind::Join(kind, table, self.names("a column name")?)
+                let at = self.pos;
+                let names = self.list(|p| p.name("a column name"))?;
+                if self.word("expect") {
+                    if !self.word("one") {
+                        return self.expected("`one`");
+                    }
+                    StepKind::Join(kind, table, names, true)
+                } else {
+                    self.pos = at;
+                    StepKind::Join(kind, table, self.names("a column name")?, false)
+                }
             }
+            "expect" => StepKind::Expect(self.list(Self::rule)?),
             "correlate" => StepKind::Stat(Stat::Correlate, self.names("a column name")?),
             "regress" | "compare" => {
                 let (stat, link) = match verb.as_str() {
@@ -735,6 +747,23 @@ impl Parser {
         let span = start.to(self.prev_span());
         steps.extend([kind].into_iter().chain(after).map(|kind| Step { kind, span }));
         Ok(())
+    }
+
+    /// `price > 0`, `order is unique` or `(city, day) is unique`
+    fn rule(&mut self) -> Result<Rule> {
+        let (start, at) = (self.span(), self.pos);
+        let names = match self.sym("(") {
+            false => self.name("").map(|n| vec![n]),
+            true => self.list(|p| p.name("")).and_then(|n| self.need(")").map(|_| n)),
+        };
+        let kind = match names {
+            Ok(names) if self.word("is") && self.word("unique") => RuleKind::Unique(names),
+            _ => {
+                self.pos = at;
+                RuleKind::True(self.binary(0)?)
+            }
+        };
+        Ok(Rule { kind, span: start.to(self.prev_span()) })
     }
 
     /// The columns of a `group`. One like `sum(a) / sum(b)` is calculated from aggregates that get

@@ -1,10 +1,11 @@
 //! Name resolution and type checking, against the real data files.
 use crate::aggregates::{self, Kind};
-use crate::ast::*;
+use crate::ast::{self, *};
 use crate::chart::Chart;
 use crate::complete::{MARKER, Offer};
 use crate::date;
 use crate::diag::{Result, Span, closest, err, err_help, line_of};
+use crate::expect::{Rule, RuleKind};
 use crate::files::{self, Format};
 use crate::functions;
 use crate::hints;
@@ -669,7 +670,10 @@ impl Checker<'_> {
                     let last = steps.last().unwrap();
                     if !matches!(
                         last.kind,
-                        StepKind::Show | StepKind::Save(_) | StepKind::Chart(..)
+                        StepKind::Show
+                            | StepKind::Save(_)
+                            | StepKind::Chart(..)
+                            | StepKind::Expect(_)
                     ) {
                         return err_help(
                             last.span,
@@ -1928,7 +1932,8 @@ impl Checker<'_> {
                     out.push(PlanStep::Compute(call));
                     return Ok((out, Type::Value(ty)));
                 }
-                StepKind::Join(kind, name, keys) => {
+                StepKind::Expect(rules) => self.expect(rules, line, &mut kernel, &mut out)?,
+                StepKind::Join(kind, name, keys, one) => {
                     self.offer(&name.text, |c| {
                         let mut all = c.variable_offers(true);
                         all.retain(|o| o.kind == "table");
@@ -2028,6 +2033,7 @@ impl Checker<'_> {
                         take,
                         schema: fields,
                         label: self.src[step.span.start..step.span.end].to_string(),
+                        one: one.then_some(line),
                     });
                 }
                 StepKind::Stat(stat, names) => {
@@ -2444,6 +2450,77 @@ impl Checker<'_> {
                 format!("list the ones you want with `by {n} in [...]`"),
             ),
         }
+    }
+
+    fn expect(
+        &mut self,
+        rules: &[ast::Rule],
+        line: usize,
+        kernel: &mut Building,
+        out: &mut Vec<PlanStep>,
+    ) -> Result<()> {
+        let is_sure = |rule: &ast::Rule| match &rule.kind {
+            ast::RuleKind::True(Expr { kind: ExprKind::IsMissing(e, true), .. }) => {
+                matches!(e.kind, ExprKind::Name(_))
+            }
+            _ => false,
+        };
+        // After `x is not missing`, other rules can calculate with `x`, so they come in a step of
+        // their own.
+        let mut rest = rules;
+        while !rest.is_empty() {
+            let sure = rest.iter().position(is_sure).unwrap_or(rest.len());
+            let others = rest[sure..].iter().position(|r| !is_sure(r));
+            let (now, later) = rest.split_at(others.map_or(rest.len(), |n| sure + n));
+            rest = later;
+            let mut kept = self.cols().clone();
+            let mut schema: Schema = kept.iter().map(|c| c.field.clone()).collect();
+            let mut made = Vec::new();
+            for rule in now {
+                let kind = match &rule.kind {
+                    ast::RuleKind::Unique(names) => {
+                        let mut columns = Vec::new();
+                        for n in names {
+                            let i = self.col(n)?;
+                            self.fits_group(n, self.rows.as_ref().unwrap().cols[i].field.ty)?;
+                            columns.push(i);
+                        }
+                        RuleKind::Unique(columns)
+                    }
+                    ast::RuleKind::True(e) => {
+                        let cond = self.row_expr(e.span, |c| c.want(e, BOOL, "a rule"))?;
+                        let text = &self.src[e.span.start..e.span.end];
+                        let mut shown = Vec::new();
+                        for (token, _) in lex(text).unwrap_or_default() {
+                            let (Tok::Ident(name) | Tok::Quoted(name)) = token else { continue };
+                            let i = schema.iter().position(|f| f.name == name);
+                            shown.extend(i.filter(|i| !shown.contains(i)));
+                        }
+                        if is_sure(rule)
+                            && let [i] = shown[..]
+                        {
+                            schema[i].ty.maybe = false;
+                            schema[i].seen = None;
+                        }
+                        RuleKind::True(input_of(cond, BOOL, kernel, &mut kept), shown)
+                    }
+                };
+                let span = rule.span;
+                made.push(Rule { text: self.src[span.start..span.end].to_string(), kind });
+            }
+            kernel.changed |= kept.len() > schema.len();
+            *self.cols() = kept;
+            self.flush(kernel, out);
+            let schema = Arc::new(schema);
+            self.restart(kernel, &schema);
+            let numbered = out.iter().all(|step| match step {
+                PlanStep::Kernel(k) => k.filters.is_empty(),
+                PlanStep::Expect { .. } | PlanStep::Window { .. } => true,
+                _ => false,
+            });
+            out.push(PlanStep::Expect { rules: made, schema, numbered, line });
+        }
+        Ok(())
     }
 
     /// Floats cannot be used to tell which rows belong together.

@@ -4,8 +4,10 @@
 use crate::aggregates::Running;
 use crate::csv::{self, Layout};
 use crate::engine::{
-    Engine, KernelFn, filter_notes, join, join_note, pick, run_kernel, show, stop_at_no_rows,
+    Engine, KernelFn, filter_notes, join, join_note, pick, run_kernel, show, stop_at_matches,
+    stop_at_no_rows,
 };
+use crate::expect::{Check, Matches};
 use crate::files::{self, Format};
 use crate::host::stop;
 use crate::ir::{AggCall, Kernel, Plan, PlanStep};
@@ -301,8 +303,9 @@ pub fn values(table: &Table, column: usize, limit: usize) -> Option<Vec<i64>> {
 enum Work<'a> {
     /// How many rows passed each filter, and how many there were.
     Kernel(&'a Kernel, Option<&'a KernelFn>, Vec<i64>, usize),
-    /// A join with this table. The rows before and after it, and those without a match.
-    Join(&'a PlanStep, Arc<Table>, [usize; 3]),
+    /// A join with this table, and how many rows it gave.
+    Join(&'a PlanStep, Arc<Table>, Matches, usize),
+    Expect(Check<'a>, usize),
 }
 
 /// The first steps of a pipeline on a large file.
@@ -330,7 +333,7 @@ impl Engine {
         let first = plan
             .steps
             .iter()
-            .take_while(|s| matches!(s, PlanStep::Kernel(_) | PlanStep::Join { .. }));
+            .take_while(|s| matches!(s, PlanStep::Kernel(_) | PlanStep::Join { .. } | PlanStep::Expect { .. }));
         let mut compiled = self.kernels.iter().flat_map(|k| &k[number]);
         let mut works: Vec<Work> = first
             .map(|step| match step {
@@ -339,42 +342,55 @@ impl Engine {
                 }
                 PlanStep::Join { capture, .. } => {
                     let other = unsafe { *captures.add(*capture) };
-                    Work::Join(step, whole(&self.tables[other as usize]), [0; 3])
+                    let other = whole(&self.tables[other as usize]);
+                    Work::Join(step, other, Matches::default(), 0)
                 }
+                PlanStep::Expect { line, .. } => Work::Expect(Check::new(step), *line),
                 _ => unreachable!(),
             })
             .collect();
-        let schema = match works.last() {
-            Some(Work::Kernel(k, ..)) => &k.schema,
-            Some(Work::Join(PlanStep::Join { schema, .. }, ..)) => schema,
+        let mut steps = works.len();
+        let schema = match plan.steps[..steps].last() {
+            Some(PlanStep::Kernel(k)) => &k.schema,
+            Some(PlanStep::Join { schema, .. } | PlanStep::Expect { schema, .. }) => schema,
             _ => &table.schema,
         };
         let schema = schema.clone();
-        let mut steps = works.len();
+        // What has to be true of all rows needs a look at all of them.
+        let look_at_all = plan.steps[..steps].iter().any(|s| {
+            matches!(s, PlanStep::Expect { .. } | PlanStep::Join { one: Some(_), .. })
+        });
         let mut read = 0;
+        let mut checked = Vec::new();
         let mut each = |f: &mut dyn FnMut(Table) -> bool| {
             each_batch(table, &needed, &mut |batch| {
                 read += batch.rows;
-                f(works.iter_mut().fold(batch, |batch, work| match work {
+                let more = f(works.iter_mut().fold(batch, |batch, work| match work {
                     Work::Kernel(k, compiled, passed, before) => {
                         *before += batch.rows;
                         let (t, kept) = run_kernel(k, *compiled, &self.funcs, &batch, captures);
                         passed.iter_mut().zip(kept).for_each(|(a, b)| *a += b);
                         t
                     }
-                    Work::Join(step, other, counts) => {
-                        let PlanStep::Join { kind, left, right, take, schema, .. } = step else {
-                            unreachable!()
-                        };
-                        let (t, unmatched) =
-                            join(&batch, other, *kind, left, right, take, schema.clone());
-                        for (all, n) in counts.iter_mut().zip([batch.rows, t.rows, unmatched]) {
-                            *all += n;
-                        }
+                    Work::Join(step, other, all, after) => {
+                        let (t, matches) = join(&batch, other, step);
+                        all.add(matches);
+                        *after += t.rows;
                         t
                     }
-                }))
-            })
+                    Work::Expect(check, _) => check.add(&batch, false),
+                }));
+                more || look_at_all
+            });
+            for work in &mut works {
+                match work {
+                    Work::Join(step, _, matches, _) => stop_at_matches(step, matches),
+                    Work::Expect(check, line) => {
+                        checked.push(check.finish(*line).unwrap_or_else(|e| stop(&e)));
+                    }
+                    _ => {}
+                }
+            }
         };
 
         let mut value = None;
@@ -406,7 +422,8 @@ impl Engine {
                     all.rows < n
                 });
                 steps += 1;
-                extra.push(format!("take: kept {} rows and stopped reading", all.rows));
+                let end = if look_at_all { "" } else { " and stopped reading" };
+                extra.push(format!("take: kept {} rows{end}", all.rows));
                 all.table(schema)
             }
             _ if only_output && plan.unused => {
@@ -445,14 +462,16 @@ impl Engine {
             }
         };
         let mut notes = vec![format!("read {read} rows in batches")];
+        let mut checked = checked.into_iter();
         for work in &works {
             match work {
                 Work::Kernel(k, _, passed, before) if !k.filters.is_empty() => {
                     notes.extend(filter_notes(k, *before, passed));
                 }
-                Work::Join(PlanStep::Join { kind, label, .. }, _, [before, after, unmatched]) => {
-                    notes.push(join_note(label, *kind, *before, *after, *unmatched));
+                Work::Join(step @ PlanStep::Join { label, .. }, _, matches, after) => {
+                    notes.push(join_note(label, step, *after, matches));
                 }
+                Work::Expect(..) => notes.extend(checked.next()),
                 _ => {}
             }
         }
@@ -504,7 +523,7 @@ impl Numbers {
 }
 
 /// Aggregates that grow with every batch.
-struct Groups<'a> {
+pub struct Groups<'a> {
     keys: usize,
     aggs: &'a [AggCall],
     numbers: Numbers,
@@ -517,7 +536,7 @@ struct Groups<'a> {
 }
 
 impl<'a> Groups<'a> {
-    fn new(keys: usize, aggs: &'a [AggCall]) -> Self {
+    pub fn new(keys: usize, aggs: &'a [AggCall]) -> Self {
         Groups {
             keys,
             aggs,
@@ -529,7 +548,7 @@ impl<'a> Groups<'a> {
         }
     }
 
-    fn add(&mut self, batch: &Table) -> bool {
+    pub fn add(&mut self, batch: &Table) -> bool {
         if batch.rows == 0 {
             return true;
         }
@@ -551,6 +570,12 @@ impl<'a> Groups<'a> {
             }
         }
         true
+    }
+
+    /// The keys, and how many rows have each.
+    pub fn counted(self, schema: Arc<Schema>) -> (Table, Vec<i64>) {
+        let columns = self.columns.into_iter().map(Arc::new).collect();
+        (Table { schema, columns, rows: self.counts.len(), large: None }, self.counts)
     }
 
     fn table(self, schema: Arc<Schema>, line: usize) -> Table {

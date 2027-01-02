@@ -3,6 +3,7 @@
 use crate::ast::JoinKind;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::cell;
+use crate::expect::{Check, Matches};
 use crate::host::{self, Clock, stop};
 use crate::import;
 use crate::interpret;
@@ -201,11 +202,17 @@ impl Engine {
                     }
                     return value;
                 }
-                PlanStep::Join { kind, capture: c, left, right, take, schema, label } => {
+                PlanStep::Join { capture: c, label, .. } => {
                     let other = &large::whole(&self.tables[capture(*c) as usize]);
-                    let (t, unmatched) =
-                        join(&table, other, *kind, left, right, take, schema.clone());
-                    notes.push(join_note(label, *kind, before, t.rows, unmatched));
+                    let (t, matches) = join(&table, other, step);
+                    stop_at_matches(step, &matches);
+                    notes.push(join_note(label, step, t.rows, &matches));
+                    Arc::new(t)
+                }
+                PlanStep::Expect { line, .. } => {
+                    let mut check = Check::new(step);
+                    let t = check.add(&table, true);
+                    notes.push(check.finish(*line).unwrap_or_else(|e| stop(&e)));
                     Arc::new(t)
                 }
                 PlanStep::Chart(chart, file) => {
@@ -257,18 +264,30 @@ impl Engine {
     }
 }
 
-pub fn join_note(
-    label: &str,
-    kind: JoinKind,
-    before: usize,
-    after: usize,
-    unmatched: usize,
-) -> String {
-    let fate = match kind {
-        JoinKind::Left => "kept without a match",
-        _ => "had no match and were dropped",
+pub fn join_note(label: &str, step: &PlanStep, after: usize, matches: &Matches) -> String {
+    let fate = match is_left_join(step) {
+        true => "kept without a match",
+        false => "had no match and were dropped",
     };
-    format!("{label}: {before} rows became {after}; {unmatched} {fate}")
+    let Matches { rows, unmatched, repeated, .. } = matches;
+    let mut note = format!("{label}: {rows} rows became {after}; {unmatched} {fate}");
+    if *repeated > 0 {
+        note += &format!("; {repeated} had several matches");
+    }
+    note
+}
+
+fn is_left_join(step: &PlanStep) -> bool {
+    matches!(step, PlanStep::Join { kind: JoinKind::Left, .. })
+}
+
+/// Stops if a join with `expect one` did not find that.
+pub fn stop_at_matches(step: &PlanStep, matches: &Matches) {
+    if let PlanStep::Join { label, one: Some(line), .. } = step
+        && matches.broken(is_left_join(step))
+    {
+        stop(&matches.message(label, is_left_join(step), *line));
+    }
 }
 
 pub fn filter_notes(k: &Kernel, rows: usize, passed: &[i64]) -> Vec<String> {
@@ -559,15 +578,12 @@ fn group(table: &Table, keys: usize, aggs: &[AggCall], schema: Arc<Schema>, line
 }
 
 /// Also returns how many left rows had no match.
-pub fn join(
-    left: &Table,
-    right: &Table,
-    kind: JoinKind,
-    on_left: &[usize],
-    on_right: &[usize],
-    take: &[Option<usize>],
-    schema: Arc<Schema>,
-) -> (Table, usize) {
+pub fn join(left: &Table, right: &Table, step: &PlanStep) -> (Table, Matches) {
+    let PlanStep::Join { kind, left: on_left, right: on_right, take, schema, one, .. } = step
+    else {
+        unreachable!()
+    };
+    let (kind, schema, on) = (*kind, schema.clone(), on_left);
     check_size(left.rows.max(right.rows));
     let key = |t: &'_ Table, on: &[usize]| -> Vec<Column> {
         on.iter().map(|c| t.columns[*c].clone()).collect()
@@ -581,6 +597,21 @@ pub fn join(
     let parts = parallel::parts(left.rows);
     let count = |range: Range<usize>| first[range].iter().filter(|r| **r == NONE).count();
     let unmatched = parallel::map(left.rows, parts, count).into_iter().sum();
+    let has_several = |r: u32| r != NONE && next.as_ref().is_some_and(|n| n[r as usize] != NONE);
+    let count = |range: Range<usize>| first[range].iter().filter(|r| has_several(**r)).count();
+    let repeated = match next {
+        Some(_) => parallel::map(left.rows, parts, count).into_iter().sum(),
+        None => 0,
+    };
+    let mut matches = Matches { rows: left.rows, unmatched, repeated, ..Default::default() };
+    if one.is_some() && matches.broken(kind == JoinKind::Left) {
+        // This ends with a message, so the rows are of no use.
+        for (row, r) in first.iter().enumerate().filter(|(_, r)| **r == NONE || has_several(**r)) {
+            matches.example(left, on, row, *r != NONE);
+        }
+        let columns = vec![Column::default(); schema.len()];
+        return (Table { schema, columns, rows: 0, large: None }, matches);
+    }
     let (mut columns, r) = if next.is_none() && (unmatched == 0 || kind == JoinKind::Left) {
         // Every left row gives exactly one row.
         (left.columns.clone(), first)
@@ -621,5 +652,5 @@ pub fn join(
             row => column[row as usize],
         })));
     }
-    (Table { schema, columns, rows: r.len(), large: None }, unmatched)
+    (Table { schema, columns, rows: r.len(), large: None }, matches)
 }

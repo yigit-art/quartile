@@ -74,6 +74,10 @@ const STEPS: Hints = &[
         &["melt", "pivot_longer", "gather", "stack"],
         "use `unpivot`, such as `|> unpivot jan, feb to month, price`",
     ),
+    (
+        &["assert", "check", "validate", "verify", "ensure", "require", "constraint"],
+        "use `expect`, such as `|> expect price > 0, order is unique`",
+    ),
     (&["describe", "info"], "`quartile inspect file.csv` describes a whole file"),
 ];
 

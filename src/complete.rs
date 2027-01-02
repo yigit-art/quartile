@@ -94,6 +94,11 @@ pub const STEPS: &[(&str, &str, &str)] = &[
     ("unpivot", "unpivot jan, feb to month, price", "Turns columns into rows."),
     ("join", "join cities on city", "Adds the columns of matching rows of another table."),
     ("left_join", "left_join cities on city", "Like `join`, but keeps rows without a match."),
+    (
+        "expect",
+        "expect price > 0, order is unique",
+        "Stops the script if the data is not like this, and shows the rows that are not.",
+    ),
     ("show", "show", "Prints the first 20 rows."),
     ("save", "save \"out.csv\"", "Writes a file."),
 ];

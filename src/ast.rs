@@ -122,12 +122,30 @@ pub enum StepKind {
     Pivot(Vec<Name>, Name, Option<Vec<Expr>>, Agg),
     /// The columns to put into rows, and the names for their names and values.
     Unpivot(Vec<Name>, Name, Name),
-    Join(JoinKind, Name, Vec<Name>),
+    /// The last is whether every row has to find exactly one.
+    Join(JoinKind, Name, Vec<Name>, bool),
+    /// What has to be true of the data.
+    Expect(Vec<Rule>),
     Stat(Stat, Vec<Name>),
     /// With the file to draw it to, if any.
     Chart(Chart, Vec<Name>, Option<String>),
     Show,
     Save(String),
+}
+
+/// A rule of an `expect` step.
+#[derive(Clone, Debug)]
+pub struct Rule {
+    pub kind: RuleKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum RuleKind {
+    /// True for every row.
+    True(Expr),
+    /// `(city, day) is unique`
+    Unique(Vec<Name>),
 }
 
 /// What a function takes or gives.
