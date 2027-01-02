@@ -19,6 +19,29 @@ pub fn separator(path: &Path) -> u8 {
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tsv")) { b'\t' } else { b',' }
 }
 
+/// Many European programs put `;` between the cells. That is so if the header has one, and no comma,
+/// outside of quotes. `sep` is what the name of the file says.
+pub fn separator_in(text: &[u8], sep: u8) -> u8 {
+    let (mut before, mut quoted, mut found) = (b';', false, sep);
+    for &b in text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text) {
+        match b {
+            // A space stands for a quote that closed a cell; another one right after it goes on.
+            b'"' if quoted => {
+                (quoted, before) = (false, b' ');
+                continue;
+            }
+            b'"' => quoted = matches!(before, b';' | b' '),
+            _ if quoted => {}
+            b'\n' => break,
+            b',' => return sep,
+            b';' if sep == b',' => found = b';',
+            _ => {}
+        }
+        before = if b == b' ' { 0 } else { b };
+    }
+    found
+}
+
 /// Splits CSV text into cells.
 struct Cells<'a> {
     src: &'a str,
@@ -218,6 +241,7 @@ impl Layout {
     /// Also returns where the rows start.
     pub fn read(src: &str, sep: u8) -> Result<(Layout, usize), String> {
         let mark = if src.starts_with('\u{feff}') { 3 } else { 0 };
+        let sep = separator_in(src.as_bytes(), sep);
         let unclosed = |()| "a quote in the file is never closed".to_string();
         let mut cells = Cells { src, pos: mark, sep };
         let mut names: Vec<String> = Vec::new();
@@ -382,7 +406,7 @@ pub fn read_known(
 
 pub fn parse(src: &str, sep: u8) -> Result<Table, String> {
     let (layout, start) = Layout::read(src, sep)?;
-    let (names, width) = (layout.names, layout.width);
+    let (names, width, sep) = (layout.names, layout.width, layout.sep);
     let body = &src[start..];
     let chunks = split(body);
     let read = parallel::each(chunks.clone(), |chunk| -> Result<_, (usize, Option<usize>)> {
@@ -540,6 +564,29 @@ pub fn rows(table: &Table, path: &Path) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn semicolons_between_the_cells_are_found() {
+        for (header, sep) in [
+            ("a;b\n1,5;2", b';'),
+            ("\u{feff}\"a, b\";c\n", b';'),
+            ("\"a\"\", b\";c", b';'),
+            ("5\" pipe;c", b';'),
+            ("a;b,c\n", b','),
+            ("\"a;b\"\n1;2", b','),
+            ("a\n1;2", b','),
+        ] {
+            assert_eq!(separator_in(header.as_bytes(), b','), sep, "{header}");
+            assert_eq!(separator_in(header.as_bytes(), b'\t'), b'\t', "{header}");
+        }
+        let t = parse("name;\"note, long\"\nAda;\"x;y\"\nBob;3,5\n", b',').unwrap();
+        assert_eq!(
+            t.schema.iter().map(|f| &f.name[..]).collect::<Vec<_>>(),
+            ["name", "note, long"]
+        );
+        let notes: Vec<_> = t.columns[1].iter().map(|v| crate::text::get(*v)).collect();
+        assert_eq!(notes, ["x;y", "3,5"]);
+    }
 
     #[test]
     fn short_floats_are_exact() {
