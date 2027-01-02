@@ -163,7 +163,7 @@ Single steps on 5 million rows that are already in memory, on the same machine, 
 | previous value, 100 thousand groups | **74** | 404 | 271 | 209 |
 | pivot, 50 rows and 19 columns | **58** | 133 | 127 | 299 |
 
-This is one machine, and times vary from run to run; small joins take about as long in DuckDB. DuckDB is also two to three times as fast on large Parquet
+This is one machine, and times vary from run to run; small joins take about as long in DuckDB. DuckDB is also up to about three times as fast on large Parquet
 files that stay on disk, and both do far more than Quartile. DuckDB is made for SQL on tables that stay on
 disk or in a database; here it works on tables in memory, sorts into a new table, and its window functions are told the order
 of the rows, because SQL tables have none. For the latest earlier rows, the time of Polars and pandas contains the sorting

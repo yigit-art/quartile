@@ -553,6 +553,7 @@ fn looks_at_all(steps: &[PlanStep]) -> bool {
 }
 
 /// Whether a pipeline never stops reading early.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn gives_all_rows(plan: &Plan) -> bool {
     let next = plan.steps.iter().find(|s| !is_for_any_rows(s));
     !matches!(next, Some(PlanStep::Take { .. })) || looks_at_all(&plan.steps)
@@ -854,6 +855,7 @@ impl Engine {
         let other = |id: i64| self.tables[id as usize].clone();
         let mut stream = Stream::new(plan, from, kernels, &self.funcs, table, captures, &other);
         let rules = rules(plan, from, &|i| unsafe { *captures.add(i) });
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut all_needed = stream.needed.clone();
         let skipped = Cell::new(0);
         let skip = |rows: usize, seen: &dyn Fn(usize) -> Seen| {

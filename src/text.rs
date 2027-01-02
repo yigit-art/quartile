@@ -1,8 +1,6 @@
 //! Every distinct text is stored once and handled as a number, so comparing
 //! and grouping text costs the same as comparing and grouping whole numbers.
-#[cfg(not(target_arch = "wasm32"))]
 use crate::keys::scatter;
-#[cfg(not(target_arch = "wasm32"))]
 use crate::parallel::{self, Buffer};
 use std::cell::{RefCell, UnsafeCell};
 use std::collections::HashMap;
@@ -154,7 +152,6 @@ fn intern_hashed(s: &str, hash: u64) -> i64 {
 
 /// The numbers of many texts, most of them different. Going shard by shard
 /// keeps what is needed in the cache.
-#[cfg(not(target_arch = "wasm32"))]
 pub fn intern_all(texts: &[&str], threads: usize) -> Vec<i64> {
     let parts = parallel::parts(texts.len()).min(threads);
     let hashes = parallel::fill(texts.len(), |row| hash(texts[row]));

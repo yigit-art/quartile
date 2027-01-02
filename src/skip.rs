@@ -32,6 +32,7 @@ pub struct Skip<'a> {
     pub part: &'a Part<'a>,
     /// For parts that are not left out: these columns already show whether any row stays, and the
     /// function says whether none does.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub rows: Option<(&'a [bool], &'a NoneStays<'a>)>,
 }
 
