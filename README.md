@@ -144,27 +144,27 @@ Single steps on 5 million rows that are already in memory, on the same machine, 
 
 | | Quartile | Polars | DuckDB | pandas |
 |---|---|---|---|---|
-| filter and calculate | **4** | 7 | 8 | 245 |
-| group, 100 thousand groups | **54** | 80 | 81 | 281 |
-| group by two columns, 3 million groups | **167** | 184 | 178 | 1494 |
-| group by text, 1 million groups | 110 | 153 | **85** | 1328 |
-| median of 50 groups | **55** | 82 | 83 | 261 |
-| distinct values in 50 groups | 193 | **133** | 134 | 605 |
-| sort by a number | **350** | 437 | 749 | 4836 |
-| sort by text and a number | **282** | 1257 | 1531 | 2142 |
-| the 100 highest | 14 | 17 | **11** | 4674 |
-| join with 100 thousand rows | 17 | 34 | **12** | 236 |
-| join with 5 million rows | **109** | 149 | 156 | 958 |
-| latest of 1 million earlier rows | **172** | 566 | 436 | 2987 |
-| change and search text | **29** | 133 | 66 | 333 |
-| running total in 50 groups | **61** | 188 | 600 | 176 |
-| moving average, 100 thousand groups | **93** | 382 | 536 | 3804 |
-| rank in 50 groups | **123** | 329 | 470 | 2517 |
-| previous value, 100 thousand groups | **82** | 448 | 303 | 210 |
-| pivot, 50 rows and 19 columns | **70** | 161 | 134 | 308 |
+| filter and calculate | **4** | 6 | 10 | 218 |
+| group, 100 thousand groups | **53** | 79 | 106 | 269 |
+| group by two columns, 3 million groups | **172** | 187 | 217 | 1413 |
+| group by text, 1 million groups | 109 | 152 | **85** | 1271 |
+| median of 50 groups | **46** | 93 | 85 | 252 |
+| distinct values in 50 groups | **64** | 146 | 166 | 564 |
+| sort by a number | **290** | 415 | 779 | 4906 |
+| sort by text and a number | **217** | 1252 | 1871 | 2187 |
+| the 100 highest | 14 | **11** | **11** | 4653 |
+| join with 100 thousand rows | 15 | 32 | **11** | 235 |
+| join with 5 million rows | **104** | 145 | 153 | 994 |
+| latest of 1 million earlier rows | **158** | 494 | 452 | 3103 |
+| change and search text | **29** | 130 | 68 | 351 |
+| running total in 50 groups | **69** | 177 | 617 | 180 |
+| moving average, 100 thousand groups | **100** | 344 | 534 | 3901 |
+| rank in 50 groups | **132** | 304 | 478 | 2463 |
+| previous value, 100 thousand groups | **95** | 422 | 302 | 210 |
+| pivot, 50 rows and 19 columns | **67** | 144 | 132 | 322 |
 
-This is one machine, and times vary from run to run. DuckDB is faster at groups by text, small joins and finding the highest
-rows, both are faster at distinct values, and both do far more than Quartile. DuckDB is made for SQL on tables that stay on
+This is one machine, and times vary from run to run. DuckDB is faster at groups by text and small joins, both are faster at finding the highest
+rows, and both do far more than Quartile. DuckDB is made for SQL on tables that stay on
 disk or in a database; here it works on tables in memory, sorts into a new table, and its window functions are told the order
 of the rows, because SQL tables have none. For the latest earlier rows, the time of Polars and pandas contains the sorting
 that they need first. Loading a Parquet file with a million different texts is also much faster in Polars. All give the same

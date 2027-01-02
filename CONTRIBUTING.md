@@ -61,7 +61,7 @@ cargo fmt && cargo clippy --all-targets
 | `lexer.rs`, `parser.rs`, `ast.rs` | text to syntax tree |
 | `check.rs` | names, types, missing values; splits pipelines into kernels |
 | `ir.rs` | the typed program that comes out |
-| `codegen.rs` | machine code, with [Cranelift](https://cranelift.dev) |
+| `codegen.rs`, `pairs.rs` | machine code, with [Cranelift](https://cranelift.dev); the same for two rows at once |
 | `interpret.rs` | runs the same program without machine code, for the web page |
 | `engine.rs` | runs kernels on all cores; sort, group and join |
 | `large.rs` | runs the first steps on files that do not fit into memory |
@@ -81,7 +81,7 @@ cargo fmt && cargo clippy --all-targets
 | `editors/vscode/` | the VS Code extension; `node editors/vscode/test.js` checks it |
 | `docs/demo.py` | draws the animation at the top of the README from what Quartile prints |
 | `python/` | the Python package; `python python/test.py` checks it, and `python/wheels.py` packs it for PyPI |
-| `files.rs`, `csv.rs`, `pq.rs`, `table.rs`, `text.rs` | files, columns, and the text table |
+| `files.rs`, `csv.rs`, `pq.rs`, `table.rs`, `column.rs`, `text.rs` | files, tables, how columns keep small values in little space, and the text table |
 
 To test a change to the language, add a script to `tests/programs`, or to `tests/errors` if it should
 fail, and run `BLESS=1 cargo test --test golden`. That writes the output to a `.out` file; read it

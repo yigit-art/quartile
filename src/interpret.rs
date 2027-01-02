@@ -269,11 +269,8 @@ impl Interpreter<'_> {
             }
             TKind::MoveDate(op, a, b) => {
                 let v = int_op(*op, self.expr(a)?, self.expr(b)?, e.line);
-                let fits = match base(e) {
-                    Base::Time => date::is_time(v),
-                    _ => (date::FIRST..=date::LAST).contains(&v),
-                };
-                if !fits {
+                let (first, last) = date::ends(base(e));
+                if !(first..=last).contains(&v) {
                     fail(NO_SUCH_DATE, e.line);
                 }
                 v
