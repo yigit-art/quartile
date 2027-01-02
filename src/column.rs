@@ -1,6 +1,7 @@
 //! The values of a column. Most columns hold small numbers, so most are kept in 1, 2 or 4 bytes
 //! for each value instead of 8: that is less to read from memory, and more fits into it.
 use crate::parallel::{self, Buffer};
+use crate::sieve::{self, Chosen};
 use crate::types::{Base, MISSING};
 use std::ops::{Deref, Range};
 use std::sync::{Arc, OnceLock};
@@ -155,6 +156,14 @@ impl How {
             Form::Part { per } => {
                 (((self.low as i32).wrapping_add(code as i32)) as f64 / per).to_bits() as i64
             }
+        }
+    }
+
+    /// The value of a code, or for one that is too high to have one, the highest there is.
+    pub fn value_or_end(self, code: i64) -> i64 {
+        match self.form {
+            Form::Whole { unit } => self.low.saturating_add(code.saturating_mul(unit)),
+            Form::Part { per } => ((self.low + code) as f64 / per).to_bits() as i64,
         }
     }
 
@@ -575,6 +584,19 @@ impl Narrow {
     pub fn raw(&self, rows: Range<usize>, out: &mut [i64]) {
         each_size!(&self.codes, codes => {
             out.iter_mut().zip(&codes[rows]).for_each(|(o, c)| *o = c.wide());
+        })
+    }
+
+    /// The values of some rows, which are counted from `start`, or the codes as they are.
+    pub fn some(&self, start: usize, rows: &Chosen, raw: bool, out: &mut [i64]) {
+        each_size!(&self.codes, codes => {
+            let mut room = [codes[0]; sieve::PIECE];
+            let room = &mut room[..out.len()];
+            rows.pick(&codes[start..], room);
+            match raw {
+                true => out.iter_mut().zip(room).for_each(|(o, c)| *o = c.wide()),
+                false => self.how.widen(room, out),
+            }
         })
     }
 

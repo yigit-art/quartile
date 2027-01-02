@@ -18,6 +18,7 @@ use crate::large;
 use crate::page;
 use crate::parallel;
 use crate::pivot;
+use crate::sieve::{Chosen, Sieve, can_squeeze};
 use crate::sort;
 use crate::table::{Column, Table};
 use crate::types::*;
@@ -268,7 +269,8 @@ impl Engine {
                     }
                 }
                 PlanStep::Compute(agg) => {
-                    let (ids, n) = (vec![0; before], 1);
+                    // Counting the rows needs no groups.
+                    let (ids, n) = (vec![0; if agg.input.is_some() { before } else { 0 }], 1);
                     let value = aggregate(&table, agg, &ids, n, plan_ref.line).unwrap_or(0);
                     if self.trace {
                         self.explain(&[format!("compute: used {before} rows")], &started);
@@ -399,21 +401,27 @@ fn compute_made(
     if k.outputs.is_empty() || !is_written(k, k.outputs[wanted]) {
         return None;
     }
+    let sieve = Sieve::new(k, table, &|i| unsafe { *captures.add(i) });
     let shared = Shared(captures);
     let total = Mutex::new((0, vec![0; k.filters.len()]));
     let read = |range: Range<usize>, give: &mut dyn FnMut(&[i64])| {
         let captures = shared.get();
-        let mut inputs = Inputs::new(k, table, false);
+        let mut runner = Runner {
+            k,
+            compiled,
+            funcs,
+            captures: *captures,
+            sieve: sieve.as_ref(),
+            inputs: Inputs::new(k, table, false),
+            chosen: Chosen::default(),
+            wait: 0,
+        };
         let mut buffers = vec![vec![0i64; PIECE.min(range.len())]; k.outputs.len()];
         let outputs: Vec<*mut i64> = buffers.iter_mut().map(|b| b.as_mut_ptr()).collect();
         let (mut rows, mut passed) = (0, vec![0; k.filters.len()]);
         for start in range.clone().step_by(PIECE) {
             let piece = start..range.end.min(start + PIECE);
-            let mut kept = vec![0; k.filters.len()];
-            let count = 0..piece.len();
-            let inputs = inputs.at(piece);
-            let n = call(k, compiled, funcs, inputs, count, &outputs, *captures, &mut kept);
-            passed.iter_mut().zip(kept).for_each(|(a, b)| *a += b);
+            let n = runner.run(piece, &outputs, &mut passed);
             rows += n;
             give(&buffers[wanted][..n]);
         }
@@ -489,16 +497,50 @@ pub fn run_kernel(
     let mut buffers: Vec<Target> = k.outputs.iter().map(|o| Target::new(k, *o, table)).collect();
     let places: Vec<Place> = buffers.iter_mut().map(Target::place).collect();
     let all_wide = places.iter().all(|p| !matches!(p, Place::Narrow(..)));
+    let sieve = Sieve::new(k, table, &|i| unsafe { *captures.add(i) });
     let shared = Shared((places, captures));
     // Each part writes its rows from the start of its own range, so parts
     // never touch the same memory.
     let done = parallel::pieces(table.rows, |range| {
         let (places, captures) = shared.get();
-        let mut inputs = Inputs::new(k, table, true);
         let (mut rows, mut passed) = (0, vec![0i64; k.filters.len()]);
+        if let Some(sieve) = sieve.as_ref().filter(|s| s.is_all) {
+            // No machine code is needed for this: the rows are only copied.
+            let mut chosen = Chosen::default();
+            for start in range.clone().step_by(PIECE) {
+                let piece = start..range.end.min(start + PIECE);
+                chosen.mask.resize(piece.len(), 0);
+                let mut kept = vec![0; passed.len()];
+                let (n, _) = sieve.run(piece, &mut chosen.mask, &mut kept);
+                passed.iter_mut().zip(kept).for_each(|(a, b)| *a += b);
+                if n > 0 && places.iter().any(|p| !matches!(p, Place::None)) {
+                    chosen.is_set(n);
+                    for (place, output) in places.iter().zip(&k.outputs) {
+                        let Source::Input(i) = output else { continue };
+                        // SAFETY: as above, and there is room for every row of the range.
+                        unsafe {
+                            place.copy(range.start + rows, &table.columns[*i], start, n, &chosen);
+                        }
+                    }
+                }
+                rows += n;
+            }
+            return (range.start, rows, passed);
+        }
+        let mut runner = Runner {
+            k,
+            compiled,
+            funcs,
+            captures: *captures,
+            sieve: sieve.as_ref(),
+            inputs: Inputs::new(k, table, true),
+            chosen: Chosen::default(),
+            wait: 0,
+        };
         let start = range.start;
         // Without narrow columns there is nothing to do between the pieces.
-        let size = if inputs.narrow.is_empty() && all_wide { range.len().max(1) } else { PIECE };
+        let no_pieces = runner.inputs.narrow.is_empty() && all_wide && sieve.is_none();
+        let size = if no_pieces { range.len().max(1) } else { PIECE };
         let mut rooms: Vec<Vec<i64>> = places
             .iter()
             .map(|p| vec![0; if matches!(p, Place::Narrow(..)) { PIECE } else { 0 }])
@@ -514,17 +556,13 @@ pub fn run_kernel(
                     Place::Narrow(..) => room.as_mut_ptr(),
                 })
                 .collect();
-            let mut kept = vec![0i64; k.filters.len()];
-            let count = 0..piece.len();
-            let inputs = inputs.at(piece);
-            let n = call(k, compiled, funcs, inputs, count, &outputs, *captures, &mut kept);
+            let n = runner.run(piece, &outputs, &mut passed);
             for (place, room) in places.iter().zip(&rooms) {
                 if let Place::Narrow(to, how) = place {
                     // SAFETY: as above, and there is room for every row of the range.
                     unsafe { to.write(start + rows, &room[..n], *how) };
                 }
             }
-            passed.iter_mut().zip(kept).for_each(|(a, b)| *a += b);
             rows += n;
         }
         (start, rows, passed)
@@ -578,28 +616,97 @@ fn close_gaps<T>(buffer: &mut Vec<T>, done: &[(usize, usize, Vec<i64>)], rows: u
 /// How many rows a kernel does at once if something has to happen before or after.
 const PIECE: usize = 4096;
 
+/// Runs a kernel on one piece after another. If its filters let few rows through, it only gets those.
+struct Runner<'a> {
+    k: &'a Kernel,
+    compiled: Option<&'a KernelFn>,
+    funcs: &'a [TFunc],
+    captures: *const i64,
+    sieve: Option<&'a Sieve<'a>>,
+    inputs: Inputs<'a>,
+    chosen: Chosen,
+    /// For so many pieces, the sieve is not worth it.
+    wait: usize,
+}
+
+impl Runner<'_> {
+    /// At most `PIECE` rows, if there is a sieve. Returns how many it wrote.
+    fn run(&mut self, rows: Range<usize>, outputs: &[*mut i64], passed: &mut [i64]) -> usize {
+        let (start, all) = (rows.start, rows.len());
+        let mut kept = vec![0; passed.len()];
+        let (mut n, mut sure) = (all, 0);
+        let looked = self.wait == 0 && self.sieve.is_some();
+        self.wait = self.wait.saturating_sub(1);
+        if looked && let Some(sieve) = self.sieve {
+            self.chosen.mask.resize(all, 0);
+            (n, sure) = sieve.run(rows.clone(), &mut self.chosen.mask, &mut kept);
+        }
+        let counts = kept.clone();
+        let n = if n == 0 {
+            0
+        } else {
+            let inputs = if n * 8 < all * if can_squeeze() { 5 } else { 2 } {
+                self.chosen.is_set(n);
+                self.inputs.some(start, n, &self.chosen)
+            } else {
+                // The next rows are probably alike.
+                if looked {
+                    self.wait = 7;
+                }
+                n = all;
+                self.inputs.at(rows)
+            };
+            kept.fill(0);
+            let (k, captures) = (self.k, self.captures);
+            call(k, self.compiled, self.funcs, inputs, 0..n, outputs, captures, &mut kept)
+        };
+        kept[..sure].copy_from_slice(&counts[..sure]);
+        passed.iter_mut().zip(kept).for_each(|(a, b)| *a += b);
+        n
+    }
+}
+
 /// The columns that a kernel reads, a piece at a time. Narrow ones are made wide for it.
 struct Inputs<'a> {
     table: &'a Table,
     narrow: Vec<(usize, &'a Narrow, bool, Vec<i64>)>,
+    /// The others, and room for some of their rows.
+    wide: Vec<(usize, Vec<i64>)>,
     pointers: Vec<*const i64>,
 }
 
 impl<'a> Inputs<'a> {
     /// With `raw`, columns that the kernel only copies stay codes.
     fn new(k: &Kernel, table: &'a Table, raw: bool) -> Self {
-        let mut narrow = Vec::new();
+        let (mut narrow, mut wide) = (Vec::new(), Vec::new());
         for (i, column) in table.columns.iter().enumerate() {
-            let used = k.reads.contains(&i) || k.outputs.contains(&Source::Input(i));
-            if let Some(n) = column.narrow()
-                && used
-            {
-                let raw = raw && !k.reads[..k.for_stages].contains(&i);
-                narrow.push((i, n, raw, vec![0; PIECE.min(table.rows)]));
+            if !k.reads.contains(&i) && !k.outputs.contains(&Source::Input(i)) {
+                continue;
+            }
+            match column.narrow() {
+                Some(n) => {
+                    let raw = raw && !k.reads[..k.for_stages].contains(&i);
+                    narrow.push((i, n, raw, vec![0; PIECE.min(table.rows)]));
+                }
+                None => wide.push((i, Vec::new())),
             }
         }
         let pointers = vec![std::ptr::null(); table.columns.len()];
-        Inputs { table, narrow, pointers }
+        Inputs { table, narrow, wide, pointers }
+    }
+
+    /// Only some rows, of which there are `n`. They are counted from `start`.
+    fn some(&mut self, start: usize, n: usize, rows: &Chosen) -> &[*const i64] {
+        for (i, room) in &mut self.wide {
+            room.resize(PIECE, 0);
+            rows.pick(&self.table.columns[*i][start..], room);
+            self.pointers[*i] = room.as_ptr();
+        }
+        for (i, narrow, raw, room) in &mut self.narrow {
+            narrow.some(start, rows, *raw, &mut room[..n]);
+            self.pointers[*i] = room.as_ptr();
+        }
+        &self.pointers
     }
 
     /// The first of these rows then has number 0.
@@ -676,6 +783,38 @@ impl Target {
                 },
                 *how,
             ),
+        }
+    }
+}
+
+impl Place {
+    /// Copies some rows of an input, counted from `from`.
+    ///
+    /// # Safety
+    /// As for `write`.
+    unsafe fn copy(&self, start: usize, column: &Column, from: usize, n: usize, rows: &Chosen) {
+        let to = (start, n, rows);
+        unsafe fn put<T: Copy>(
+            place: *mut T,
+            (start, n, rows): (usize, usize, &Chosen),
+            values: &[T],
+        ) {
+            rows.pick(values, unsafe { std::slice::from_raw_parts_mut(place.add(start), n) });
+        }
+        unsafe {
+            match (self, column.narrow().map(|n| &n.codes)) {
+                (Place::Wide(p), _) => put(*p, to, &column[from..]),
+                (Place::Narrow(CodesPlace::One(p), _), Some(Codes::One(c))) => {
+                    put(*p, to, &c[from..])
+                }
+                (Place::Narrow(CodesPlace::Two(p), _), Some(Codes::Two(c))) => {
+                    put(*p, to, &c[from..])
+                }
+                (Place::Narrow(CodesPlace::Four(p), _), Some(Codes::Four(c))) => {
+                    put(*p, to, &c[from..])
+                }
+                _ => {}
+            }
         }
     }
 }

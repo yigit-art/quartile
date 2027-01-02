@@ -44,6 +44,11 @@ impl Skip<'_> {
 pub enum Rule {
     All(Vec<Rule>),
     Any(Vec<Rule>),
+    /// The value is not missing.
+    There {
+        column: usize,
+        base: Base,
+    },
     /// A column against a value, both of this type.
     Compare {
         column: usize,
@@ -59,6 +64,7 @@ impl Rule {
         match self {
             Rule::All(rules) => rules.iter().all(|r| r.can_be_true(seen)),
             Rule::Any(rules) => rules.iter().any(|r| r.can_be_true(seen)),
+            Rule::There { column, .. } => seen(*column) != Seen::Nothing,
             Rule::Compare { column, from, base, op, value } => {
                 let (low, high) = match seen(*column) {
                     Seen::Unknown => return true,
@@ -89,7 +95,7 @@ impl Rule {
     pub fn columns(&self, all: &mut [bool]) {
         match self {
             Rule::All(rules) | Rule::Any(rules) => rules.iter().for_each(|r| r.columns(all)),
-            Rule::Compare { column, .. } => all[*column] = true,
+            Rule::Compare { column, .. } | Rule::There { column, .. } => all[*column] = true,
         }
     }
 
@@ -107,6 +113,11 @@ impl Rule {
                         .zip(&*one)
                         .for_each(|(a, b)| *a = if all { *a & *b } else { *a | *b });
                 }
+            }
+            Rule::There { column, base } => {
+                table.columns[*column].values().each(rows, |_, values| {
+                    out.iter_mut().zip(values).for_each(|(o, v)| *o = !base.is_missing(*v));
+                });
             }
             Rule::Compare { column, from, base, op, value } => {
                 let (from, base, value) = (*from, *base, *value);
@@ -175,7 +186,7 @@ pub fn lift(v: i64, from: Base, to: Base) -> i64 {
     }
 }
 
-fn compare(base: Base, a: i64, b: i64) -> Option<Ordering> {
+pub fn compare(base: Base, a: i64, b: i64) -> Option<Ordering> {
     match base {
         Base::Float => f64::from_bits(a as u64).partial_cmp(&f64::from_bits(b as u64)),
         Base::Str => Some(text::get(a).cmp(text::get(b))),
@@ -189,7 +200,7 @@ pub fn rules(kernel: &Kernel, capture: &dyn Fn(usize) -> i64) -> Vec<Rule> {
     for stage in &kernel.stages {
         let (Stage::Where(e) | Stage::Derive(_, e)) = stage;
         if let Stage::Where(e) = stage {
-            rules.extend(rule(e, None, capture));
+            rules.extend(rule(e, capture).map(|r| r.0));
         }
         // An error that a row causes here must not go away.
         if !is_calm(e) {
@@ -205,20 +216,40 @@ enum Side {
     Value(i64),
 }
 
+/// What is true of every row that a filter lets through, and whether it lets through every row of
+/// which that is true.
+pub fn rule(e: &TExpr, capture: &dyn Fn(usize) -> i64) -> Option<(Rule, bool)> {
+    rule_with(e, None, capture)
+}
+
 /// `bound` is a column that was given a place of its own, as in `city in ["Lima", "Osaka"]`.
-fn rule(e: &TExpr, bound: Option<(usize, &TExpr)>, capture: &dyn Fn(usize) -> i64) -> Option<Rule> {
+fn rule_with(
+    e: &TExpr,
+    bound: Option<(usize, &TExpr)>,
+    capture: &dyn Fn(usize) -> i64,
+) -> Option<(Rule, bool)> {
+    let of = |e: &TExpr| rule_with(e, bound, capture);
     Some(match &e.kind {
         TKind::And(a, b) => {
             // `b` only gets the rows for which `a` is true.
-            let right = if is_calm(a) { rule(b, bound, capture) } else { None };
-            let all: Vec<Rule> = rule(a, bound, capture).into_iter().chain(right).collect();
-            if all.is_empty() {
-                return None;
+            let right = if is_calm(a) { of(b) } else { None };
+            match (of(a), right) {
+                (Some(a), Some(b)) => (Rule::All(vec![a.0, b.0]), a.1 && b.1),
+                (Some((one, _)), None) | (None, Some((one, _))) => (one, false),
+                (None, None) => return None,
             }
-            Rule::All(all)
         }
-        TKind::Or(a, b) => Rule::Any(vec![rule(a, bound, capture)?, rule(b, bound, capture)?]),
-        TKind::Bind(slot, a, b) => rule(b, Some((*slot, a)), capture)?,
+        TKind::Or(a, b) => {
+            let (a, b) = (of(a)?, of(b)?);
+            (Rule::Any(vec![a.0, b.0]), a.1 && b.1)
+        }
+        TKind::Bind(slot, a, b) => rule_with(b, Some((*slot, a)), capture)?,
+        TKind::IsMissing(a, true) => match side(a, bound, capture)? {
+            Side::Column(column, base) if base_of(a)? == base => {
+                (Rule::There { column, base }, true)
+            }
+            _ => return None,
+        },
         TKind::Compare(op, a, b) => {
             let base = base_of(a)?;
             let (left, right) = (side(a, bound, capture)?, side(b, bound, capture)?);
@@ -239,7 +270,7 @@ fn rule(e: &TExpr, bound: Option<(usize, &TExpr)>, capture: &dyn Fn(usize) -> i6
             if !matches!(op, Op::Eq | Op::Lt | Op::Le | Op::Gt | Op::Ge) {
                 return None;
             }
-            Rule::Compare { column, from, base, op, value }
+            (Rule::Compare { column, from, base, op, value }, true)
         }
         _ => return None,
     })

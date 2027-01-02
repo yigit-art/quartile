@@ -62,6 +62,7 @@ cargo fmt && cargo clippy --all-targets
 | `check.rs` | names, types, missing values; splits pipelines into kernels |
 | `ir.rs` | the typed program that comes out |
 | `codegen.rs`, `pairs.rs` | machine code, with [Cranelift](https://cranelift.dev); the same for two rows at once |
+| `sieve.rs` | simple filters for 16 to 64 rows at once, before the machine code |
 | `interpret.rs` | runs the same program without machine code, for the web page |
 | `engine.rs`, `few.rs` | runs kernels on all cores; sort, group and join; grouping into few groups |
 | `large.rs`, `ahead.rs` | runs the first steps on files that do not fit into memory, and lets later pipelines read along |
