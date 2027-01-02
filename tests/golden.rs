@@ -1517,3 +1517,42 @@ fn errors_have_names() {
     let (said, fine) = quartile(&["why", "nothing"]);
     assert!(!fine && said.contains("missing-value"), "{said}");
 }
+
+#[test]
+fn names_are_found() {
+    use std::io::Write;
+    let ask = |script: &str| {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_quartile"));
+        let pipe = std::process::Stdio::piped;
+        program.args(["names", "x.qtl"]).stdin(pipe()).stdout(pipe()).stderr(pipe());
+        let mut job = program.spawn().unwrap();
+        job.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+        let out = job.wait_with_output().unwrap();
+        (String::from_utf8(out.stdout).unwrap(), out.status.success())
+    };
+    let script = "import best from \"b.qtl\"\n# \u{1f600}\nlet mut a = 0\nfor i in 0..3 {\n    let a = (a) + i\n    print(a)\n}\n\
+                  a = 2\nlet t = table { a = [1] }\nt |> join t on a |> best(a) |> show\n";
+    let (json, fine) = ask(script);
+    assert!(fine);
+    let units: Vec<u16> = script.encode_utf16().collect();
+    let mut seen = Vec::new();
+    for item in json.trim().trim_matches(['[', ']']).split("},{") {
+        let (_, places) = item.split_once("\"places\":[[").unwrap();
+        let places = places.split("]]").next().unwrap().split("],[").map(|p| {
+            let (start, end) = p.split_once(',').unwrap();
+            let (start, end): (usize, usize) = (start.parse().unwrap(), end.parse().unwrap());
+            let line = units[..start].iter().filter(|u| **u == 10).count() + 1;
+            format!("{}:{line}", String::from_utf16(&units[start..end]).unwrap())
+        });
+        seen.push(places.collect::<Vec<_>>().join(" "));
+    }
+    assert_eq!(seen, ["best:1 best:10", "a:3 a:5 a:8 a:10", "i:4 i:5", "a:5 a:6", "t:9 t:10 t:10"]);
+    assert!(!ask("let a = (").1);
+
+    // The data is not read, and a long script is no problem.
+    let long =
+        "load \"nowhere.csv\" |> where a > 1 |> show\n".repeat(1000) + "let b = 1\nprint(b)\n";
+    let started = std::time::Instant::now();
+    assert!(ask(&long).0.contains("\"name\":\"b\""));
+    assert!(started.elapsed().as_secs() < 5);
+}

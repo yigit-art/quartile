@@ -66,6 +66,8 @@ mod loose;
 mod many;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod memory;
+#[cfg(not(target_arch = "wasm32"))]
+mod names;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod page;
 #[cfg(not(target_arch = "wasm32"))]
@@ -354,6 +356,12 @@ pub fn explain(file: &str, src: &str, dir: &Path, options: Options, column: Opti
     }
     host::print("\n");
     true
+}
+
+/// Where the names of a script stand, as JSON, or the error that it has.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn names(file: &str, src: &str) -> Result<String, String> {
+    names::names(src).map_err(|e| e.render(file, src))
 }
 
 /// The warnings for a script, ready to print.

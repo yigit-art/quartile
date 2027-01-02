@@ -3,6 +3,7 @@ const path = require("node:path");
 const vscode = require("vscode");
 const { suggestions } = require("./complete.js");
 const { parseError } = require("./errors.js");
+const { nameAt, renamed, isSafe } = require("./names.js");
 
 const INSTALL = "https://github.com/yigit-art/quartile#try-it";
 const ERRORS = "https://github.com/yigit-art/quartile/blob/main/docs/errors.md";
@@ -85,6 +86,76 @@ function suggest(document, position, cancel) {
   });
 }
 
+/** What `quartile` answers to a script, or nothing if it cannot tell. */
+function ask(command, uri, text, cancel) {
+  if (uri.scheme !== "file" || !vscode.workspace.isTrusted) return Promise.resolve(undefined);
+  return new Promise((resolve) => {
+    const options = { cwd: path.dirname(uri.fsPath), maxBuffer: 16 * 1024 * 1024 };
+    const job = execFile(program(uri), [command, uri.fsPath], options, (error, stdout) => {
+      resolve(error || cancel?.isCancellationRequested ? undefined : stdout);
+    });
+    cancel?.onCancellationRequested(() => job.kill());
+    job.stdin.on("error", () => {});
+    job.stdin.end(text);
+  });
+}
+
+/** Says what a name is. A column has the type and the values that the data gives it at that step. */
+async function hover(document, position, cancel) {
+  const range = document.getWordRangeAtPosition(position, /`[^`\n]+`|[\p{L}_][\p{L}\p{N}_]*/u);
+  if (!range) return;
+  const before = document.getText(new vscode.Range(new vscode.Position(0, 0), range.start));
+  const answer = await ask("complete", document.uri, before, cancel);
+  const name = document.getText(range).replace(/`/g, "");
+  const item = answer && JSON.parse(answer).items.find((i) => i.name === name);
+  if (!item) return;
+  const text = new vscode.MarkdownString().appendCodeblock(`${item.name}: ${item.detail}`.replace(/: $/, ""), "quartile");
+  return new vscode.Hover(text.appendText(item.about), range);
+}
+
+async function find(document, position, cancel) {
+  const answer = await ask("names", document.uri, document.getText(), cancel);
+  return { answer, name: answer && nameAt(answer, document.offsetAt(position)) };
+}
+
+const place = (document, [start, end]) => new vscode.Range(document.positionAt(start), document.positionAt(end));
+
+async function definition(document, position, cancel) {
+  const { name } = await find(document, position, cancel);
+  if (!name) return;
+  if (name.kind !== "import") return new vscode.Location(document.uri, place(document, name.places[0]));
+  const file = vscode.Uri.file(path.resolve(path.dirname(document.uri.fsPath), name.file));
+  const other = await vscode.workspace.openTextDocument(file);
+  const answer = await ask("names", file, other.getText(), cancel);
+  const made = answer && JSON.parse(answer).find((n) => n.kind !== "variable" && n.name === name.name);
+  return new vscode.Location(file, made ? place(other, made.places[0]) : new vscode.Position(0, 0));
+}
+
+async function references(document, position, { includeDeclaration }, cancel) {
+  const { name } = await find(document, position, cancel);
+  return name?.places.slice(includeDeclaration ? 0 : 1).map((p) => new vscode.Location(document.uri, place(document, p)));
+}
+
+/** Columns get their names from the data, so only variables and functions can have another one. */
+async function renameRange(document, position, cancel) {
+  const { answer, name } = await find(document, position, cancel);
+  if (!answer) throw new Error("Correct the mistakes in the script first.");
+  if (!name) throw new Error("Only variables and functions can be renamed. For a column, use the step `rename`.");
+  if (name.kind === "import") throw new Error(`This function is from ${name.file}. Rename it there.`);
+  const offset = document.offsetAt(position);
+  return place(document, name.places.find(([start, end]) => start <= offset && offset <= end));
+}
+
+async function rename(document, position, to, cancel) {
+  const { answer, name } = await find(document, position, cancel);
+  if (!name || name.kind === "import") return;
+  const after = await ask("names", document.uri, renamed(document.getText(), name, to), cancel);
+  if (!after || !isSafe(answer, after, name, to)) throw new Error(`${to} cannot be used here: it is not a name, or something else has it.`);
+  const edit = new vscode.WorkspaceEdit();
+  for (const p of name.places) edit.replace(document.uri, place(document, p), to);
+  return edit;
+}
+
 /** The whole script with the usual spaces, from `quartile fmt`. */
 function format(document, _, cancel) {
   const { uri } = document;
@@ -139,6 +210,10 @@ function activate(context) {
   context.subscriptions.push(
     problems,
     vscode.languages.registerCompletionItemProvider("quartile", { provideCompletionItems: suggest }, " ", "(", '"', "`"),
+    vscode.languages.registerHoverProvider("quartile", { provideHover: hover }),
+    vscode.languages.registerDefinitionProvider("quartile", { provideDefinition: definition }),
+    vscode.languages.registerReferenceProvider("quartile", { provideReferences: references }),
+    vscode.languages.registerRenameProvider("quartile", { prepareRename: renameRange, provideRenameEdits: rename }),
     vscode.languages.registerDocumentFormattingEditProvider("quartile", { provideDocumentFormattingEdits: format }),
     vscode.workspace.onDidOpenTextDocument(check),
     vscode.workspace.onDidSaveTextDocument(check),

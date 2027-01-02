@@ -16,20 +16,24 @@ pub struct Warning {
     pub what: Error,
 }
 
-struct Variable {
-    name: Name,
+/// A variable of the script, and where its name stands.
+pub struct Variable {
+    pub name: Name,
     mutable: bool,
     /// Where warnings make sense: not for parameters, and not for the variable of a loop.
     made: bool,
-    used: bool,
-    changed: bool,
+    pub uses: Vec<Span>,
+    /// Where it gets another value.
+    pub changes: Vec<Span>,
 }
 
 struct Linter<'a> {
     src: &'a str,
     scopes: Vec<Vec<Variable>>,
+    /// The variables whose blocks are over.
+    all: Vec<Variable>,
     /// The functions that are called.
-    called: Vec<String>,
+    called: Vec<Name>,
     /// The functions of the script and those it imports.
     own: Vec<String>,
     found: Vec<Warning>,
@@ -37,12 +41,23 @@ struct Linter<'a> {
 
 /// The warnings for a script, in its order.
 pub fn lint(src: &str) -> Result<Vec<Warning>> {
+    look(src).map(|l| l.0)
+}
+
+/// The warnings, the variables, the functions that are called, and the script.
+pub fn look(src: &str) -> Result<(Vec<Warning>, Vec<Variable>, Vec<Name>, Program)> {
     let program = parser::parse(src)?;
     let imported = program.imports.iter().flat_map(|i| &i.names);
     let names = program.funcs.iter().map(|f| &f.name).chain(imported.clone());
     let own = names.map(|n| n.text.clone()).collect();
-    let mut l =
-        Linter { src, scopes: vec![Vec::new()], called: Vec::new(), own, found: Vec::new() };
+    let mut l = Linter {
+        src,
+        scopes: vec![Vec::new()],
+        all: Vec::new(),
+        called: Vec::new(),
+        own,
+        found: Vec::new(),
+    };
     l.statements(&program.main);
     program.tests.iter().for_each(|(_, body)| l.block(body));
     for f in &program.funcs {
@@ -50,8 +65,8 @@ pub fn lint(src: &str) -> Result<Vec<Warning>> {
             name: name.clone(),
             mutable: false,
             made: false,
-            used: false,
-            changed: false,
+            uses: Vec::new(),
+            changes: Vec::new(),
         };
         l.scopes.push(f.params.iter().map(parameter).collect());
         l.block(&f.body);
@@ -60,7 +75,7 @@ pub fn lint(src: &str) -> Result<Vec<Warning>> {
     l.close();
     // Another script may import the functions of one that does nothing itself.
     let is_library = program.main.is_empty();
-    let unused = |n: &&Name| !l.called.contains(&n.text) && !n.text.starts_with('_');
+    let unused = |n: &&Name| !l.called.iter().any(|c| c.text == n.text) && !n.text.starts_with('_');
     let functions: Vec<&Name> = program.funcs.iter().map(|f| &f.name).filter(unused).collect();
     let imports: Vec<&Name> = imported.filter(unused).collect();
     if !is_library {
@@ -94,7 +109,7 @@ pub fn lint(src: &str) -> Result<Vec<Warning>> {
         !says(line, false) && !says(line - 1, true)
     });
     found.sort_by_key(|w| w.what.span.start);
-    Ok(found)
+    Ok((found, l.all, l.called, program))
 }
 
 impl Linter<'_> {
@@ -114,19 +129,19 @@ impl Linter<'_> {
         for v in self.scopes.pop().unwrap_or_default() {
             let name = &v.name.text;
             if !v.made || name.starts_with('_') {
-                continue;
-            }
-            if !v.used {
+                // There is nothing to say about it.
+            } else if v.uses.is_empty() {
                 let help = format!("remove it, or call it `_{name}` if that is on purpose");
-                let message = match v.changed {
+                let message = match !v.changes.is_empty() {
                     true => format!("`{name}` gets values, but nothing uses them"),
                     false => format!("nothing uses `{name}`"),
                 };
                 self.warn("unused-variable", v.name.span, message, &help);
-            } else if v.mutable && !v.changed {
+            } else if v.mutable && v.changes.is_empty() {
                 let message = format!("`{name}` never changes");
                 self.warn("needless-mut", v.name.span, message, "leave out `mut`");
             }
+            self.all.push(v);
         }
     }
 
@@ -134,9 +149,9 @@ impl Linter<'_> {
         self.scopes.iter_mut().rev().flat_map(|s| s.iter_mut().rev()).find(|v| v.name.text == name)
     }
 
-    fn uses(&mut self, name: &str) {
+    fn uses(&mut self, name: &str, span: Span) {
         if let Some(v) = self.find(name) {
-            v.used = true;
+            v.uses.push(span);
         }
     }
 
@@ -155,7 +170,8 @@ impl Linter<'_> {
             );
             self.warn("hidden-variable", name.span, message, &help);
         }
-        let v = Variable { name: name.clone(), mutable, made, used: false, changed: false };
+        let v =
+            Variable { name: name.clone(), mutable, made, uses: Vec::new(), changes: Vec::new() };
         self.scopes.last_mut().unwrap().push(v);
     }
 
@@ -169,7 +185,7 @@ impl Linter<'_> {
                 StmtKind::Assign { name, value } => {
                     self.expr(value);
                     if let Some(v) = self.find(&name.text) {
-                        v.changed = true;
+                        v.changes.push(name.span);
                     }
                 }
                 StmtKind::While { cond, body } => {
@@ -281,7 +297,7 @@ impl Linter<'_> {
             | ExprKind::Bool(_)
             | ExprKind::Missing
             | ExprKind::Load(..) => {}
-            ExprKind::Name(name) => self.uses(name),
+            ExprKind::Name(name) => self.uses(name, e.span),
             ExprKind::Neg(a)
             | ExprKind::Not(a)
             | ExprKind::IsMissing(a, _)
@@ -311,7 +327,7 @@ impl Linter<'_> {
                 all.iter().for_each(|e| self.expr(e));
             }
             ExprKind::Call(name, args) => {
-                self.called.push(name.text.clone());
+                self.called.push(name.clone());
                 args.iter().for_each(|e| self.expr(e));
             }
             ExprKind::If(cond, a, b) => {
@@ -364,12 +380,12 @@ impl Linter<'_> {
                     self.expr(b);
                 }
             }
-            StepKind::Join(_, table, ..) => self.uses(&table.text),
+            StepKind::Join(_, table, ..) => self.uses(&table.text, table.span),
             StepKind::Expect(rules, _) => {
                 for rule in rules {
                     match &rule.kind {
                         RuleKind::True(e) => self.expr(e),
-                        RuleKind::In(_, table) => self.uses(&table.text),
+                        RuleKind::In(_, table) => self.uses(&table.text, table.span),
                         RuleKind::Unique(_) => {}
                     }
                 }

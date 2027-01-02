@@ -44,6 +44,8 @@ Quartile, a compiled language for data
   quartile jupyter              add Quartile to Jupyter, for notebooks
   quartile complete FILE        for editors: reads the script up to the cursor from the input,
                                 and prints what can be written there, as JSON
+  quartile names FILE           for editors: reads the script from the input, and prints where its
+                                variables and functions are made and used, as JSON
   quartile version              print the version
 
 --trace            shows how many rows every step kept, and how long it took
@@ -310,6 +312,22 @@ fn start() -> ExitCode {
             let dir = Path::new(file).parent().unwrap_or(Path::new(""));
             say!("{}", quartile::complete(&src, dir));
             ExitCode::SUCCESS
+        }
+        ["names", file] => {
+            let mut src = String::new();
+            if std::io::stdin().read_to_string(&mut src).is_err() {
+                return ExitCode::from(2);
+            }
+            match quartile::names(file, &src) {
+                Ok(json) => {
+                    say!("{json}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprint!("{e}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         ["jupyter"] => match quartile::jupyter::install(&program) {
             Ok(dir) => {

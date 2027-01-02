@@ -26,7 +26,7 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 | 0.17 | `quantile`, `describe`, `covariance`, paired t-tests and tests against a number, regular expressions |
 | 0.18 | Rules about values in another table, joins that say how rows go together, files for the rows that break a rule, `--rules` |
 | 0.19 | Files in other encodings, numbers such as `1.234,5` and dates such as `31/12/2026`, time zones, rows for days without one, a clear end when memory runs out |
-| 0.20 | [Tools for writing scripts](#020-tools-for-writing-scripts) |
+| 0.20 | `quartile fmt`, `lint`, `profile` and `why`, a name for every error, a reference made from the program, and an editor that shows, finds and renames names |
 | 0.21 | [Speed](#021-speed) |
 | 0.22 | [Charts](#022-charts) |
 | 0.23 | [Proof](#023-proof) |
@@ -36,13 +36,6 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 ## What comes next
 
 A task is done when what stands behind it is true, the guide describes it, and tests hold it.
-
-### 0.20 Tools for writing scripts
-
-| Task | Done when |
-|---|---|
-| A code for each error, and a page that explains it | every error in the tests has one |
-| The editor shows what a name is, jumps to it and renames it | this also works in a script with 1,000 lines without reading the data again on each key |
 
 ### 0.21 Speed
 

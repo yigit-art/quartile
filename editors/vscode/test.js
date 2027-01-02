@@ -3,6 +3,7 @@ const assert = require("node:assert");
 const { readdirSync, readFileSync } = require("node:fs");
 const path = require("node:path");
 const { suggestions } = require("./complete.js");
+const { nameAt, renamed, isSafe } = require("./names.js");
 const { parseError } = require("./errors.js");
 
 const root = path.join(__dirname, "../..");
@@ -41,6 +42,18 @@ got = suggestions(offer(5, item("unit price", "`unit price`")), "|> where `unit"
 assert.deepEqual([got.start, got.end, got.items[0].filter], [9, 15, "`unit price"]);
 got = suggestions(offer(2, item('"Oslo"', '"Oslo"')), '|> where a == "😀', '"');
 assert.deepEqual([got.start, got.end, got.items[0].filter], [14, 18, '"Oslo"']);
+
+// Renaming changes all places of a name, and only those.
+const script = "let a = 1\nlet b = 2 # a\nprint((a), b)\n";
+const names = JSON.stringify([
+  { name: "a", kind: "variable", file: "", places: [[4, 5], [31, 32]] },
+  { name: "b", kind: "variable", file: "", places: [[14, 15], [35, 36]] },
+]);
+const a = nameAt(names, 32);
+assert.equal(renamed(script, a, "long"), "let long = 1\nlet b = 2 # a\nprint((long), b)\n");
+assert.equal(nameAt(names, 24), undefined);
+assert(isSafe(names, names.replace('"a"', '"c"'), a, "c"));
+assert(!isSafe(names, names.replace('"a"', '"b"').replace(",[31,32]", "").replace("[35", "[31,32],[35"), a, "b"));
 
 // The steps are colored, all of them.
 const steps = /const STEPS[^=]*= &\[([^\]]*)\]/.exec(read("src/parser.rs"))[1].match(/\w+/g);
