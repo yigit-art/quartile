@@ -29,8 +29,7 @@ of two cores, and `finish`. `example` and `gives` are its test, too.
 
 ## Things waiting for someone
 
-Functions: `clamp`, `sign`, `title`,
-`pad_left`.
+Functions: `clamp`, `title`, `pad_left`.
 
 Aggregates: `product`, `mode`, `quantile`, `range`, `skewness`.
 
@@ -41,7 +40,7 @@ Other small things:
 - a script in `examples/` that answers a real question with open data
 - a translation of the README
 
-Larger things, best discussed in an issue first: times of day, more kinds of charts,
+Larger things, best discussed in an issue first: more kinds of charts,
 extensions for other editors, faster CSV reading.
 
 ## Working on the code
