@@ -19,6 +19,7 @@ Quartile, a compiled language for data
 
   quartile run FILE [--trace]   check a script against its data, compile and run it
   quartile check FILE           only check it
+  quartile profile FILE         run it, and show how long each step took and how much memory it needed
   quartile test FILE            run the tests in it
   quartile build FILE           make a program of it that runs without Quartile
   quartile report FILE          run it, and make a web page of everything it shows
@@ -209,6 +210,11 @@ fn start() -> ExitCode {
     let args = rest;
     match args[..] {
         ["run", file] => script(file, Mode::Run),
+        ["profile", file] => {
+            quartile::profile::start();
+            let options = Options { trace: true, ..options(Mode::Run) };
+            crate::script(file, folder.as_deref(), options)
+        }
         ["check", file] => script(file, Mode::Check),
         ["test", file] => script(file, Mode::Test),
         ["build", file] => {

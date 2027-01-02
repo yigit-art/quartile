@@ -75,6 +75,8 @@ mod pivot;
 mod postgres;
 #[cfg(not(target_arch = "wasm32"))]
 mod pq;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod profile;
 mod runtime;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod schema;
@@ -408,9 +410,16 @@ fn check_and_run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
             return false;
         }
     };
-    if options.trace {
-        host::note(&format!("loaded the data and checked the script{}\n", clock.text()));
-    }
+    let tell = |what: &str, clock: &host::Clock| {
+        #[cfg(not(target_arch = "wasm32"))]
+        if profile::step(vec![what.into()], clock.took()) {
+            return;
+        }
+        if options.trace {
+            host::note(&format!("{what}{}\n", clock.text()));
+        }
+    };
+    tell("loaded the data and checked the script", &clock);
     if options.mode == Mode::Check {
         notes.iter().for_each(|n| host::note(n));
         host::print(&format!("{file} is fine\n"));
@@ -421,9 +430,7 @@ fn check_and_run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
     let compiled = (!options.interpret).then(|| {
         let clock = host::Clock::start();
         let compiled = codegen::compile(&module, false);
-        if options.trace {
-            host::note(&format!("compiled to machine code{}\n", clock.text()));
-        }
+        tell("compiled to machine code", &clock);
         compiled
     });
     #[cfg(not(target_arch = "wasm32"))]
@@ -466,6 +473,8 @@ fn check_and_run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
     }
     if options.mode == Mode::Run {
         start(None);
+        #[cfg(not(target_arch = "wasm32"))]
+        profile::tell();
         expect::tell();
         return true;
     }

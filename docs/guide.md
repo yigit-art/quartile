@@ -882,4 +882,34 @@ even needed.
 ## Seeing what happened
 
 `quartile run file.qtl --trace` prints, for every step, how many rows were kept and how long it took.
+
+`quartile profile file.qtl` runs the script and then shows where its time and memory went, here for 5 million rows:
+
+```
+                                                     time        memory
+before the first step
+  loaded the data and checked the script         141.6 ms   9 %  120 MB
+  compiled to machine code                         3.4 ms   0 %  < 1 MB
+pipeline on line 2
+  computed columns                                 0.0 ms   0 %  < 1 MB
+  group: 5000000 rows became 100000               41.0 ms   3 %   22 MB
+  sort                                             1.5 ms   0 %  < 1 MB
+  take: kept 3 of 100000 rows                      0.0 ms   0 %  < 1 MB
+  show                                             0.1 ms   0 %  < 1 MB
+pipeline on line 5, 3 times
+  where id > i * 1000: kept 4997999 of 5000000 rows
+  compute: used 4997999 rows                      21.3 ms   1 %  < 1 MB
+pipeline on line 7
+  where x > 0.5: kept 2499547 of 5000000 rows     25.2 ms   2 %   80 MB
+  save "large.csv"                              1195.7 ms  74 %  249 MB
+...
+Most time, 74 %, went to: save "large.csv" (pipeline on line 7)
+```
+
+- Steps without a time of their own are done together with the next one that has one. So are the first steps on a file larger
+  than memory, which also hold the time for reading it.
+- Memory is what a step asked for at its most, on top of what was there when it began. The last line has the most that
+  was in use at any moment.
+- A pipeline that runs several times, such as in a loop, shows the sum of the times.
+
 `QUARTILE_THREADS=1` turns off the use of several cores. The results are the same with any number of them, to the last digit.

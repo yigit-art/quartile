@@ -2,7 +2,7 @@
 use crate::host;
 use crate::import;
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 
 /// Smaller pieces of memory are not looked at.
 const MUCH: usize = 64 << 20;
@@ -40,12 +40,46 @@ pub fn set_step(name: &str, line: usize) {
     STEP[1].store(line, Relaxed);
 }
 
+/// For `quartile profile`: the bytes that are in use, and the most since a step began. Only kept if
+/// `COUNTS`, as it slows small pieces down.
+static COUNTS: AtomicBool = AtomicBool::new(false);
+static USED: AtomicUsize = AtomicUsize::new(0);
+static MOST: AtomicUsize = AtomicUsize::new(0);
+static MOST_OF_ALL: AtomicUsize = AtomicUsize::new(0);
+/// What was in use when the step began.
+static BEFORE: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts memory from now on.
+pub fn count() {
+    COUNTS.store(true, Relaxed);
+}
+
+/// The most that was used since the last call, on top of what was in use then.
+pub fn most_since() -> usize {
+    let used = USED.load(Relaxed);
+    let most = MOST.swap(used, Relaxed);
+    most.saturating_sub(BEFORE.swap(used, Relaxed))
+}
+
+/// The most that was ever used.
+pub fn most() -> usize {
+    MOST_OF_ALL.load(Relaxed)
+}
+
 /// Linux gives out more memory than there is, and ends the program without a word when it is used.
 /// This asks first whether a large piece fits.
 pub struct Careful;
 
 impl Careful {
     fn take(size: usize) {
+        if COUNTS.load(Relaxed) {
+            let used = USED.fetch_add(size, Relaxed).wrapping_add(size);
+            // Pieces from before the count began can be given back, which would look like a lot.
+            if used < usize::MAX / 2 {
+                MOST.fetch_max(used, Relaxed);
+                MOST_OF_ALL.fetch_max(used, Relaxed);
+            }
+        }
         if size < MUCH {
             return;
         }
@@ -62,6 +96,9 @@ impl Careful {
     }
 
     fn give(size: usize) {
+        if COUNTS.load(Relaxed) {
+            USED.fetch_sub(size, Relaxed);
+        }
         if size >= MUCH {
             TAKEN.fetch_sub(size, Relaxed);
         }

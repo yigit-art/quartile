@@ -22,6 +22,8 @@ use crate::memory;
 use crate::page;
 use crate::parallel;
 use crate::pivot;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::profile;
 use crate::sieve::{Chosen, Sieve, can_squeeze};
 use crate::sort;
 use crate::table::{Column, Table};
@@ -104,7 +106,9 @@ impl Engine {
         let compiled = self.kernels.as_ref().map(|k| k[plan].clone());
         let mut kernels = compiled.iter().flatten();
         let capture = |i: usize| unsafe { *captures.add(i) };
-        if self.trace {
+        #[cfg(not(target_arch = "wasm32"))]
+        profile::pipeline(plan, plan_ref.line);
+        if self.trace && !profiled() {
             host::note(&format!(
                 "pipeline on {}: {} rows\n",
                 import::at(plan_ref.line),
@@ -338,16 +342,19 @@ impl Engine {
                             }
                         }
                     }
+                    self.put_out(chart.name(), &started);
                     continue;
                 }
                 PlanStep::Show => {
                     show(&table);
+                    self.put_out("show", &started);
                     continue;
                 }
                 PlanStep::Save(path) => {
                     if let Err(e) = crate::files::write(&table, path.as_ref()) {
                         stop(&format!("cannot save {path}: {e}"));
                     }
+                    self.put_out(&format!("save {path:?}"), &started);
                     continue;
                 }
             };
@@ -382,14 +389,34 @@ impl Engine {
         new
     }
 
+    /// Showing and saving are not worth a line of `--trace`, but can take long.
+    fn put_out(&self, what: &str, clock: &Clock) {
+        if profiled() {
+            self.explain(&[what.into()], clock);
+        }
+    }
+
     /// Shows what a step did, for `--trace`.
     fn explain(&self, notes: &[String], clock: &Clock) {
+        let in_one_line = |n: &String| n.split_whitespace().collect::<Vec<_>>().join(" ");
+        let notes: Vec<String> = notes.iter().map(in_one_line).collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        if profile::step(notes.clone(), clock.took()) {
+            return;
+        }
         for (i, note) in notes.iter().enumerate() {
             let time = if i + 1 == notes.len() { clock.text() } else { String::new() };
-            let note = note.split_whitespace().collect::<Vec<_>>().join(" ");
             host::note(&format!("  {note}{time}\n"));
         }
     }
+}
+
+/// Whether the steps tell `quartile profile` what they do, and not the user.
+fn profiled() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return profile::is_on();
+    #[cfg(target_arch = "wasm32")]
+    false
 }
 
 pub fn join_note(label: &str, step: &PlanStep, after: usize, matches: &Matches) -> String {

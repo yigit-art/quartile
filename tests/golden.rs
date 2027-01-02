@@ -1395,3 +1395,41 @@ fn formatting_changes_only_spaces() {
     assert!(quartile(&["fix", "people.csv"]).1);
     assert_eq!(quartile(&["fmt", "--check", "people_clean.qtl"]), (String::new(), true));
 }
+
+#[test]
+fn profiles_name_every_step() {
+    let (dir, _) = workshop("profile");
+    let script = "let orders = load \"orders.csv\"\norders |> where price > 3.0 |> group city { n = count() } |> sort -n |> show\n\
+                  for i in 0..5 { print(orders |> compute sum(price) + i) }\norders |> save \"copy.csv\"\n";
+    std::fs::write(dir.join("p.qtl"), script.replace("sum(price) + i)", "sum(price))")).unwrap();
+    for batch in ["", "3"] {
+        let run = |command| {
+            let mut program = Command::new(env!("CARGO_BIN_EXE_quartile"));
+            program.current_dir(&dir).args([command, "p.qtl"]);
+            if !batch.is_empty() {
+                program.env("QUARTILE_BATCH", batch);
+            }
+            let out = program.output().unwrap();
+            assert!(out.status.success());
+            (out.stdout, String::from_utf8(out.stderr).unwrap())
+        };
+        // The script itself does the same as always.
+        let (shown, profile) = run("profile");
+        assert_eq!(shown, run("run").0);
+        let first = profile.find("pipeline on line 2\n").expect(&profile);
+        let loop_ = profile.find("pipeline on line 3, 5 times\n").expect(&profile);
+        let last = profile.find("pipeline on line 4\n").expect(&profile);
+        assert!(first < loop_ && loop_ < last, "{profile}");
+        for step in ["where price > 3.0: kept", "group: ", "  sort ", "  show ", "everything else"]
+        {
+            assert!(profile.contains(step), "{step}: {profile}");
+        }
+        assert!(profile.contains("\nMost time, "), "{profile}");
+        // The shares are of the whole time.
+        let shares = profile.lines().filter(|l| !l.starts_with("Most"));
+        let shares =
+            shares.filter_map(|l| l.split(" %").next()?.rsplit(' ').next()?.parse::<i32>().ok());
+        let all: i32 = shares.sum();
+        assert!((85..=115).contains(&all), "{all}: {profile}");
+    }
+}
