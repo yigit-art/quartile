@@ -97,7 +97,7 @@ such as `007`, stay text. A column name that is not a plain word goes in backquo
 
 | File | |
 |---|---|
-| `.csv`, `.tsv` | |
+| `.csv`, `.tsv` | cells with `,` between them, or `;` if the header has no comma; `.tsv` with tabs |
 | `.parquet` | smallest, and fastest to read |
 | `.json`, `.jsonl`, `.ndjson` | a list of objects, or one object on each line |
 | `.xlsx`, `.xlsm`, `.xlsb`, `.xls`, `.ods` | the first sheet, or `load "sales.xlsx" sheet "March"` |
