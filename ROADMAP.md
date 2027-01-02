@@ -27,8 +27,9 @@ contribution are in [CONTRIBUTING.md](CONTRIBUTING.md).
 | 0.18 | Rules about values in another table, joins that say how rows go together, files for the rows that break a rule, `--rules` |
 | 0.19 | Files in other encodings, numbers such as `1.234,5` and dates such as `31/12/2026`, time zones, rows for days without one, a clear end when memory runs out |
 | 0.20 | [Tools for writing scripts](#020-tools-for-writing-scripts) |
-| 0.21 | [Charts](#021-charts) |
-| 0.22 | [Proof](#022-proof) |
+| 0.21 | [Speed](#021-speed) |
+| 0.22 | [Charts](#022-charts) |
+| 0.23 | [Proof](#023-proof) |
 | 1.0 candidate | Fixes only |
 | 1.0 | Scripts that run with 1.0 keep working in every later 1.x version |
 
@@ -40,14 +41,24 @@ A task is done when what stands behind it is true, the guide describes it, and t
 
 | Task | Done when |
 |---|---|
-| `quartile fmt` | formatting twice changes nothing more, and the script gives the same result |
-| `quartile lint` | no warning on any example in this repository without a reason |
-| `quartile profile` | it shows time, rows and memory for each step, and the slowest one |
 | A code for each error, and a page that explains it | every error in the tests has one |
 | The editor shows what a name is, jumps to it and renames it | this also works in a script with 1,000 lines without reading the data again on each key |
-| Lists of all commands and functions in the documentation | they are made from the program, so they cannot be out of date |
 
-### 0.21 Charts
+### 0.21 Speed
+
+`quartile profile` decides what comes first. These are the places where other tools are known to be faster.
+
+| Task | Done when |
+|---|---|
+| A table of common work on small, medium and large data, next to DuckDB, Polars and pandas | it is measured again after each change, and also shows where Quartile is slower |
+| Large Parquet files, and sorting on disk | the distance to DuckDB is smaller, or it is written down why it is not |
+| Columns with many different texts, patterns in text, and files with decimal commas | the same for Polars |
+| `describe`, and `quantile` of one whole column | the same for Polars |
+| Saving CSV files | the time is known, next to the others |
+
+Every change gives the same results as before, to the last digit, with any number of cores.
+
+### 0.22 Charts
 
 | Task | Done when |
 |---|---|
@@ -55,7 +66,7 @@ A task is done when what stands behind it is true, the guide describes it, and t
 | A line of a linear model in `plot` | it is the one that `regress` finds |
 | Charts as PNG | they show the same as the SVG |
 
-### 0.22 Proof
+### 0.23 Proof
 
 | Task | Done when |
 |---|---|
