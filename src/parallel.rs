@@ -26,6 +26,34 @@ pub fn parts(rows: usize) -> usize {
     (rows / MIN_ROWS).clamp(1, cores())
 }
 
+/// Whether `wide` runs the second kind of code.
+#[inline(always)]
+pub fn is_wide() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return std::arch::is_x86_feature_detected!("avx2")
+        && std::arch::is_x86_feature_detected!("fma");
+    #[cfg(not(target_arch = "x86_64"))]
+    false
+}
+
+/// Runs code that is built twice: for any processor, and for those that calculate with four values
+/// at once (AVX2), which are almost all. Other kinds of processors need no second one.
+#[inline(always)]
+pub fn wide<T>(f: impl FnOnce() -> T) -> T {
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[target_feature(enable = "avx2,fma")]
+        fn with_avx2<T>(f: impl FnOnce() -> T) -> T {
+            f()
+        }
+        if is_wide() {
+            // SAFETY: the processor has it.
+            return unsafe { with_avx2(f) };
+        }
+    }
+    f()
+}
+
 /// Runs `f` on `parts` even ranges of `0..rows` and returns the results in order.
 pub fn map<T: Send>(rows: usize, parts: usize, f: impl Fn(Range<usize>) -> T + Sync) -> Vec<T> {
     if parts <= 1 {
@@ -50,11 +78,13 @@ pub fn pieces<T: Send>(rows: usize, f: impl Fn(Range<usize>) -> T + Sync) -> Vec
     done.into_iter().map(|d| d.into_inner().unwrap().expect("a result")).collect()
 }
 
-/// Runs `f` on every item, each on its own thread if there are several, and returns the results in order.
+/// Runs `f` on every item, each on its own thread, and returns the results in order.
 pub fn each<I: Send, T: Send>(items: Vec<I>, f: impl Fn(I) -> T + Sync) -> Vec<T> {
     if items.len() == 1 {
         return items.into_iter().map(f).collect();
     }
+    let mut items = items.into_iter();
+    let Some(first) = items.next() else { return Vec::new() };
     #[cfg(not(target_arch = "wasm32"))]
     let of = crate::cell::current();
     let f = &f;
@@ -70,8 +100,10 @@ pub fn each<I: Send, T: Send>(items: Vec<I>, f: impl Fn(I) -> T + Sync) -> Vec<T
             };
             thread.spawn_scoped(scope, work).expect("a thread")
         };
-        let threads: Vec<_> = items.into_iter().map(work).collect();
-        threads.into_iter().map(|t| t.join().unwrap()).collect()
+        let threads: Vec<_> = items.map(work).collect();
+        // This thread does not only wait.
+        let first = f(first);
+        std::iter::once(first).chain(threads.into_iter().map(|t| t.join().unwrap())).collect()
     })
 }
 

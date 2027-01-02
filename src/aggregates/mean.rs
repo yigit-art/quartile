@@ -1,4 +1,4 @@
-use super::{Aggregate, Aggregator, kind};
+use super::{Aggregate, Aggregator, kind, sum};
 
 pub const AGGREGATES: &[Aggregate] = &[Aggregate {
     name: "mean",
@@ -20,6 +20,10 @@ impl Aggregator for Mean {
     fn add(&mut self, v: f64) {
         self.sum += v;
         self.n += 1;
+    }
+    fn add_all(&mut self, values: &[i64]) {
+        self.sum += sum(values);
+        self.n += values.len() as u64;
     }
     fn merge(&mut self, later: Self) {
         self.sum += later.sum;

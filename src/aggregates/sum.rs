@@ -1,4 +1,4 @@
-use super::{Aggregate, Aggregator, kind};
+use super::{Aggregate, Aggregator, kind, sum};
 
 pub const AGGREGATES: &[Aggregate] = &[Aggregate {
     name: "sum",
@@ -16,6 +16,18 @@ impl Aggregator for Ints {
     type Out = i64;
     fn add(&mut self, v: i64) {
         self.0 += v as i128;
+    }
+    fn add_all(&mut self, values: &[i64]) {
+        // The halves of the numbers cannot get too large for the sums of a few of them.
+        let (low, high) = crate::parallel::wide(
+            #[inline(always)]
+            || {
+                values.iter().fold((0u64, 0i64), |(low, high), v| {
+                    (low + (*v as u32) as u64, high + (((*v as u64) >> 32) as i32) as i64)
+                })
+            },
+        );
+        self.0 += low as i128 + ((high as i128) << 32);
     }
     fn merge(&mut self, later: Self) {
         self.0 += later.0;
@@ -36,6 +48,9 @@ impl Aggregator for Floats {
     type Out = f64;
     fn add(&mut self, v: f64) {
         self.0 += v;
+    }
+    fn add_all(&mut self, values: &[i64]) {
+        self.0 += sum(values);
     }
     fn merge(&mut self, later: Self) {
         self.0 += later.0;

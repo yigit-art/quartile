@@ -1,6 +1,6 @@
 //! Aggregates such as `mean`. Each file in this directory adds one; `build.rs`
 //! finds them, and their `example` is run as a test.
-use crate::column::Values;
+use crate::column::{PIECE, Values};
 use crate::parallel;
 use crate::text;
 use crate::types::*;
@@ -14,9 +14,34 @@ pub trait Aggregator: Default + Clone + Send + 'static {
     /// Whether a state holds all values of its group, so that `merge` is much work.
     const HOLDS: bool = false;
     fn add(&mut self, value: Self::In);
+    /// The same as `add` with each of the values, as they are stored.
+    fn add_all(&mut self, values: &[i64]) {
+        values.iter().for_each(|v| self.add(Self::In::read(*v)));
+    }
     fn merge(&mut self, later: Self);
     /// Called after at least one `add`.
     fn finish(self) -> Self::Out;
+}
+
+/// The sum of floats. Many are added in several sums at once, which takes much less time, and then
+/// fewer small errors add up, too.
+fn sum(values: &[i64]) -> f64 {
+    const AT_ONCE: usize = 16;
+    let float = |v: &i64| f64::from_bits(*v as u64);
+    if values.len() < 16 * AT_ONCE {
+        return values.iter().map(float).sum();
+    }
+    parallel::wide(
+        #[inline(always)]
+        || {
+            let (chunks, rest) = values.as_chunks::<AT_ONCE>();
+            let mut sums = [0.0; AT_ONCE];
+            for chunk in chunks {
+                sums.iter_mut().zip(chunk).for_each(|(sum, v)| *sum += float(v));
+            }
+            sums.iter().sum::<f64>() + rest.iter().map(float).sum::<f64>()
+        },
+    )
 }
 
 pub struct Aggregate {
@@ -160,7 +185,7 @@ impl<A: Aggregator> Running for States<A> {
                 // Working on a local copy keeps the state in registers.
                 let mut state = ::std::mem::take(only);
                 values.each(range, |_, values| {
-                    values.iter().for_each(|v| state.add(A::In::read(*v)));
+                    state.add_all(values);
                 });
                 *only = state;
             } else {
@@ -218,9 +243,11 @@ impl<A: Aggregator> Running for States<A> {
         let states = parallel::pieces(rows, |range| {
             let mut state = A::default();
             read(range, &mut |values| {
-                let mut own = ::std::mem::take(&mut state);
-                values.iter().for_each(|v| own.add(A::In::read(*v)));
-                state = own;
+                for values in values.chunks(PIECE) {
+                    let mut own = ::std::mem::take(&mut state);
+                    own.add_all(values);
+                    state = own;
+                }
             });
             state
         });

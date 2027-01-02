@@ -143,19 +143,31 @@ impl How {
 
     fn widen<C: Code>(self, codes: &[C], out: &mut [i64]) {
         // The loops are written for each form, because then they use the wide registers.
-        macro_rules! run {
-            ($form:expr) => {{
-                let how = How { form: $form, ..self };
-                for (o, c) in out.iter_mut().zip(codes) {
-                    let v = how.value(c.wide());
-                    *o = if *c == C::MISSING { how.missing } else { v };
-                }
-            }};
-        }
         match self.form {
-            Form::Whole { unit: 1 } => run!(Form::Whole { unit: 1 }),
-            Form::Whole { unit } => run!(Form::Whole { unit }),
-            Form::Part { per } => run!(Form::Part { per }),
+            Form::Whole { unit: 1 } => {
+                widen(codes, out, self.missing, move |code| self.low.wrapping_add(code))
+            }
+            Form::Whole { unit } => widen(codes, out, self.missing, move |code| {
+                self.low.wrapping_add(code.wrapping_mul(unit))
+            }),
+            Form::Part { per } => {
+                let low = self.low as i32;
+                let whole = move |code: i64| low.wrapping_add(code as i32) as f64;
+                if parallel::is_wide() {
+                    // Dividing takes long. This gives the same result for every 32-bit number and
+                    // each `per` that is used, which was tried with all of them.
+                    let once = 1.0 / per;
+                    widen(codes, out, self.missing, move |code| {
+                        let near = whole(code) * once;
+                        let v = (-near).mul_add(per, whole(code)).mul_add(once, near);
+                        v.to_bits() as i64
+                    })
+                } else {
+                    widen(codes, out, self.missing, move |code| {
+                        (whole(code) / per).to_bits() as i64
+                    })
+                }
+            }
         }
     }
 
@@ -164,9 +176,15 @@ impl How {
         macro_rules! run {
             ($form:expr) => {{
                 let how = How { form: $form, ..self };
-                for (o, v) in out.iter_mut().zip(values) {
-                    *o = if *v == how.missing { C::MISSING } else { C::from(how.code(*v)) };
-                }
+                parallel::wide(
+                    #[inline(always)]
+                    move || {
+                        for (o, v) in out.iter_mut().zip(values) {
+                            let code = C::from(how.code(*v));
+                            *o = if *v == how.missing { C::MISSING } else { code };
+                        }
+                    },
+                )
             }};
         }
         match self.form {
@@ -198,6 +216,19 @@ impl How {
             Form::Part { per } => run!(Form::Part { per }),
         }
     }
+}
+
+#[inline(always)]
+fn widen<C: Code>(codes: &[C], out: &mut [i64], missing: i64, value: impl Fn(i64) -> i64 + Copy) {
+    parallel::wide(
+        #[inline(always)]
+        move || {
+            for (o, c) in out.iter_mut().zip(codes) {
+                let v = value(c.wide());
+                *o = if *c == C::MISSING { missing } else { v };
+            }
+        },
+    )
 }
 
 /// The lowest and the highest of the values that are there.
@@ -578,7 +609,10 @@ impl<'a> Values<'a> {
     #[inline(always)]
     pub fn each(&self, rows: Range<usize>, mut f: impl FnMut(usize, &[i64])) {
         match self {
-            Values::Wide(values) => f(rows.start, &values[rows]),
+            Values::Wide(values) => {
+                let starts = rows.clone().step_by(PIECE);
+                starts.zip(values[rows].chunks(PIECE)).for_each(|(start, values)| f(start, values));
+            }
             Values::Narrow(n) => {
                 let mut room = [0; PIECE];
                 for start in rows.clone().step_by(PIECE) {
