@@ -41,11 +41,19 @@ struct Linter<'a> {
 
 /// The warnings for a script, in its order.
 pub fn lint(src: &str) -> Result<Vec<Warning>> {
-    look(src).map(|l| l.0)
+    look(src).map(|l| l.warnings)
 }
 
-/// The warnings, the variables, the functions that are called, and the script.
-pub fn look(src: &str) -> Result<(Vec<Warning>, Vec<Variable>, Vec<Name>, Program)> {
+/// What a script says about its names.
+pub struct Look {
+    pub warnings: Vec<Warning>,
+    pub variables: Vec<Variable>,
+    /// The functions that are called.
+    pub called: Vec<Name>,
+    pub program: Program,
+}
+
+pub fn look(src: &str) -> Result<Look> {
     let program = parser::parse(src)?;
     let imported = program.imports.iter().flat_map(|i| &i.names);
     let names = program.funcs.iter().map(|f| &f.name).chain(imported.clone());
@@ -109,7 +117,7 @@ pub fn look(src: &str) -> Result<(Vec<Warning>, Vec<Variable>, Vec<Name>, Progra
         !says(line, false) && !says(line - 1, true)
     });
     found.sort_by_key(|w| w.what.span.start);
-    Ok((found, l.all, l.called, program))
+    Ok(Look { warnings: found, variables: l.all, called: l.called, program })
 }
 
 impl Linter<'_> {
