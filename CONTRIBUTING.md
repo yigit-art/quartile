@@ -86,7 +86,8 @@ cargo fmt && cargo clippy --all-targets
 To test a change to the language, add a script to `tests/programs`, or to `tests/errors` if it should
 fail, and run `BLESS=1 cargo test --test golden`. That writes the output to a `.out` file; read it
 before you commit it. `python bench/compare.py` and
-`python bench/compare_windows.py` check results against pandas on random tables.
+`python bench/compare_windows.py` check results against pandas on random tables, and
+`python bench/calculations.py` checks random calculations against Python.
 
 The tests run every script twice, compiled and interpreted, so a change to `codegen.rs` usually needs the same
 change in `interpret.rs`. To work on the [playground](https://yigit-art.github.io/quartile/) in `web/`:
