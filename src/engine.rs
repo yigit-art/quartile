@@ -89,21 +89,22 @@ impl Engine {
             ));
         }
         let mut done = 0;
-        if table.large.is_some() {
+        // Sorting can leave a large table again.
+        while table.large.is_some() && (done == 0 || done < plan_ref.steps.len()) {
             let clock = Clock::start();
-            let start = self.start_large(plan, plan_ref, &table, captures);
+            let start = self.start_large(plan, plan_ref, done, &table, captures);
             if self.trace {
                 self.explain(&start.notes, &clock);
             }
             if let Some(value) = start.value {
                 return value;
             }
-            for step in &plan_ref.steps[..start.steps] {
+            for step in &plan_ref.steps[done..done + start.steps] {
                 if let PlanStep::Kernel(_) = step {
                     kernels.next();
                 }
             }
-            (table, done) = (Arc::new(start.table), start.steps);
+            (table, done) = (Arc::new(start.table), done + start.steps);
         }
         // A kernel whose values only go into an aggregate needs no table.
         if let [PlanStep::Kernel(k), PlanStep::Compute(agg)] = &plan_ref.steps[done..] {

@@ -3,6 +3,8 @@
 //! rows at a time, and only the columns that it uses.
 use crate::aggregates::Running;
 use crate::csv::{self, Layout};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::disk;
 use crate::engine::{
     Engine, KernelFn, filter_notes, join, join_note, pick, run_kernel, show, stop_at_matches,
     stop_at_no_rows,
@@ -26,6 +28,7 @@ use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::SystemTime;
 
 /// Files of at least this many bytes are read in batches.
 const LARGE: u64 = 1 << 30;
@@ -37,21 +40,33 @@ fn batch_for_testing() -> Option<usize> {
     std::env::var("QUARTILE_BATCH").ok()?.parse().ok().filter(|n| *n > 0)
 }
 
+/// Where the rows of a large table are.
 #[derive(Debug)]
-pub struct Large {
-    path: PathBuf,
-    /// The header of a CSV file; `None` for a Parquet file.
-    layout: Option<Layout>,
-    bases: Vec<Base>,
-    size: u64,
-    /// The files of `load "sales-*.csv"`; the rest is then empty.
-    pieces: Vec<Piece>,
+pub enum Large {
+    /// A file, as it was when the script was checked. For CSV, its header and types.
+    File(PathBuf, Stamp, Option<(Layout, Vec<Base>)>),
+    /// The files of `load "sales-*.csv"`.
+    Pieces(Vec<Piece>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Sorted(disk::Sorted),
 }
 
-impl Large {
-    pub fn of(pieces: Vec<Piece>) -> Large {
-        Large { path: PathBuf::new(), layout: None, bases: vec![], size: 0, pieces }
+/// What tells whether a file is still the same.
+#[derive(Debug, PartialEq)]
+pub struct Stamp {
+    size: u64,
+    modified: Option<SystemTime>,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Stamp> {
+        let m = std::fs::metadata(path).ok()?;
+        Some(Stamp { size: m.len(), modified: m.modified().ok() })
     }
+}
+
+fn changed(path: &Path) -> String {
+    format!("{} changed while the script was running", path.display())
 }
 
 /// Whether so many bytes are better read in batches.
@@ -82,16 +97,20 @@ pub fn weight(path: &Path) -> u64 {
 
 /// Reads a file for its schema.
 pub fn open(path: &Path, wish: &Wish) -> Result<Table, String> {
+    let stamp = Stamp::of(path).ok_or_else(|| format!("cannot read {}", path.display()))?;
+    let finish = |schema: Schema, rows, layout| {
+        if Stamp::of(path).as_ref() != Some(&stamp) {
+            return Err(changed(path));
+        }
+        let large = Some(Arc::new(Large::File(path.into(), stamp, layout)));
+        Ok(Table { schema: Arc::new(schema), columns: vec![], rows, large })
+    };
     #[cfg(not(target_arch = "wasm32"))]
     if Format::of(path) == Format::Parquet {
-        let size = std::fs::metadata(path).map_or(0, |m| m.len());
         let (schema, rows) = pq::scan(path, wish.words)?;
-        let large = Large { path: path.into(), layout: None, bases: vec![], size, pieces: vec![] };
-        let large = Some(Arc::new(large));
-        return Ok(Table { schema: Arc::new(schema), columns: vec![], rows, large });
+        return finish(schema, rows, None);
     }
     let mut batches = Batches::new(path)?;
-    let size = batches.file.metadata().map_err(|e| batches.failed(e))?.len();
     let Some(first) = batches.next()? else { return Err("the file is empty".into()) };
     let (layout, start) = Layout::read(first, csv::separator(path))?;
     let mut scan = csv::Scan::new(&layout, wish.types);
@@ -103,8 +122,7 @@ pub fn open(path: &Path, wish: &Wish) -> Result<Table, String> {
     }
     let (schema, rows) = scan.finish(&layout);
     let bases = schema.iter().map(|f| f.ty.base).collect();
-    let large = Large { path: path.into(), layout: Some(layout), bases, size, pieces: vec![] };
-    Ok(Table { schema: Arc::new(schema), columns: vec![], rows, large: Some(Arc::new(large)) })
+    finish(schema, rows, Some((layout, bases)))
 }
 
 /// The text of a file in pieces of whole rows.
@@ -184,41 +202,34 @@ pub fn each_batch(table: &Table, needed: &[bool], skip: Skip, f: &mut dyn FnMut(
         f(table.clone());
         return;
     };
-    if !large.pieces.is_empty() {
-        let mut more = true;
-        for piece in &large.pieces {
-            let of_piece = |rows: usize, seen: &dyn Fn(usize) -> Seen| {
-                skip(rows, &|c| piece.seen(c, &table.schema, seen))
-            };
-            // A file without a column has nothing for a filter on it.
-            if of_piece(piece.table.rows, &|_| Seen::Unknown) {
-                continue;
-            }
-            each_batch(&piece.table, &piece.needed(needed), &of_piece, &mut |batch: Table| {
-                more = f(piece.fit(&batch, &table.schema, needed));
-                more
-            });
-            if !more {
-                return;
-            }
-        }
-        return;
-    }
-    let name = large.path.display();
-    let changed = || -> ! { stop(&format!("{name} changed while the script was running")) };
-    let size = std::fs::metadata(&large.path).map_or(0, |m| m.len());
-    if size != large.size {
-        changed();
-    }
-    let Some(layout) = &large.layout else {
+    let (path, stamp, layout) = match &**large {
+        Large::File(path, stamp, layout) => (path, stamp, layout),
         #[cfg(not(target_arch = "wasm32"))]
-        pq::each_group(&large.path, &table.schema, needed, skip, |columns, rows| {
+        Large::Sorted(sorted) => {
+            let done = sorted.each(&table.schema, f);
+            return done.unwrap_or_else(|e| stop(&format!("cannot read what was sorted: {e}")));
+        }
+        Large::Pieces(pieces) => return each_piece(table, pieces, needed, skip, f),
+    };
+    let check = || {
+        if Stamp::of(path).as_ref() != Some(stamp) {
+            stop(&changed(path));
+        }
+    };
+    check();
+    let Some((layout, bases)) = layout else {
+        #[cfg(not(target_arch = "wasm32"))]
+        pq::each_group(path, &table.schema, needed, skip, |columns, rows| {
+            check();
             f(Table { schema: table.schema.clone(), columns, rows, large: None })
         })
-        .unwrap_or_else(|e| stop(&e));
+        .unwrap_or_else(|e| {
+            check();
+            stop(&e)
+        });
         return;
     };
-    let mut batches = Batches::new(&large.path).unwrap_or_else(|e| stop(&e));
+    let mut batches = Batches::new(path).unwrap_or_else(|e| stop(&e));
     let mut is_first = true;
     loop {
         let text = match batches.next() {
@@ -226,16 +237,41 @@ pub fn each_batch(table: &Table, needed: &[bool], skip: Skip, f: &mut dyn FnMut(
             Ok(None) => return,
             Err(e) => stop(&e),
         };
-        let start = if is_first {
-            Layout::read(text, csv::separator(&large.path)).map_or(0, |l| l.1)
-        } else {
-            0
-        };
+        let start =
+            if is_first { Layout::read(text, csv::separator(path)).map_or(0, |l| l.1) } else { 0 };
         is_first = false;
-        let read = csv::read_known(&text[start..], layout, &large.bases, needed);
-        let Some((columns, rows)) = read else { changed() };
+        let read = csv::read_known(&text[start..], layout, bases, needed);
+        let Some((columns, rows)) = read else { stop(&changed(path)) };
+        check();
         let batch = Table { schema: table.schema.clone(), columns, rows, large: None };
         if !f(batch) {
+            return;
+        }
+    }
+}
+
+/// The batches of many files, one after the other.
+fn each_piece(
+    table: &Table,
+    pieces: &[Piece],
+    needed: &[bool],
+    skip: Skip,
+    f: &mut dyn FnMut(Table) -> bool,
+) {
+    let mut more = true;
+    for piece in pieces {
+        let of_piece = |rows: usize, seen: &dyn Fn(usize) -> Seen| {
+            skip(rows, &|c| piece.seen(c, &table.schema, seen))
+        };
+        // A file without a column has nothing for a filter on it.
+        if of_piece(piece.table.rows, &|_| Seen::Unknown) {
+            continue;
+        }
+        each_batch(&piece.table, &piece.needed(needed), &of_piece, &mut |batch: Table| {
+            more = f(piece.fit(&batch, &table.schema, needed));
+            more
+        });
+        if !more {
             return;
         }
     }
@@ -328,21 +364,26 @@ pub struct Start {
 }
 
 impl Engine {
-    /// Does as many steps of a plan as work batch by batch.
+    /// Does as many steps of a plan as work batch by batch, after the first `from`.
     pub fn start_large(
         &self,
         number: usize,
         plan: &Plan,
+        from: usize,
         table: &Table,
         captures: *const i64,
     ) -> Start {
         let needs = |i| plan.needs.as_ref().is_none_or(|n| n.contains(&i));
         let needed: Vec<bool> = (0..table.schema.len()).map(needs).collect();
+        let all = &plan.steps[from..];
         // These work on any rows, so they can be done for each batch.
-        let first = plan.steps.iter().take_while(|s| {
+        let first = all.iter().take_while(|s| {
             matches!(s, PlanStep::Kernel(_) | PlanStep::Join { .. } | PlanStep::Expect { .. })
         });
-        let mut compiled = self.kernels.iter().flat_map(|k| &k[number]);
+        let mut compiled =
+            self.kernels.iter().flat_map(|k| &k[number]).skip(
+                plan.steps[..from].iter().filter(|s| matches!(s, PlanStep::Kernel(_))).count(),
+            );
         let mut works: Vec<Work> = first
             .map(|step| match step {
                 PlanStep::Kernel(k) => {
@@ -358,18 +399,18 @@ impl Engine {
             })
             .collect();
         let mut steps = works.len();
-        let schema = match plan.steps[..steps].last() {
+        let schema = match all[..steps].last() {
             Some(PlanStep::Kernel(k)) => &k.schema,
             Some(PlanStep::Join { schema, .. } | PlanStep::Expect { schema, .. }) => schema,
             _ => &table.schema,
         };
         let schema = schema.clone();
         // What has to be true of all rows needs a look at all of them.
-        let look_at_all = plan.steps[..steps]
+        let look_at_all = all[..steps]
             .iter()
             .any(|s| matches!(s, PlanStep::Expect { .. } | PlanStep::Join { one: Some(_), .. }));
         // What the filters at the start need, a file may say that it does not have.
-        let rules = match plan.steps.first() {
+        let rules = match all.first() {
             Some(PlanStep::Kernel(k)) => skip::rules(k, &|i| unsafe { *captures.add(i) }),
             _ => Vec::new(),
         };
@@ -414,9 +455,9 @@ impl Engine {
 
         let mut value = None;
         let mut extra = Vec::new();
-        let rest = &plan.steps[steps..];
+        let rest = &all[steps..];
         let only_output = rest.iter().all(|s| matches!(s, PlanStep::Show | PlanStep::Save(_)));
-        let table = match rest.first() {
+        let out = match rest.first() {
             Some(PlanStep::Group { keys, aggs, schema }) => {
                 let mut groups = Groups::new(*keys, aggs);
                 each(&mut |batch| groups.add(&batch));
@@ -445,6 +486,37 @@ impl Engine {
                 extra.push(format!("take: kept {} rows{end}", all.rows));
                 all.table(schema)
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(PlanStep::Sort(by)) => {
+                let limit = match rest.get(1) {
+                    Some(PlanStep::Take { capture }) => {
+                        unsafe { *captures.add(*capture) }.max(0) as usize
+                    }
+                    _ => usize::MAX,
+                };
+                let mut sorter = disk::Sorter::new(schema, by, limit);
+                each(&mut |batch| {
+                    sorter.add(&batch);
+                    true
+                });
+                let shortened = sorter.shortened;
+                match sorter.finish() {
+                    disk::Done::InMemory(t) => {
+                        if shortened {
+                            steps += 1;
+                            extra.push(format!(
+                                "sort: kept only the first {limit} rows while reading"
+                            ));
+                        }
+                        t
+                    }
+                    disk::Done::OnDisk(t, note) => {
+                        steps += 1;
+                        extra.push(note);
+                        t
+                    }
+                }
+            }
             _ if only_output && plan.unused => {
                 let mut top = Collected::default();
                 let limit = if page::is_on() { page::ROWS } else { SHOWN };
@@ -463,7 +535,7 @@ impl Engine {
                     true
                 });
                 files.into_iter().for_each(Output::finish);
-                steps = plan.steps.len();
+                steps = all.len();
                 let mut t = top.table(schema);
                 t.rows = rows;
                 for _ in rest.iter().filter(|s| matches!(s, PlanStep::Show)) {
@@ -480,9 +552,15 @@ impl Engine {
                 all.table(schema)
             }
         };
-        let mut notes = vec![match skipped.get() {
-            0 => format!("read {read} rows in batches"),
-            n => format!("read {read} rows in batches; the file says that no other {n} can fit"),
+        let mut notes = vec![match (table.large.as_deref(), skipped.get()) {
+            #[cfg(not(target_arch = "wasm32"))]
+            (Some(Large::Sorted(s)), _) => {
+                format!("read {read} rows in order from {} sorted parts", s.parts())
+            }
+            (_, 0) => format!("read {read} rows in batches"),
+            (_, n) => {
+                format!("read {read} rows in batches; the file says that no other {n} can fit")
+            }
         }];
         let mut checked = checked.into_iter();
         for work in &works {
@@ -498,7 +576,7 @@ impl Engine {
             }
         }
         notes.extend(extra);
-        Start { table, steps, value, notes }
+        Start { table: out, steps, value, notes }
     }
 }
 

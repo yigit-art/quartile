@@ -81,7 +81,7 @@ pub fn apply(table: Table, types: &[(usize, Ty)]) -> Result<Table, (usize, Probl
     let (rows, is_large) = (table.rows, table.large.is_some());
     let piece = Piece::whole(Arc::new(table));
     if is_large {
-        let large = Some(Arc::new(Large::of(vec![piece])));
+        let large = Some(Arc::new(Large::Pieces(vec![piece])));
         return Ok(Table { schema, columns: vec![], rows, large });
     }
     let needed = vec![true; schema.len()];

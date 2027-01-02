@@ -159,7 +159,7 @@ pub fn read(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
         .collect();
     let schema = Arc::new(schema);
     if in_batches {
-        let large = Some(Arc::new(Large::of(pieces)));
+        let large = Some(Arc::new(Large::Pieces(pieces)));
         return Ok(Table { schema, columns: vec![], rows, large });
     }
     let needed = vec![true; schema.len()];

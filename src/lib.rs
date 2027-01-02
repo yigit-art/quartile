@@ -21,6 +21,8 @@ mod date;
 mod diag;
 #[cfg(not(target_arch = "wasm32"))]
 mod diff;
+#[cfg(not(target_arch = "wasm32"))]
+mod disk;
 mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 mod excel;
@@ -44,6 +46,8 @@ mod ir;
 mod large;
 mod lexer;
 mod many;
+#[cfg(not(target_arch = "wasm32"))]
+mod memory;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod page;
 pub mod parallel;
