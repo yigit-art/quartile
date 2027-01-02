@@ -222,6 +222,7 @@ fn run(
     let explain = |e: Error| explain(e, src, &all, &funcs);
     let program: Program = parser::parse(&all).map_err(explain)?;
     let whole = import::join(program, "cell", &all, dir)?;
+    whole.starts();
     let module = check::cell(&whole.program, &whole.src, dir, &vars)
         .map_err(|e| if whole.is_own(&e) { explain(e) } else { whole.explain(&e) })?;
     let (kept, tests) = (module.kept.clone(), module.tests.len());

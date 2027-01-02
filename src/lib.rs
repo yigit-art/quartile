@@ -305,6 +305,7 @@ pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
     };
     let clock = host::Clock::start();
     let module = match import::read(file, src, dir).and_then(|mut w| {
+        w.starts();
         extend(&mut w.program, &options);
         check::check(
             &w.program,
