@@ -15,6 +15,8 @@ pub struct Whole {
     pub src: String,
     /// The first one is the script.
     files: Vec<File>,
+    /// The first line of each file but the script, and its name.
+    lines: Vec<(usize, String)>,
 }
 
 struct File {
@@ -29,7 +31,7 @@ struct File {
 /// The files inside a program that `quartile build` made, by `key`.
 pub static INSIDE: OnceLock<HashMap<PathBuf, String>> = OnceLock::new();
 
-/// The first line of each file but the script, and its name, for errors while the script runs.
+/// The `lines` of the script that runs, for errors.
 static LINES: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
 
 /// Reads a script and the files that it imports from. `name` is for errors, and `dir` is its folder.
@@ -43,8 +45,7 @@ pub fn read(name: &str, src: &str, dir: &Path) -> Result<Whole, String> {
 /// Adds the files that a program imports from.
 pub fn join(program: Program, name: &str, src: &str, dir: &Path) -> Result<Whole, String> {
     let script = File { key: PathBuf::new(), name: name.into(), start: 0 };
-    let mut whole = Whole { program, src: src.into(), files: vec![script] };
-    let mut lines = Vec::new();
+    let mut whole = Whole { program, src: src.into(), files: vec![script], lines: Vec::new() };
     let mut i = 0;
     while i < whole.program.imports.len() {
         let (path, span) = (whole.program.imports[i].file.clone(), whole.program.imports[i].span);
@@ -66,14 +67,13 @@ pub fn join(program: Program, name: &str, src: &str, dir: &Path) -> Result<Whole
                 whole.program.funcs.extend(added.funcs);
                 whole.program.imports.extend(added.imports);
                 whole.program.starts.push(start);
-                lines.push((line_of(&whole.src, start), name.clone()));
+                whole.lines.push((line_of(&whole.src, start), name.clone()));
                 whole.files.push(File { key, name, start });
                 whole.files.len() - 1
             }
         };
         i += 1;
     }
-    *LINES.lock().unwrap() = lines;
     Ok(whole)
 }
 
@@ -123,6 +123,12 @@ fn plain(path: &Path) -> PathBuf {
 }
 
 impl Whole {
+    /// To be called before it runs. Looking at a script, such as for suggestions while another one
+    /// runs, must not change what the errors of that one say.
+    pub fn starts(&self) {
+        LINES.lock().unwrap().clone_from(&self.lines);
+    }
+
     fn file_at(&self, place: usize) -> usize {
         self.files.partition_point(|f| f.start <= place) - 1
     }
