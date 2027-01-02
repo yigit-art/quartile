@@ -1,4 +1,4 @@
-error: `moving_mean` needs a column and a number of rows
+error[wrong-arguments]: `moving_mean` needs a column and a number of rows
  --> tests/errors/window_rows.qtl:2:19
   |
 2 | t |> window { x = moving_mean(price) } |> show

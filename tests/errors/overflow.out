@@ -1,2 +1,2 @@
-error: a whole number grew beyond 64 bits on line 2
+error[too-large]: a whole number grew beyond 64 bits on line 2
  = help: use floats for very large numbers

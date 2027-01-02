@@ -1,4 +1,4 @@
-error: this is not a date with a time
+error[syntax]: this is not a date with a time
  --> tests/errors/not_a_time.qtl:1:7
   |
 1 | print(@2026-12-31 25:00)

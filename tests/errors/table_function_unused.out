@@ -1,4 +1,4 @@
-error: the table that this gives is never used
+error[never-used]: the table that this gives is never used
  --> tests/errors/table_function_unused.qtl:3:6
   |
 3 | t |> first

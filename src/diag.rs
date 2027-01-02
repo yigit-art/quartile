@@ -47,7 +47,8 @@ impl Error {
         let width = src[start..end].chars().count().max(1);
         let pad = " ".repeat(line_no.to_string().len());
         let mut out = format!(
-            "error: {}\n{pad}--> {file}:{line_no}:{}\n{pad} |\n{line_no} | {line}\n{pad} | {}{}\n",
+            "{}{}\n{pad}--> {file}:{line_no}:{}\n{pad} |\n{line_no} | {line}\n{pad} | {}{}\n",
+            crate::errors::head(&self.message),
             self.message,
             col + 1,
             " ".repeat(col),

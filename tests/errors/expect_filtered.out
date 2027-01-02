@@ -1,2 +1,2 @@
-error: the data is not as `expect` on line 1 says
+error[broken-rule]: the data is not as `expect` on line 1 says
   `m is not missing` is false for 1 of 4 rows: m = missing

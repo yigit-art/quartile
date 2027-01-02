@@ -1,2 +1,2 @@
-error: the data is not as `expect` on line 2 says
+error[broken-rule]: the data is not as `expect` on line 2 says
   `city in towns` is false for 1 of 5 rows: city = Bern (1 row)

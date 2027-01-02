@@ -1,4 +1,4 @@
-error: cannot load "../data/utf16.csv": its first bytes say that it is UTF-16LE, not windows-1254
+error[file]: cannot load "../data/utf16.csv": its first bytes say that it is UTF-16LE, not windows-1254
  --> tests/errors/encoding_mark.qtl:1:1
   |
 1 | load "../data/utf16.csv" encoding "windows-1254" |> show

@@ -1,4 +1,4 @@
-error: cannot load "../data/peple.csv": there is no file at tests/errors/../data/peple.csv, but there is people.csv
+error[file]: cannot load "../data/peple.csv": there is no file at tests/errors/../data/peple.csv, but there is people.csv
  --> tests/errors/habit_file.qtl:1:1
   |
 1 | load "../data/peple.csv" |> show

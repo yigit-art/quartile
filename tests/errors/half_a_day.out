@@ -1,4 +1,4 @@
-error: only whole days can be added to a date
+error[wrong-type]: only whole days can be added to a date
  --> tests/errors/half_a_day.qtl:1:27
   |
 1 | print(@2026-12-31 14:30 + 0.5)

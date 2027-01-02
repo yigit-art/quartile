@@ -1,4 +1,4 @@
-error: `seconds` is a float, so it does not say which group a row is in
+error[uneven-groups]: `seconds` is a float, so it does not say which group a row is in
  --> tests/errors/stat_float_group.qtl:1:49
   |
 1 | load "../data/visitors.csv" |> compare pages by seconds |> show

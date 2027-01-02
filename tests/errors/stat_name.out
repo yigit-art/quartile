@@ -1,4 +1,4 @@
-error: the result has a column `mean` of its own
+error[name-taken]: the result has a column `mean` of its own
  --> tests/errors/stat_name.qtl:1:57
   |
 1 | load "../data/visitors.csv" |> rename mean = variant |> compare pages by mean |> show

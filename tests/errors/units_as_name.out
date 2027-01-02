@@ -1,4 +1,4 @@
-error: there is no unit `average`
+error[unknown-name]: there is no unit `average`
  --> tests/errors/units_as_name.qtl:1:60
   |
 1 | load "../data/people.csv" |> group city { n = mean(age) as average } |> show

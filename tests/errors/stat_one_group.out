@@ -1,1 +1,1 @@
-error: `compare` on line 1 needs at least 2 groups, but `variant` has 1
+error[too-few-rows]: `compare` on line 1 needs at least 2 groups, but `variant` has 1

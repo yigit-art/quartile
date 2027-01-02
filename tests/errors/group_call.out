@@ -1,4 +1,4 @@
-error: only names of columns can be here
+error[syntax]: only names of columns can be here
  --> tests/errors/group_call.qtl:1:36
   |
 1 | load "../data/people.csv" |> group upper(city) { n = count() } |> show

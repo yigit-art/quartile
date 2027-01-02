@@ -1,4 +1,4 @@
-error: cannot load "../data/turkish.csv": the file is not UTF-8 text (first bad character on line 2); after the name, `encoding "windows-1252"` reads `Ýzmir,"1.234,5",31/1`, and `encoding "windows-1254"` reads `İzmir,"1.234,5",31/1`
+error[file]: cannot load "../data/turkish.csv": the file is not UTF-8 text (first bad character on line 2); after the name, `encoding "windows-1252"` reads `Ýzmir,"1.234,5",31/1`, and `encoding "windows-1254"` reads `İzmir,"1.234,5",31/1`
  --> tests/errors/encoding.qtl:1:1
   |
 1 | load "../data/turkish.csv" |> show

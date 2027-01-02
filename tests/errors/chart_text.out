@@ -1,4 +1,4 @@
-error: `histogram` needs a number, but `city` is str
+error[wrong-type]: `histogram` needs a number, but `city` is str
  --> tests/errors/chart_text.qtl:1:40
   |
 1 | load "../data/people.csv" |> histogram city

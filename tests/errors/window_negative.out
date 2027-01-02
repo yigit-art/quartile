@@ -1,1 +1,1 @@
-error: `previous` on line 3 needs a number of rows from 1 up, but got -1
+error[wrong-arguments]: `previous` on line 3 needs a number of rows from 1 up, but got -1

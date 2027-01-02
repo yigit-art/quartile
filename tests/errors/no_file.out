@@ -1,4 +1,4 @@
-error: cannot load "nope.csv": there is no file at tests/errors/nope.csv
+error[file]: cannot load "nope.csv": there is no file at tests/errors/nope.csv
  --> tests/errors/no_file.qtl:1:9
   |
 1 | let t = load "nope.csv"

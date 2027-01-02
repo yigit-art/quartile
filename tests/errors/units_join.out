@@ -1,4 +1,4 @@
-error: `price` is int in TRY on the left and int in USD in `r`
+error[wrong-unit]: `price` is int in TRY on the left and int in USD in `r`
  --> tests/errors/units_join.qtl:3:16
   |
 3 | t |> join r on price |> show

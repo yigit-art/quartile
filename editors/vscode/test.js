@@ -27,6 +27,8 @@ assert(count > 20);
 const other = "error: no\n --> /a/lib.qtl:3:2\n  |\n3 | x\n  | ^\n";
 assert.equal(parseError(other, "/a/main.qtl").message, "no\n(in /a/lib.qtl, line 3)");
 assert.equal(parseError(other, "/a/lib.qtl").line, 2);
+const named = parseError("error[zero-division]: division by zero on line 7\n", "/a/main.qtl");
+assert.deepEqual([named.kind, named.message, named.line], ["zero-division", "division by zero on line 7", 6]);
 assert.equal(parseError("main.qtl is fine\n"), null);
 
 // Suggestions replace the word that is being written.

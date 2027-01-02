@@ -1,4 +1,4 @@
-error: `tip` may be missing here
+error[missing-value]: `tip` may be missing here
  --> tests/errors/pivot_missing.qtl:2:20
   |
 2 | t |> pivot city by tip { count() } |> show

@@ -1,4 +1,4 @@
-error: `sqrt` does not take these arguments
+error[wrong-arguments]: `sqrt` does not take these arguments
  --> tests/errors/arguments.qtl:1:7
   |
 1 | print(sqrt("4"))

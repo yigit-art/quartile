@@ -1,1 +1,1 @@
-error: `regress` on line 1 got 2 rows, but needs at least 3 to explain `seconds`
+error[too-few-rows]: `regress` on line 1 got 2 rows, but needs at least 3 to explain `seconds`

@@ -1,4 +1,4 @@
-error: `amount` should be float, but on line 4 it is "n/a"
+error[wrong-data]: `amount` should be float, but on line 4 it is "n/a"
  --> tests/errors/typed_cell.qtl:1:33
   |
 1 | load "../data/one_bad.csv" with amount: float |> show

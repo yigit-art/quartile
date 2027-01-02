@@ -1,4 +1,4 @@
-error: this has no unit, but the other side is in TRY
+error[wrong-unit]: this has no unit, but the other side is in TRY
  --> tests/errors/units_none.qtl:2:27
   |
 2 | t |> derive all = price + tip |> show

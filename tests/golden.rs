@@ -338,7 +338,7 @@ fn other_formats_keep_everything() {
         }
         std::fs::write(dir.join(format!("bad.{ending}")), "name,age\nAda,36\n").unwrap();
         let (output, fine) = run(&dir, &format!("load \"bad.{ending}\" |> show"), &[], &[]);
-        assert!(!fine && output.contains("error: cannot load"), "{output}");
+        assert!(!fine && output.contains("error[file]: cannot load"), "{output}");
     }
     let save = "table { a = [1] } |> save \"sheets.xlsx\"";
     assert_eq!(run(&dir, save, &[], &[]), (String::new(), true));
@@ -1481,4 +1481,39 @@ fn the_reference_has_everything() {
     }
     assert!(count > 100, "{count}");
     assert!(page.contains("quartile lint FILE...") && page.contains("<code>km</code>"));
+}
+
+#[test]
+fn errors_have_names() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let kind = |text: &str| Some(text.strip_prefix("error[")?.split(']').next()?.to_string());
+    let mut nameless = Vec::new();
+    for entry in std::fs::read_dir(root.join("tests/errors")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "out") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            if !text.lines().any(|l| kind(l).is_some()) {
+                nameless.push(format!("{}: {text}", path.display()));
+            }
+        }
+    }
+    assert!(nameless.is_empty(), "add words of these to `src/errors.rs`:\n{}", nameless.join("\n"));
+
+    // The scripts of the page do what it says: the first one fails in this way, the second works.
+    let (dir, quartile) = workshop("errors");
+    let page = std::fs::read_to_string(root.join("docs/errors.md")).unwrap().replace("\r\n", "\n");
+    for part in page.split("\n## ").skip(1) {
+        let name = part.lines().next().unwrap();
+        assert_eq!(quartile(&["why", name]), (format!("{}\n", part.trim_end()), true));
+        let scripts: Vec<&str> = part.split("```\n").skip(1).step_by(2).collect();
+        assert_eq!(scripts.len(), if name == "memory" { 0 } else { 2 }, "{name}");
+        for (i, script) in scripts.iter().enumerate() {
+            std::fs::write(dir.join("one.qtl"), script).unwrap();
+            let (said, fine) = quartile(&["run", "one.qtl"]);
+            assert_eq!(fine, i == 1, "{name}: {said}");
+            assert!(i == 1 || kind(&said).as_deref() == Some(name), "{name}: {said}");
+        }
+    }
+    let (said, fine) = quartile(&["why", "nothing"]);
+    assert!(!fine && said.contains("missing-value"), "{said}");
 }

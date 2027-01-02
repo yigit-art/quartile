@@ -65,7 +65,7 @@ same("a file that the page cannot read", refused.includes("this page cannot read
 
 const shown = [];
 for (const { name, script, files } of examples) shown.push([name, (await run({ script, files: Object.entries(files) })).output]);
-same("the examples that stop with an error", shown.filter(([, o]) => o.includes("error:")).map(([n]) => n).join(), "Catch a missing value,Loops and functions");
+same("the examples that stop with an error", shown.filter(([, o]) => /^error/m.test(o)).map(([n]) => n).join(), "Catch a missing value,Loops and functions");
 
 for (const { title, script, answer, files } of lessons) {
   const [first, last] = [await run({ script, files: Object.entries(files) }), await run({ script: answer, files: Object.entries(files) })];
@@ -76,7 +76,7 @@ for (const { title, script, answer, files } of lessons) {
 const deep = "fn f(x: int) -> int { if x == 0 { 0 } else { 1 + f(x - 1) } }\n";
 same("deep calls", (await run({ script: `${deep}print(f(990))` })).output, "990\n");
 const { output } = await run({ script: `${deep}print(f(100000))` });
-same("too deep calls", output.startsWith("error: "), true);
+same("too deep calls", output.startsWith("error"), true);
 const save = await run({ script: 'table { a = [1] } |> save "x.csv"' });
 same("saved files", JSON.stringify(save.saved), '[["x.csv","a\\n1\\n"]]');
 

@@ -1,4 +1,4 @@
-error: only a number can have a unit, but `city` is str
+error[wrong-unit]: only a number can have a unit, but `city` is str
  --> tests/errors/units_text.qtl:2:12
   |
 2 | t |> units city: km |> show

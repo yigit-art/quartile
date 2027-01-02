@@ -1,2 +1,2 @@
-error: division by zero on line 2
+error[zero-division]: division by zero on line 2
  = help: check first, such as `if b == 0 { missing } else { a / b }`

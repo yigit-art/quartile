@@ -1,4 +1,4 @@
-error: "dd/mm/yyyy" does not say how a date is written
+error[unclear-form]: "dd/mm/yyyy" does not say how a date is written
  --> tests/errors/form_words.qtl:1:39
   |
 1 | load "../data/marks.csv" with b: date "dd/mm/yyyy" |> show

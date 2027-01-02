@@ -1,4 +1,4 @@
-error: all results of a function must have the same columns
+error[wrong-type]: all results of a function must have the same columns
  --> tests/errors/table_function_results.qtl:3:5
   |
 3 |     t

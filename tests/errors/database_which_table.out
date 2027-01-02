@@ -1,4 +1,4 @@
-error: cannot load "../data/shop.sqlite": say which table, as in `table "City names"`; the tables are City names, orders, paid, stock
+error[file]: cannot load "../data/shop.sqlite": say which table, as in `table "City names"`; the tables are City names, orders, paid, stock
  --> tests/errors/database_which_table.qtl:1:1
   |
 1 | load "../data/shop.sqlite" |> show

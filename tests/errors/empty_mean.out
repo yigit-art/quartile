@@ -1,1 +1,1 @@
-error: `mean` on line 1 got no rows, so it has no result
+error[too-few-rows]: `mean` on line 1 got no rows, so it has no result

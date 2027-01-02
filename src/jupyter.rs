@@ -391,7 +391,8 @@ fn shown(kind: &str, rich: String, text: String) -> (&'static str, Value) {
 /// An error as notebooks want it, with its first word in red.
 fn error(text: &str) -> Value {
     let text = text.trim_end();
-    let first = text.lines().next().unwrap_or("").trim_start_matches("error: ");
+    let first = text.lines().next().unwrap_or("");
+    let first = first.split_once(": ").map_or(first, |(_, rest)| rest);
     let colored = text.replacen("error", "\x1b[1;31merror\x1b[0m", 1);
     let lines: Vec<&str> = colored.lines().collect();
     json!({ "ename": "error", "evalue": first, "traceback": lines })

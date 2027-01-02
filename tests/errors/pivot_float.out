@@ -1,4 +1,4 @@
-error: `price` is a float, so equal-looking values may not group together
+error[uneven-groups]: `price` is a float, so equal-looking values may not group together
  --> tests/errors/pivot_float.qtl:2:20
   |
 2 | t |> pivot city by price { count() } |> show

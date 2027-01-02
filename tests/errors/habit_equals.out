@@ -1,4 +1,4 @@
-error: expected the end of the line, found `=`
+error[syntax]: expected the end of the line, found `=`
  --> tests/errors/habit_equals.qtl:1:41
   |
 1 | load "../data/people.csv" |> where city = "Lima" |> show

@@ -1,4 +1,4 @@
-error: the share is not between 0 and 1
+error[wrong-arguments]: the share is not between 0 and 1
  --> tests/errors/quantile_share.qtl:1:68
   |
 1 | load "../data/people.csv" |> summarize { high = quantile(age ?? 0, 90) } |> show

@@ -1,4 +1,4 @@
-error: expected `from`, found `as`
+error[syntax]: expected `from`, found `as`
  --> tests/errors/import_as.qtl:1:15
   |
 1 | import pandas as pd

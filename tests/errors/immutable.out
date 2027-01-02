@@ -1,4 +1,4 @@
-error: `x` cannot be changed
+error[not-changeable]: `x` cannot be changed
  --> tests/errors/immutable.qtl:2:1
   |
 2 | x = 2

@@ -1,4 +1,4 @@
-error: the number of rows must be 1 or more
+error[wrong-arguments]: the number of rows must be 1 or more
  --> tests/errors/window_zero.qtl:2:38
   |
 2 | t |> window { x = moving_mean(price, 0) } |> show

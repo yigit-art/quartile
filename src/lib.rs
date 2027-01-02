@@ -28,6 +28,7 @@ mod diff;
 mod disk;
 mod encoding;
 mod engine;
+mod errors;
 #[cfg(not(target_arch = "wasm32"))]
 mod excel;
 mod expect;
@@ -188,7 +189,7 @@ pub fn inspect(file: &Path, name: Option<&str>) -> bool {
             host::print(&inspect::report(&file.display().to_string(), &table))
         }
         Err(e) => {
-            host::note(&format!("error: {e}\n"));
+            host::note(&format!("{}{e}\n", errors::head(&e)));
             return false;
         }
     }
@@ -256,7 +257,7 @@ pub fn fix(
             Ok(Fixed { script: made.text, on: made.on, ask: made.ask })
         }
         Err(e) => {
-            host::note(&format!("error: {e}\n"));
+            host::note(&format!("{}{e}\n", errors::head(&e)));
             Err(Failed)
         }
     }
@@ -289,7 +290,7 @@ pub fn diff(
             Ok(report.same)
         }
         Err(e) => {
-            host::note(&format!("error: {e}\n"));
+            host::note(&format!("{}{e}\n", errors::head(&e)));
             Err(Failed)
         }
     }
@@ -360,10 +361,21 @@ pub fn explain(file: &str, src: &str, dir: &Path, options: Options, column: Opti
 pub fn lint(file: &str, src: &str) -> Result<Vec<String>, String> {
     let found = lint::lint(src).map_err(|e| e.render(file, src))?;
     let text = |w: lint::Warning| {
-        let text = w.what.render(file, src).replacen("error:", "warning:", 1);
-        text.replacen('\n', &format!(" [{}]\n", w.rule), 1)
+        let text = w.what.render(file, src);
+        format!("warning[{}]{}", w.rule, &text[text.find(": ").unwrap_or(0)..])
     };
     Ok(found.into_iter().map(text).collect())
+}
+
+/// What a kind of error means, such as `missing-value`, or the kinds that there are.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn why(kind: &str) -> Result<String, Vec<&'static str>> {
+    errors::why(kind)
+}
+
+/// Starts a message with another word than `error`.
+fn without_kind(text: &str, word: &str) -> String {
+    format!("{word}{}", &text[text.find(": ").unwrap_or(0)..])
 }
 
 /// The steps of pipelines: name, form and what it does.
@@ -418,7 +430,7 @@ fn check_and_run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
         .map_err(|e| w.explain(&e))?;
         if options.mode == Mode::Check {
             let found = module.joins.iter().filter_map(|j| expect::note_on(j, &module.tables));
-            notes.extend(found.map(|e| w.explain(&e).replacen("error:", "note:", 1)));
+            notes.extend(found.map(|e| without_kind(&w.explain(&e), "note")));
         }
         Ok(module)
     }) {

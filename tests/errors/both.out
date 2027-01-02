@@ -1,4 +1,4 @@
-error: `city` is both a column and a variable
+error[name-taken]: `city` is both a column and a variable
  --> tests/errors/both.qtl:2:36
   |
 2 | load "../data/people.csv" |> where city == city |> show

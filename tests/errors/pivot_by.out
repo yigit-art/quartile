@@ -1,4 +1,4 @@
-error: expected `by`, found `{`
+error[syntax]: expected `by`, found `{`
  --> tests/errors/pivot_by.qtl:2:17
   |
 2 | t |> pivot city { sum(price) } |> show

@@ -1,4 +1,4 @@
-error: `again` works with tables, so it cannot call itself
+error[recursion]: `again` works with tables, so it cannot call itself
  --> tests/errors/table_function_itself.qtl:1:31
   |
 1 | fn again(t: table) -> table { again(t |> take 1) }

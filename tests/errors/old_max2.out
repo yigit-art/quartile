@@ -1,4 +1,4 @@
-error: there is no function `max2`
+error[unknown-name]: there is no function `max2`
  --> tests/errors/old_max2.qtl:1:7
   |
 1 | print(max2(1, 2))

@@ -1,4 +1,4 @@
-error: charts are saved as SVG images
+error[file]: charts are saved as SVG images
  --> tests/errors/chart_png.qtl:1:32
   |
 1 | load "../data/visitors.csv" |> histogram pages to "a.png"

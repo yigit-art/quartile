@@ -1,4 +1,4 @@
-error: `far` is in km already
+error[wrong-unit]: `far` is in km already
  --> tests/errors/units_twice.qtl:2:12
   |
 2 | t |> units far: mile |> show

@@ -1,5 +1,6 @@
 """Run Quartile, a compiled language for data, on pandas and Polars tables."""
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -96,7 +97,7 @@ def run(script=None, /, *, file=None, **tables):
         # Through Python's own output, so that notebooks show it.
         sys.stdout.write(done.stdout)
         if done.returncode:
-            raise Error(done.stderr.strip().removeprefix("error: ").replace(f"{folder}{os.sep}", ""))
+            raise Error(re.sub(r"^error(\[[a-z-]+\])?: ", "", done.stderr.strip()).replace(f"{folder}{os.sep}", ""))
         if not result.exists():
             return None
         out = pq.ParquetFile(result).read()

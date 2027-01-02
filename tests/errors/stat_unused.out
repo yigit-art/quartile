@@ -1,4 +1,4 @@
-error: expected `on`, found `by`
+error[syntax]: expected `on`, found `by`
  --> tests/errors/stat_unused.qtl:1:48
   |
 1 | load "../data/visitors.csv" |> regress seconds by pages |> show

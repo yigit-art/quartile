@@ -1,4 +1,4 @@
-error: `age` may be missing on the left
+error[missing-value]: `age` may be missing on the left
  --> tests/errors/join_missing.qtl:2:43
   |
 2 | load "../data/people.csv" |> join ages on age |> show

@@ -1,4 +1,4 @@
-error: there is no function `substr`
+error[unknown-name]: there is no function `substr`
  --> tests/errors/habit_substr.qtl:1:41
   |
 1 | load "../data/people.csv" |> derive a = substr(name, 1) |> show

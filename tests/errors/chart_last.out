@@ -1,4 +1,4 @@
-error: a chart gives no table, so it must come last
+error[wrong-place]: a chart gives no table, so it must come last
  --> tests/errors/chart_last.qtl:1:50
   |
 1 | load "../data/people.csv" |> histogram height |> show

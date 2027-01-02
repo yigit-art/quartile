@@ -1,4 +1,4 @@
-error: `day` is a date, so it has no hours
+error[wrong-type]: `day` is a date, so it has no hours
  --> tests/errors/complete_hour.qtl:1:68
   |
 1 | table { day = [@2026-01-01, @2026-01-15], n = [1, 2] } |> complete day every hour |> show

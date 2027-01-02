@@ -1,4 +1,4 @@
-error: `change` does not work on datetime
+error[wrong-type]: `change` does not work on datetime
  --> tests/errors/change_of_time.qtl:2:26
   |
 2 | t |> window { x = change(at) } |> show

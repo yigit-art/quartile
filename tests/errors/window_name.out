@@ -1,4 +1,4 @@
-error: there already is a column `price`
+error[name-taken]: there already is a column `price`
  --> tests/errors/window_name.qtl:2:15
   |
 2 | t |> window { price = running_sum(price) } |> show

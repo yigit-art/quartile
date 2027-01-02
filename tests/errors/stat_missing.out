@@ -1,4 +1,4 @@
-error: `age` may be missing here
+error[missing-value]: `age` may be missing here
  --> tests/errors/stat_missing.qtl:1:40
   |
 1 | load "../data/people.csv" |> correlate age, height |> show

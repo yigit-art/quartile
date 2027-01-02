@@ -1,4 +1,4 @@
-error: cannot load "not_there.csv": there is no file at tests/errors/not_there.csv
+error[file]: cannot load "not_there.csv": there is no file at tests/errors/not_there.csv
  --> tests/errors/load_own_save.qtl:2:1
   |
 2 | load "not_there.csv" |> show

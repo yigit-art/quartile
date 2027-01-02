@@ -1,4 +1,4 @@
-error: `age` may be missing here
+error[missing-value]: `age` may be missing here
  --> tests/errors/membership_missing.qtl:2:14
   |
 2 |     |> where age in [30, 40]

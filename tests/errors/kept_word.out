@@ -1,4 +1,4 @@
-error: `match` is kept for the language, so it cannot be used as a function name
+error[name-taken]: `match` is kept for the language, so it cannot be used as a function name
  --> tests/errors/kept_word.qtl:1:4
   |
 1 | fn match(x: int) -> int {

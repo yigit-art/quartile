@@ -1,4 +1,4 @@
-error: a date with a time and a text cannot be used together
+error[wrong-type]: a date with a time and a text cannot be used together
  --> tests/errors/time_and_text.qtl:1:7
   |
 1 | print(@2026-12-31 14:30 == "2026-12-31 14:30")

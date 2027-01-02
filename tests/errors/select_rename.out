@@ -1,4 +1,4 @@
-error: only names of columns can be here
+error[syntax]: only names of columns can be here
  --> tests/errors/select_rename.qtl:1:43
   |
 1 | load "../data/people.csv" |> select years = age |> show

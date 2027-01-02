@@ -1,4 +1,4 @@
-error: `age` may be missing here
+error[missing-value]: `age` may be missing here
  --> tests/errors/chart_missing.qtl:1:35
   |
 1 | load "../data/people.csv" |> bars age by name

@@ -1,4 +1,4 @@
-error: a rule about another table stands alone
+error[wrong-place]: a rule about another table stands alone
  --> tests/errors/expect_in_more.qtl:2:49
   |
 2 | load "../data/shop.csv" |> expect city in towns and id > 0 |> show

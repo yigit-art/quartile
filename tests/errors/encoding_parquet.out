@@ -1,4 +1,4 @@
-error: cannot load "../data/people.parquet": only CSV, TSV and JSON files have an encoding
+error[file]: cannot load "../data/people.parquet": only CSV, TSV and JSON files have an encoding
  --> tests/errors/encoding_parquet.qtl:1:1
   |
 1 | load "../data/people.parquet" encoding "windows-1254" |> show

@@ -1,4 +1,4 @@
-error: there is no aggregate `avg`
+error[unknown-name]: there is no aggregate `avg`
  --> tests/errors/habit_avg.qtl:1:46
   |
 1 | load "../data/people.csv" |> summarize { a = avg(height) } |> show

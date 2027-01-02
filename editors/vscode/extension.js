@@ -5,6 +5,7 @@ const { suggestions } = require("./complete.js");
 const { parseError } = require("./errors.js");
 
 const INSTALL = "https://github.com/yigit-art/quartile#try-it";
+const ERRORS = "https://github.com/yigit-art/quartile/blob/main/docs/errors.md";
 let problems;
 let warned = false;
 const checks = new Map();
@@ -44,6 +45,7 @@ function check(document) {
       : new vscode.Range(found.line, 0, found.line, text.length);
     const problem = new vscode.Diagnostic(range, found.message);
     problem.source = "quartile";
+    if (found.kind) problem.code = { value: found.kind, target: vscode.Uri.parse(`${ERRORS}#${found.kind}`) };
     problems.set(uri, [problem]);
   });
   checks.set(uri.fsPath, job);

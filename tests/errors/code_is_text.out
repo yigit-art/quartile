@@ -1,4 +1,4 @@
-error: this is int, but the other side is str
+error[wrong-type]: this is int, but the other side is str
  --> tests/errors/code_is_text.qtl:1:42
   |
 1 | load "../data/people.csv" |> where zip > 5 |> show

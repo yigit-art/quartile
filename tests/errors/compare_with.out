@@ -1,4 +1,4 @@
-error: expected `by` and a group, or `to` and a number or another column, found `with`
+error[syntax]: expected `by` and a group, or `to` and a number or another column, found `with`
  --> tests/errors/compare_with.qtl:1:58
   |
 1 | load "../data/people.csv" |> drop missing |> compare age with height |> show

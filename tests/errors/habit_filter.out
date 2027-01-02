@@ -1,4 +1,4 @@
-error: there is no step `filter`
+error[unknown-name]: there is no step `filter`
  --> tests/errors/habit_filter.qtl:1:30
   |
 1 | load "../data/people.csv" |> filter active |> show

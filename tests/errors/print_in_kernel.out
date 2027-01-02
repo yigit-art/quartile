@@ -1,4 +1,4 @@
-error: `wrap` prints, so it cannot be used inside a pipeline
+error[wrong-place]: `wrap` prints, so it cannot be used inside a pipeline
  --> tests/errors/print_in_kernel.qtl:6:41
   |
 6 | load "../data/people.csv" |> derive y = wrap(name) |> show

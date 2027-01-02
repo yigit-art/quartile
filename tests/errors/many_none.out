@@ -1,4 +1,4 @@
-error: cannot load "../data/clash/b-*.csv": there is no file that fits tests/errors/../data/clash/b-*.csv
+error[file]: cannot load "../data/clash/b-*.csv": there is no file that fits tests/errors/../data/clash/b-*.csv
  --> tests/errors/many_none.qtl:1:1
   |
 1 | load "../data/clash/b-*.csv" |> show

@@ -1,4 +1,4 @@
-error: there is no column or variable `price`
+error[unknown-name]: there is no column or variable `price`
  --> tests/errors/table_function_column.qtl:2:20
   |
 2 |     sales |> where price > 0

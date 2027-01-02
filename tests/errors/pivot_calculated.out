@@ -1,4 +1,4 @@
-error: the values of `next_day` are not known before the script runs
+error[not-known-yet]: the values of `next_day` are not known before the script runs
  --> tests/errors/pivot_calculated.qtl:2:49
   |
 2 | t |> derive next_day = day + 1 |> pivot city by next_day { sum(price) } |> show

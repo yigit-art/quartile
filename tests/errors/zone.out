@@ -1,4 +1,4 @@
-error: there is no time zone "Istanbul"
+error[unknown-name]: there is no time zone "Istanbul"
  --> tests/errors/zone.qtl:1:62
   |
 1 | table { at = [@2026-01-01 00:00] } |> derive x = to_zone(at, "Istanbul") |> show

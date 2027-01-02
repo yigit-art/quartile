@@ -225,7 +225,7 @@ load "orders.csv"
 ```
 
 ```
-error: the data is not as `expect` on line 2 says
+error[broken-rule]: the data is not as `expect` on line 2 says
   `price > 0` is false for 2 of 5 rows: row 2 (price = -3.0), row 3 (price = 0.0)
   `id is unique` is false: id = 3 (2 rows)
 ```
@@ -243,7 +243,7 @@ load "orders.csv" |> expect city in cities |> show
 ```
 
 ```
-error: the data is not as `expect` on line 2 says
+error[broken-rule]: the data is not as `expect` on line 2 says
   `city in cities` is false for 3 of 800 rows: city = Lma (2 rows), city = Osaka (1 row)
 ```
 
@@ -336,7 +336,7 @@ load "trips.csv"
 `derive x = price + distance` is now an error, before anything runs:
 
 ```
-error: this is in km, but the other side is in TRY
+error[wrong-unit]: this is in km, but the other side is in TRY
 ```
 
 - Adding, subtracting and comparing need the same unit on both sides. Multiplying and dividing make a new one.
@@ -761,12 +761,17 @@ is not in this form.
 Only spaces can change. Before it writes a file, Quartile compares all words and comments with those of the old one. A script with a
 mistake in its syntax is left as it is.
 
+## What an error means
+
+Each error starts with a name, as in `error[missing-value]`. `quartile why missing-value` explains it, with a script that causes it
+and one that works. [All of them](errors.md) are on one page, and VS Code links to it.
+
 ## Warnings
 
 `quartile lint report.qtl` warns of what is allowed, but probably not meant. It only looks at the script, so it needs no data.
 
 ```
-warning: this makes a second `total`, and the one outside this block stays as it is [hidden-variable]
+warning[hidden-variable]: this makes a second `total`, and the one outside this block stays as it is
  --> report.qtl:4:9
   |
 4 |     let total = total + i

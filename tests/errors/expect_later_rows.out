@@ -1,2 +1,2 @@
-error: the data is not as `expect` on line 1 says
+error[broken-rule]: the data is not as `expect` on line 1 says
   `id < 5` is false for 1 of 5 rows: row 5 (id = 5)

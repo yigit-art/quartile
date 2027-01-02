@@ -56,7 +56,11 @@ mod inner {
         static ONLY_ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _first = ONLY_ONE.lock();
         let _ = std::io::stdout().flush();
-        eprintln!("error: {}", harmless(message, std::io::stderr().is_terminal()));
+        eprintln!(
+            "{}{}",
+            crate::errors::head(message),
+            harmless(message, std::io::stderr().is_terminal())
+        );
         crate::expect::tell();
         crate::kept::finish();
         std::process::exit(1)
@@ -65,7 +69,7 @@ mod inner {
     /// The same in the middle of anything, such as while asking for memory.
     pub fn stop_at_once(message: &str) -> ! {
         let _no_more = crate::files::remove_unfinished();
-        eprintln!("error: {message}");
+        eprintln!("{}{message}", crate::errors::head(message));
         std::process::exit(1)
     }
 
@@ -130,7 +134,7 @@ mod inner {
 
     /// The page shows the output and starts over with a fresh instance.
     pub fn stop(message: &str) -> ! {
-        print(&format!("error: {message}\n"));
+        print(&format!("{}{message}\n", crate::errors::head(message)));
         core::arch::wasm32::unreachable()
     }
 

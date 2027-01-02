@@ -1,1 +1,1 @@
-error: `regress` on line 1 cannot use `half`, because it follows exactly from the other columns; leave one out
+error[too-few-rows]: `regress` on line 1 cannot use `half`, because it follows exactly from the other columns; leave one out

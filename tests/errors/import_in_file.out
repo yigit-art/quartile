@@ -1,4 +1,4 @@
-error: there is no column or variable `prices`
+error[unknown-name]: there is no column or variable `prices`
  --> tests/errors/lib/parts.qtl:6:23
   |
 6 |     return t |> where prices > 1

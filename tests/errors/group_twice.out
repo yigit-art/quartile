@@ -1,4 +1,4 @@
-error: `city` is listed twice
+error[name-taken]: `city` is listed twice
  --> tests/errors/group_twice.qtl:1:42
   |
 1 | load "../data/people.csv" |> group city, city { n = count() } |> show

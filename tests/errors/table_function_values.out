@@ -1,4 +1,4 @@
-error: `total` works on values, not on tables
+error[wrong-place]: `total` works on values, not on tables
  --> tests/errors/table_function_values.qtl:2:5
   |
 2 |     load "orders.csv" |> compute sum(price)

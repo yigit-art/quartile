@@ -1,4 +1,4 @@
-error: `height` may be missing here
+error[missing-value]: `height` may be missing here
  --> tests/errors/missing_mean.qtl:1:52
   |
 1 | load "../data/people.csv" |> group city { h = mean(height) } |> show

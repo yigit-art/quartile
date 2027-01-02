@@ -1,4 +1,4 @@
-error: TRY cannot become USD
+error[wrong-unit]: TRY cannot become USD
  --> tests/errors/units_money.qtl:2:19
   |
 2 | t |> derive usd = price as USD |> show

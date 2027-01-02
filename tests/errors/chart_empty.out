@@ -1,1 +1,1 @@
-error: `histogram` on line 1 has no rows to draw
+error[too-few-rows]: `histogram` on line 1 has no rows to draw

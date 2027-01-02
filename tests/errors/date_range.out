@@ -1,2 +1,2 @@
-error: a date left the years 1 to 9999 on line 2
+error[too-large]: a date left the years 1 to 9999 on line 2
  = help: check the number of days that is added

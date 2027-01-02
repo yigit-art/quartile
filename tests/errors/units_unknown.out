@@ -1,4 +1,4 @@
-error: there is no unit `years`
+error[unknown-name]: there is no unit `years`
  --> tests/errors/units_unknown.qtl:1:41
   |
 1 | load "../data/people.csv" |> units age: years |> show

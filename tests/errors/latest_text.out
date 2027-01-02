@@ -1,4 +1,4 @@
-error: `latest` needs a date, a datetime or a number, but `city` is str
+error[wrong-type]: `latest` needs a date, a datetime or a number, but `city` is str
  --> tests/errors/latest_text.qtl:2:44
   |
 2 | table { city = ["a"] } |> join r on latest city |> show

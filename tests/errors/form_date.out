@@ -1,4 +1,4 @@
-error: `b` should be date, but on line 2 it is "03/04/2026"
+error[wrong-data]: `b` should be date, but on line 2 it is "03/04/2026"
  --> tests/errors/form_date.qtl:1:31
   |
 1 | load "../data/marks.csv" with b: date |> show

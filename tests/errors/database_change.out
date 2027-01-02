@@ -1,4 +1,4 @@
-error: cannot load "../data/shop.sqlite": the query would change the database; `load` only reads
+error[file]: cannot load "../data/shop.sqlite": the query would change the database; `load` only reads
  --> tests/errors/database_change.qtl:1:1
   |
 1 | load "../data/shop.sqlite" query "delete from orders" |> show

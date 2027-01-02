@@ -1,4 +1,4 @@
-error: expected a comma between the names
+error[syntax]: expected a comma between the names
  --> tests/errors/habit_commas.qtl:1:42
   |
 1 | load "../data/people.csv" |> select name city |> show

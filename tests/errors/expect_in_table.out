@@ -1,4 +1,4 @@
-error: there is no table `town`
+error[unknown-name]: there is no table `town`
  --> tests/errors/expect_in_table.qtl:1:43
   |
 1 | load "../data/shop.csv" |> expect city in town |> show

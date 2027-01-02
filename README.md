@@ -20,7 +20,7 @@ load "people.csv"
 ```
 
 ```
-error: `age` may be missing here
+error[missing-value]: `age` may be missing here
  --> people.qtl:2:14
   |
 2 |     |> where age > 30

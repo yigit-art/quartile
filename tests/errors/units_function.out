@@ -1,4 +1,4 @@
-error: `ln` takes a plain number, but this is in TRY
+error[wrong-unit]: `ln` takes a plain number, but this is in TRY
  --> tests/errors/units_function.qtl:2:20
   |
 2 | t |> derive x = ln(price) |> show

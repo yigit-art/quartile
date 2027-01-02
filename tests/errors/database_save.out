@@ -1,4 +1,4 @@
-error: databases can be read, but not written
+error[file]: databases can be read, but not written
  --> tests/errors/database_save.qtl:1:22
   |
 1 | table { a = [1] } |> save "a.sqlite"

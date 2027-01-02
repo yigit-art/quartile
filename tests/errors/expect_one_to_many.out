@@ -1,2 +1,2 @@
-error: the data is not as `left_join first on city expect one to many` on line 3 says
+error[broken-rule]: the data is not as `left_join first on city expect one to many` on line 3 says
   the same match as an earlier row for 1 of 5 rows, such as city = Lima

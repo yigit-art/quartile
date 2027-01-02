@@ -26,7 +26,7 @@ export function colorScript(text) {
 /** @param {string} text @returns {(string | HTMLElement)[]} */
 export function colorErrors(text) {
   return text.split(/(?<=\n)/).map((line) => {
-    const kind = /^error:/.test(line) ? "e" : /^\s*= (help|note):/.test(line) ? "h" : "";
+    const kind = /^error(\[[a-z-]+\])?:/.test(line) ? "e" : /^\s*= (help|note):/.test(line) ? "h" : "";
     return kind ? span(kind, line) : line;
   });
 }

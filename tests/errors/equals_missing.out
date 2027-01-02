@@ -1,4 +1,4 @@
-error: nothing equals `missing`
+error[missing-value]: nothing equals `missing`
  --> tests/errors/equals_missing.qtl:1:43
   |
 1 | load "../data/people.csv" |> where age == missing |> show

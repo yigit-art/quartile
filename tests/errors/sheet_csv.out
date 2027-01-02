@@ -1,4 +1,4 @@
-error: cannot load "../data/people.csv": only Excel files have sheets
+error[file]: cannot load "../data/people.csv": only Excel files have sheets
  --> tests/errors/sheet_csv.qtl:1:1
   |
 1 | load "../data/people.csv" sheet "First" |> show

@@ -1,4 +1,4 @@
-error: `id` is listed twice
+error[name-taken]: `id` is listed twice
  --> tests/errors/typed_twice.qtl:1:39
   |
 1 | load "../data/shop.csv" with id: int, id: float |> show

@@ -36,6 +36,7 @@ Quartile, a compiled language for data
   quartile lint FILE...         warn of what is allowed, but probably not meant; needs no data
   quartile diff OLD NEW [NAME]  show which rows, columns and values changed between two files;
                                 ends with 1 if something did, and with 2 if it cannot tell
+  quartile why NAME             explain an error by its name, such as `missing-value`
   quartile functions            list the steps, functions, aggregates and window functions; with
                                 `--out reference.html`, as a web page
   quartile units                list the units of numbers, such as km and USD
@@ -267,6 +268,19 @@ fn start() -> ExitCode {
         }
         ["fmt", ref files @ ..] if !files.is_empty() => format(files, only_check),
         ["lint", ref files @ ..] if !files.is_empty() => lint(files),
+        ["why", kind] => match quartile::why(kind) {
+            Ok(text) => {
+                say!("{}", text.trim_end());
+                ExitCode::SUCCESS
+            }
+            Err(all) => {
+                eprintln!(
+                    "error: there is no kind of error called {kind}; there are {}",
+                    all.join(", ")
+                );
+                ExitCode::from(2)
+            }
+        },
         ["functions"] if out.is_some() => {
             let page = reference::page(HELP);
             write("", "html", out, &page)

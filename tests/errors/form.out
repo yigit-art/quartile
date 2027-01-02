@@ -1,4 +1,4 @@
-error: `a` should be float, but on line 2 it is "1,234"
+error[wrong-data]: `a` should be float, but on line 2 it is "1,234"
  --> tests/errors/form.qtl:1:31
   |
 1 | load "../data/marks.csv" with a: float |> show

@@ -1,2 +1,2 @@
-error: the data is not as `left_join towns on city expect one` on line 2 says
+error[broken-rule]: the data is not as `left_join towns on city expect one` on line 2 says
   several matches for 2 of 5 rows, such as city = Lima

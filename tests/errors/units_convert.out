@@ -1,4 +1,4 @@
-error: this is in mile, but the other side is in km
+error[wrong-unit]: this is in mile, but the other side is in km
  --> tests/errors/units_convert.qtl:2:18
   |
 2 | t |> where far < (1 as mile) |> show

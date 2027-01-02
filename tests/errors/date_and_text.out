@@ -1,4 +1,4 @@
-error: a date and a text cannot be used together
+error[wrong-type]: a date and a text cannot be used together
  --> tests/errors/date_and_text.qtl:1:36
   |
 1 | load "../data/visits.csv" |> where arrived > "2026-02-01" |> show

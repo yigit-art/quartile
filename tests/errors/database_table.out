@@ -1,4 +1,4 @@
-error: cannot load "../data/shop.sqlite": there is no table "order"; did you mean "orders"?
+error[file]: cannot load "../data/shop.sqlite": there is no table "order"; did you mean "orders"?
  --> tests/errors/database_table.qtl:1:1
   |
 1 | load "../data/shop.sqlite" table "order" |> show

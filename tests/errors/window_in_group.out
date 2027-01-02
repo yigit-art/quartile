@@ -1,4 +1,4 @@
-error: `running_sum` gives a value for every row, not one for many
+error[wrong-place]: `running_sum` gives a value for every row, not one for many
  --> tests/errors/window_in_group.qtl:2:23
   |
 2 | t |> group city { x = running_sum(price) } |> show

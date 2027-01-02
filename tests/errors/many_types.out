@@ -1,4 +1,4 @@
-error: cannot load "../data/clash/a-*.csv": `code` is int in a-1.csv, but str in a-2.csv; `with code: str` after the name reads all as text
+error[file]: cannot load "../data/clash/a-*.csv": `code` is int in a-1.csv, but str in a-2.csv; `with code: str` after the name reads all as text
  --> tests/errors/many_types.qtl:1:1
   |
 1 | load "../data/clash/a-*.csv" |> show

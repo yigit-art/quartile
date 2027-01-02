@@ -91,7 +91,7 @@ pub fn fail(message: &str) -> ! {
     // Once the event is sent, the next cell can start, and that one must not lose its channel.
     let own = TO.lock().unwrap().take_if(|(id, _)| *id == OF.get());
     if let Some((_, to)) = own {
-        let _ = to.send(Event::Failed(format!("error: {message}")));
+        let _ = to.send(Event::Failed(format!("{}{message}", crate::errors::head(message))));
     }
     loop {
         std::thread::park();

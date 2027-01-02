@@ -1,4 +1,4 @@
-error: there is no column or variable `agee`
+error[unknown-name]: there is no column or variable `agee`
  --> tests/errors/typo.qtl:1:36
   |
 1 | load "../data/people.csv" |> where agee > 3 |> show
