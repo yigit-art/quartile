@@ -85,6 +85,9 @@ struct Checker<'a> {
     /// What files have to be.
     expected: Option<&'a [Described]>,
     loads: Vec<Load>,
+    /// The variables that are a table just as it is in a file.
+    as_loaded: HashMap<usize, usize>,
+    joins: Vec<JoinLook>,
     /// The values of columns that `pivot` looked up, by table and column.
     values: HashMap<(usize, usize), Vec<i64>>,
     /// Set for a cell of a notebook.
@@ -263,6 +266,8 @@ impl<'a> Checker<'a> {
             described: None,
             expected: None,
             loads: Vec::new(),
+            as_loaded: HashMap::new(),
+            joins: Vec::new(),
             values: HashMap::new(),
             given: None,
             kept: Vec::new(),
@@ -296,8 +301,8 @@ impl<'a> Checker<'a> {
         let (funcs, plans) = (std::mem::take(&mut c.done), std::mem::take(&mut c.plans));
         let (tables, loads) = (std::mem::take(&mut c.tables), std::mem::take(&mut c.loads));
         let values = std::mem::take(&mut c.values);
-        let kept = std::mem::take(&mut c.kept);
-        Ok(Module { funcs, main, tests, plans, tables, loads, values, kept })
+        let (kept, joins) = (std::mem::take(&mut c.kept), std::mem::take(&mut c.joins));
+        Ok(Module { funcs, main, tests, plans, tables, loads, values, joins, kept })
     }
 }
 
@@ -584,7 +589,11 @@ impl Checker<'_> {
                 {
                     return err(name.span, format!("`{}` is already a column here", name.text));
                 }
-                TStmt::Set(self.declare(name, e.ty.clone(), *mutable), e)
+                let slot = self.declare(name, e.ty.clone(), *mutable);
+                if let TKind::ConstTable(id) = e.kind {
+                    self.as_loaded.insert(slot, id);
+                }
+                TStmt::Set(slot, e)
             }
             StmtKind::Assign { name, value } => {
                 let Some(var) = self.lookup(&name.text) else {
@@ -2000,6 +2009,15 @@ impl Checker<'_> {
                         }
                         on_left.push(l);
                         on_right.push(r);
+                    }
+                    if let (false, Some(id)) = (one, self.as_loaded.get(&slot)) {
+                        let cols = &self.rows.as_ref().unwrap().cols;
+                        self.joins.push(JoinLook {
+                            left: on_left.iter().map(|l| cols[*l].field.origin).collect(),
+                            right: on_right.iter().map(|r| (*id, *r)).collect(),
+                            table: name.text.clone(),
+                            span: step.span,
+                        });
                     }
                     self.flush(&mut kernel, &mut out);
                     let mut fields: Schema = self.cols().iter().map(|c| c.field.clone()).collect();

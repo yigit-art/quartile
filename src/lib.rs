@@ -305,9 +305,10 @@ pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
         }
     };
     let clock = host::Clock::start();
+    let mut notes = Vec::new();
     let module = match import::read(file, src, dir).and_then(|mut w| {
         extend(&mut w.program, &options);
-        check::check(
+        let module = check::check(
             &w.program,
             &w.src,
             dir,
@@ -315,7 +316,12 @@ pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
             options.mode == Mode::Run,
             false,
         )
-        .map_err(|e| w.explain(&e))
+        .map_err(|e| w.explain(&e))?;
+        if options.mode == Mode::Check {
+            let found = module.joins.iter().filter_map(|j| expect::note_on(j, &module.tables));
+            notes.extend(found.map(|e| w.explain(&e).replacen("error:", "note:", 1)));
+        }
+        Ok(module)
     }) {
         Ok(m) => m,
         Err(e) => {
@@ -327,6 +333,7 @@ pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
         host::note(&format!("loaded the data and checked the script{}\n", clock.text()));
     }
     if options.mode == Mode::Check {
+        notes.iter().for_each(|n| host::note(n));
         host::print(&format!("{file} is fine\n"));
         return true;
     }

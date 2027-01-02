@@ -1,8 +1,9 @@
 //! The `expect` step, and `expect one` of a join: they stop the script if the data is not as it
 //! says. All rows are looked at first, so that the message can say how many are wrong.
 use crate::engine::check_size;
+use crate::diag::Error;
 use crate::import;
-use crate::ir::PlanStep;
+use crate::ir::{JoinLook, PlanStep};
 use crate::keys::group_ids;
 use crate::large::Groups;
 use crate::table::{Column, Table, value_text};
@@ -204,4 +205,41 @@ impl Matches {
         }
         out
     }
+}
+
+/// Says that a join gives more rows than it got, if that can be seen from the files.
+pub fn note_on(join: &JoinLook, tables: &[Arc<Table>]) -> Option<Error> {
+    // The rows that come first with their values, and how many rows there are.
+    let first = |columns: &[(usize, usize)]| {
+        let table = &tables[columns[0].0];
+        let same = columns.iter().all(|c| c.0 == columns[0].0);
+        if !same || table.large.is_some() || table.rows > u32::MAX as usize {
+            return None;
+        }
+        let keys: Vec<Column> = columns.iter().map(|c| table.columns[c.1].clone()).collect();
+        Some((group_ids(&keys, table.rows), table))
+    };
+    let ((ids, firsts), table) = first(&join.right)?;
+    if firsts.len() == table.rows {
+        return None;
+    }
+    // One row on the left for many on the right is what a join is often for.
+    let left: Option<Vec<_>> = join.left.iter().copied().collect();
+    if let Some(((_, firsts), table)) = left.and_then(|l| first(&l))
+        && firsts.len() == table.rows
+    {
+        return None;
+    }
+    let again = (0..table.rows).find(|row| firsts[ids[*row] as usize] as usize != *row)?;
+    let columns: Vec<usize> = join.right.iter().map(|c| c.1).collect();
+    Some(Error {
+        message: format!(
+            "several rows of `{}` have {}, and a row that matches them becomes several",
+            join.table,
+            values(table, &columns, again)
+        ),
+        span: join.span,
+        help: Some("if each should match one row, add `expect one` to stop when it does not".into()),
+        notes: Vec::new(),
+    })
 }

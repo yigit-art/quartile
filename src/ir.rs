@@ -2,6 +2,7 @@
 use crate::aggregates::Starter;
 use crate::ast::{JoinKind, Op};
 use crate::chart::Chart;
+use crate::diag::Span;
 use crate::expect::{Rule, RuleKind};
 use crate::functions::Function;
 use crate::schema::Load;
@@ -271,6 +272,15 @@ pub struct TFunc {
     pub on_tables: bool,
 }
 
+/// A join with a table just as it is in a file, for `quartile check` to look at. Both sides are
+/// columns of tables.
+pub struct JoinLook {
+    pub left: Vec<Option<(usize, usize)>>,
+    pub right: Vec<(usize, usize)>,
+    pub table: String,
+    pub span: Span,
+}
+
 pub struct Module {
     pub funcs: Vec<TFunc>,
     pub main: TBlock,
@@ -281,6 +291,7 @@ pub struct Module {
     /// `pivot` looked up.
     pub loads: Vec<Load>,
     pub values: HashMap<(usize, usize), Vec<i64>>,
+    pub joins: Vec<JoinLook>,
     /// The variables that `Keep` hands on, in this order.
     pub kept: Vec<(String, bool, Type)>,
 }
