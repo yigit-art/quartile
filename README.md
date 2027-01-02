@@ -123,7 +123,7 @@ quartile new hello && cd hello
 quartile run main.qtl
 ```
 
-New to this? [Ten short lessons](https://yigit-art.github.io/quartile/learn.html) run in your browser. Then read the [language guide](docs/guide.md), or Quartile [for pandas users](docs/from-pandas.md) or [for SQL users](docs/from-sql.md). [What the language decides](docs/decisions.md) answers questions about missing values, rounding and joins.
+New to this? [Ten short lessons](https://yigit-art.github.io/quartile/learn.html) run in your browser. Then read the [language guide](docs/guide.md) with its [reference](https://yigit-art.github.io/quartile/reference.html), or Quartile [for pandas users](docs/from-pandas.md) or [for SQL users](docs/from-sql.md). [What the language decides](docs/decisions.md) answers questions about missing values, rounding and joins.
 
 For VS Code there is [an extension](editors/vscode) that suggests the columns of your files while you
 write, underlines errors as you save, and runs scripts.

@@ -1466,3 +1466,19 @@ fn warnings() {
     assert_eq!(clean, (String::new(), Some(0)));
     assert_eq!(lint(&["tests/errors/nothing.qtl"]).1, Some(2));
 }
+
+#[test]
+fn the_reference_has_everything() {
+    let (dir, quartile) = workshop("reference");
+    let list = quartile(&["functions"]).0;
+    assert!(quartile(&["functions", "--out", "reference.html"]).1);
+    let page = std::fs::read_to_string(dir.join("reference.html")).unwrap();
+    let mut count = 0;
+    for form in list.lines().filter(|l| l.starts_with("  ") && !l.starts_with("   ")) {
+        let safe = form.trim().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        assert!(page.contains(&format!("<td><code>{safe}</code></td>")), "{form}");
+        count += 1;
+    }
+    assert!(count > 100, "{count}");
+    assert!(page.contains("quartile lint FILE...") && page.contains("<code>km</code>"));
+}

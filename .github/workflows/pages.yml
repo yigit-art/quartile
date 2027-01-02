@@ -33,6 +33,7 @@ jobs:
           for script in examples/gallery/*.qtl; do
             cargo run --release -- report "$script" --out "site/gallery/$(basename "$script" .qtl).html"
           done
+          cargo run --release -- functions --out site/reference.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -86,3 +86,8 @@ footer { padding: .6rem 1rem .8rem; color: var(--soft); font-size: .82rem; }
 .gallery ul { list-style: none; margin: 0; padding: .6rem 1rem; display: grid; grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr)); gap: 1rem; }
 .gallery li { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: .9rem 1rem; color: var(--soft); }
 .gallery li a { font-weight: 600; font-size: 1.05rem; }
+.reference > p, .reference h2, .reference table, .reference pre { margin: .6rem 1rem 1.2rem; }
+.reference table { border-collapse: collapse; width: calc(100% - 2rem); table-layout: fixed; }
+.reference th, .reference td { text-align: left; vertical-align: top; padding: .35rem .8rem .35rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.reference code { font: .9em var(--mono); }
+.reference pre { overflow: auto; font: 13.5px/1.55 var(--mono); }

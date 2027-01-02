@@ -280,7 +280,8 @@ only how the rows go together, and rows without a match are fine:
 Without them,
 `quartile check` tells you when a file has such rows, and `--trace` shows how many rows had several matches.
 
-`quartile functions` lists every built-in function, aggregate and window function with an example.
+`quartile functions` lists every step, built-in function, aggregate and window function with an example. The
+[reference](https://yigit-art.github.io/quartile/reference.html) on the web is the same list.
 
 ### What is checked when
 

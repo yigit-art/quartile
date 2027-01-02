@@ -1,3 +1,4 @@
+mod reference;
 mod standalone;
 mod watch;
 
@@ -35,7 +36,8 @@ Quartile, a compiled language for data
   quartile lint FILE...         warn of what is allowed, but probably not meant; needs no data
   quartile diff OLD NEW [NAME]  show which rows, columns and values changed between two files;
                                 ends with 1 if something did, and with 2 if it cannot tell
-  quartile functions            list the built-in functions, aggregates and window functions
+  quartile functions            list the steps, functions, aggregates and window functions; with
+                                `--out reference.html`, as a web page
   quartile units                list the units of numbers, such as km and USD
   quartile new NAME             make a folder with an example to start from
   quartile jupyter              add Quartile to Jupyter, for notebooks
@@ -63,7 +65,7 @@ For `fmt`:
 --check            changes nothing, names the files that would change, and ends with 1 if there
                    are any
 
-For `report`, `schema` and `fix`:
+For `report`, `schema`, `fix` and `functions`:
 
 --out FILE         the name of what is made
 --no-script        leaves the script itself out of the report
@@ -265,6 +267,10 @@ fn start() -> ExitCode {
         }
         ["fmt", ref files @ ..] if !files.is_empty() => format(files, only_check),
         ["lint", ref files @ ..] if !files.is_empty() => lint(files),
+        ["functions"] if out.is_some() => {
+            let page = reference::page(HELP);
+            write("", "html", out, &page)
+        }
         ["functions"] => {
             list();
             ExitCode::SUCCESS
@@ -529,7 +535,11 @@ fn script(file: &str, folder: Option<&str>, options: Options) -> ExitCode {
 }
 
 fn list() {
-    say!("Functions, for `where`, `derive` and ordinary code:\n");
+    say!("Steps, for pipelines:\n");
+    for (_, form, about) in quartile::steps() {
+        say!("  {form}\n      {about}");
+    }
+    say!("\nFunctions, for `where`, `derive` and ordinary code:\n");
     for f in functions::all() {
         let (params, ret) = f.code.signature();
         let params: Vec<String> = params.iter().map(|p| p.to_string()).collect();

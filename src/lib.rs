@@ -366,6 +366,11 @@ pub fn lint(file: &str, src: &str) -> Result<Vec<String>, String> {
     Ok(found.into_iter().map(text).collect())
 }
 
+/// The steps of pipelines: name, form and what it does.
+pub fn steps() -> &'static [(&'static str, &'static str, &'static str)] {
+    complete::STEPS
+}
+
 /// The files that a name such as `*.qtl` stands for, as not every shell replaces it itself.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn named(file: &str) -> Vec<String> {
