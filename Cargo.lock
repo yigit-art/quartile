@@ -1299,6 +1299,7 @@ dependencies = [
 name = "quartile"
 version = "0.7.0"
 dependencies = [
+ "bytes",
  "calamine",
  "cranelift",
  "cranelift-jit",

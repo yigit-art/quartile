@@ -1,6 +1,8 @@
 //! The Quartile language. `run` is the whole way from a script to its output.
 
 pub mod aggregates;
+#[cfg(not(target_arch = "wasm32"))]
+mod anywhere;
 mod ast;
 #[cfg(not(target_arch = "wasm32"))]
 mod cell;
@@ -56,6 +58,7 @@ mod runtime;
 mod schema;
 #[cfg(not(target_arch = "wasm32"))]
 mod session;
+mod skip;
 mod sort;
 mod stats;
 mod table;

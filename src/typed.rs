@@ -3,7 +3,7 @@
 use crate::csv;
 use crate::files::{self, Format};
 use crate::host;
-use crate::large::{Large, each_batch};
+use crate::large::{ALL, Large, each_batch};
 use crate::many::{self, Piece};
 use crate::table::{Table, value_text};
 use crate::text;
@@ -29,7 +29,7 @@ fn reads_as(base: Base, text: &str) -> bool {
 fn find(table: &Table, column: usize, wrong: impl Fn(i64) -> bool) -> Option<(usize, i64, usize)> {
     let needed: Vec<bool> = (0..table.schema.len()).map(|i| i == column).collect();
     let (mut found, mut before): (Option<(usize, i64, usize)>, usize) = (None, 0);
-    each_batch(table, &needed, &mut |batch| {
+    each_batch(table, &needed, ALL, &mut |batch| {
         for (row, v) in batch.columns[column].iter().enumerate().filter(|(_, v)| wrong(**v)) {
             found.get_or_insert((before + row, *v, 0)).2 += 1;
         }

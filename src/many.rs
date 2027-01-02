@@ -5,6 +5,7 @@ use crate::files::{self, Format, Wish};
 use crate::host;
 use crate::json::quote;
 use crate::large::{self, Large};
+use crate::skip::{Seen, lift};
 use crate::table::{Column, Table};
 use crate::typed::{self, Problem};
 use crate::types::*;
@@ -190,6 +191,26 @@ impl Piece {
             }
         }
         out
+    }
+
+    /// What is known about a column of the whole in a part of this file, if `seen` knows it for the
+    /// columns of this file.
+    pub fn seen(&self, column: usize, schema: &Schema, seen: &dyn Fn(usize) -> Seen) -> Seen {
+        let Some(from) = self.from[column] else { return Seen::Nothing };
+        let (base, to) = (self.table.schema[from].ty.base, schema[column].ty.base);
+        match seen(from) {
+            Seen::Between(..)
+                if base != to
+                    && !matches!(
+                        (base, to),
+                        (Base::Int, Base::Float) | (Base::Date, Base::Time)
+                    ) =>
+            {
+                Seen::Unknown
+            }
+            Seen::Between(low, high) => Seen::Between(lift(low, base, to), lift(high, base, to)),
+            seen => seen,
+        }
     }
 
     /// Some rows of this file with the columns and types of the whole.

@@ -15,11 +15,13 @@ use crate::json;
 use crate::keys::group_ids;
 use crate::many::Piece;
 use crate::page;
+use crate::skip::{self, Seen, Skip};
 use crate::table::{Column, SHOWN, Table};
 use crate::text::{self, FastMap};
 use crate::types::*;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{excel, pq};
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -172,9 +174,12 @@ impl<'a> Batches<'a> {
     }
 }
 
+/// For `each_batch`: leaves nothing out.
+pub const ALL: Skip = &|_, _| false;
+
 /// Calls `f` with every batch until it returns false. Columns that are not
-/// needed are left empty.
-pub fn each_batch(table: &Table, needed: &[bool], f: &mut dyn FnMut(Table) -> bool) {
+/// needed are left empty, and parts that `skip` knows to be of no use are left out.
+pub fn each_batch(table: &Table, needed: &[bool], skip: Skip, f: &mut dyn FnMut(Table) -> bool) {
     let Some(large) = &table.large else {
         f(table.clone());
         return;
@@ -182,7 +187,14 @@ pub fn each_batch(table: &Table, needed: &[bool], f: &mut dyn FnMut(Table) -> bo
     if !large.pieces.is_empty() {
         let mut more = true;
         for piece in &large.pieces {
-            each_batch(&piece.table, &piece.needed(needed), &mut |batch: Table| {
+            let of_piece = |rows: usize, seen: &dyn Fn(usize) -> Seen| {
+                skip(rows, &|c| piece.seen(c, &table.schema, seen))
+            };
+            // A file without a column has nothing for a filter on it.
+            if of_piece(piece.table.rows, &|_| Seen::Unknown) {
+                continue;
+            }
+            each_batch(&piece.table, &piece.needed(needed), &of_piece, &mut |batch: Table| {
                 more = f(piece.fit(&batch, &table.schema, needed));
                 more
             });
@@ -200,7 +212,7 @@ pub fn each_batch(table: &Table, needed: &[bool], f: &mut dyn FnMut(Table) -> bo
     }
     let Some(layout) = &large.layout else {
         #[cfg(not(target_arch = "wasm32"))]
-        pq::each_group(&large.path, &table.schema, needed, |columns, rows| {
+        pq::each_group(&large.path, &table.schema, needed, skip, |columns, rows| {
             f(Table { schema: table.schema.clone(), columns, rows, large: None })
         })
         .unwrap_or_else(|e| stop(&e));
@@ -259,7 +271,7 @@ pub fn whole(table: &Arc<Table>) -> Arc<Table> {
         return table.clone();
     }
     let mut all = Collected::default();
-    each_batch(table, &vec![true; table.schema.len()], &mut |batch| {
+    each_batch(table, &vec![true; table.schema.len()], ALL, &mut |batch| {
         all.add(&batch, usize::MAX);
         true
     });
@@ -283,7 +295,7 @@ pub fn values(table: &Table, column: usize, limit: usize) -> Option<Vec<i64>> {
         look(&table.columns[column]);
     } else {
         let needed: Vec<bool> = (0..table.schema.len()).map(|i| i == column).collect();
-        each_batch(table, &needed, &mut |batch| look(&batch.columns[column]));
+        each_batch(table, &needed, ALL, &mut |batch| look(&batch.columns[column]));
     }
     if found.len() > limit {
         return None;
@@ -356,10 +368,21 @@ impl Engine {
         let look_at_all = plan.steps[..steps]
             .iter()
             .any(|s| matches!(s, PlanStep::Expect { .. } | PlanStep::Join { one: Some(_), .. }));
+        // What the filters at the start need, a file may say that it does not have.
+        let rules = match plan.steps.first() {
+            Some(PlanStep::Kernel(k)) => skip::rules(k, &|i| unsafe { *captures.add(i) }),
+            _ => Vec::new(),
+        };
+        let skipped = Cell::new(0);
+        let skip = |rows: usize, seen: &dyn Fn(usize) -> Seen| {
+            let skip = !rules.iter().all(|r| r.can_be_true(seen));
+            skipped.update(|all| all + if skip { rows } else { 0 });
+            skip
+        };
         let mut read = 0;
         let mut checked = Vec::new();
         let mut each = |f: &mut dyn FnMut(Table) -> bool| {
-            each_batch(table, &needed, &mut |batch| {
+            each_batch(table, &needed, &skip, &mut |batch| {
                 read += batch.rows;
                 let more = f(works.iter_mut().fold(batch, |batch, work| match work {
                     Work::Kernel(k, compiled, passed, before) => {
@@ -457,7 +480,10 @@ impl Engine {
                 all.table(schema)
             }
         };
-        let mut notes = vec![format!("read {read} rows in batches")];
+        let mut notes = vec![match skipped.get() {
+            0 => format!("read {read} rows in batches"),
+            n => format!("read {read} rows in batches; the file says that no other {n} can fit"),
+        }];
         let mut checked = checked.into_iter();
         for work in &works {
             match work {
