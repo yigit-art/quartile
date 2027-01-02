@@ -217,6 +217,24 @@ load "orders.csv"
 `,
   },
   {
+    name: "Units and the rate of that day",
+    files: {
+      "sales.csv": "id,day,amount,weight\n1,2026-01-02,120,2.5\n2,2026-01-06,80,1.2\n3,2026-01-09,200,4.0\n",
+      "rates.csv": "day,rate\n2026-01-01,42.9\n2026-01-05,43.1\n2026-01-08,43.4\n",
+    },
+    script: `# A rate is only there on some days. \`latest\` takes the last one before each sale.
+let rates = load "rates.csv" |> units rate: TRY/USD
+
+load "sales.csv"
+    |> units amount: USD, weight: kg
+    |> join rates on latest day
+    |> derive lira = amount * rate, per_pound = amount / (weight as pound)
+    |> show
+
+# Try it: \`derive wrong = amount + weight\` is an error before anything runs.
+`,
+  },
+  {
     name: "Loops and functions",
     files: {},
     script: `fn fib(n: int) -> int {
