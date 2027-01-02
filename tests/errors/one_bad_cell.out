@@ -3,4 +3,4 @@ error[wrong-type]: this is int, but the other side is str
   |
 1 | load "../data/one_bad.csv" |> where amount > 5 |> show
   |                                              ^
-  = help: `amount` is text because 1 of its 4 values is not a number, such as "n/a" on line 4
+  = help: `amount` is text because 1 of its 4 values is not a number, such as "n/a" on line 4; `to_int(amount) ?? 0` reads the text as a number, with 0 for what is not one; `"5"` in quotes is a text
