@@ -10,14 +10,16 @@ use crate::engine::{
     stop_at_no_rows,
 };
 use crate::expect::{Check, Matches};
+use crate::few;
 use crate::files::{self, Format, Wish};
 use crate::host::{Clock, stop};
 use crate::ir::{AggCall, Kernel, Plan, PlanStep, TFunc};
 use crate::json;
 use crate::kept;
-use crate::keys::group_ids;
+use crate::keys::{self, group_ids};
 use crate::many::Piece;
 use crate::page;
+use crate::parallel;
 use crate::skip::{self, Rule, Seen, Skip};
 use crate::table::{Column, SHOWN, Table};
 use crate::text::{self, FastMap};
@@ -265,9 +267,6 @@ impl<'a> Batches<'a> {
     }
 }
 
-/// For `each_batch`: leaves nothing out.
-pub const ALL: Skip = &|_, _| false;
-
 /// Calls `f` with every batch until it returns false. Columns that are not
 /// needed are left empty, and parts that `skip` knows to be of no use are left out.
 pub fn each_batch(table: &Table, needed: &[bool], skip: Skip, f: &mut dyn FnMut(Table) -> bool) {
@@ -297,14 +296,30 @@ pub fn each_batch(table: &Table, needed: &[bool], skip: Skip, f: &mut dyn FnMut(
     check();
     let Some((layout, bases)) = layout else {
         #[cfg(not(target_arch = "wasm32"))]
-        pq::each_group(path, &table.schema, needed, skip, |columns, rows| {
-            check();
-            f(Table { schema: table.schema.clone(), columns, rows, large: None })
-        })
-        .unwrap_or_else(|e| {
-            check();
-            stop(&e)
-        });
+        {
+            let of_rows = skip.rows.map(|(columns, none_stays)| {
+                let schema = &table.schema;
+                let f = move |columns, rows| {
+                    none_stays(&Table { schema: schema.clone(), columns, rows, large: None })
+                };
+                (columns.to_vec(), Box::new(f) as _)
+            });
+            let source = pq::Source {
+                path,
+                schema: &table.schema,
+                needed: needed.to_vec(),
+                skip: Box::new(skip.part),
+                rows: of_rows,
+            };
+            pq::each_group(vec![source], |_, columns, rows| {
+                check();
+                f(Table { schema: table.schema.clone(), columns, rows, large: None })
+            })
+            .unwrap_or_else(|(_, e)| {
+                check();
+                stop(&e)
+            });
+        }
         return;
     };
     let mut batches = Batches::new(path).unwrap_or_else(|e| stop(&e));
@@ -336,23 +351,87 @@ fn each_piece(
     skip: Skip,
     f: &mut dyn FnMut(Table) -> bool,
 ) {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(files) = pieces.iter().map(parquet).collect::<Option<Vec<_>>>() {
+        return each_file(table, pieces, &files, needed, skip, f);
+    }
     let mut more = true;
     for piece in pieces {
         let of_piece = |rows: usize, seen: &dyn Fn(usize) -> Seen| {
-            skip(rows, &|c| piece.seen(c, &table.schema, seen))
+            (skip.part)(rows, &|c| piece.seen(c, &table.schema, seen))
         };
         // A file without a column has nothing for a filter on it.
         if of_piece(piece.table.rows, &|_| Seen::Unknown) {
             continue;
         }
-        each_batch(&piece.table, &piece.needed(needed), &of_piece, &mut |batch: Table| {
-            more = f(piece.fit(&batch, &table.schema, needed));
-            more
-        });
+        each_batch(
+            &piece.table,
+            &piece.needed(needed),
+            Skip { part: &of_piece, rows: None },
+            &mut |batch: Table| {
+                more = f(piece.fit(&batch, &table.schema, needed));
+                more
+            },
+        );
         if !more {
             return;
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parquet(piece: &Piece) -> Option<(&PathBuf, &Stamp)> {
+    match piece.table.large.as_deref() {
+        Some(Large::File(path, stamp, None)) => Some((path, stamp)),
+        _ => None,
+    }
+}
+
+/// Like `each_piece`, for Parquet. Several files are read at once.
+#[cfg(not(target_arch = "wasm32"))]
+fn each_file(
+    table: &Table,
+    pieces: &[Piece],
+    files: &[(&PathBuf, &Stamp)],
+    needed: &[bool],
+    skip: Skip,
+    f: &mut dyn FnMut(Table) -> bool,
+) {
+    let check = |i: usize| {
+        let (path, stamp) = files[i];
+        if Stamp::of(path).as_ref() != Some(stamp) {
+            stop(&changed(path));
+        }
+    };
+    let mut sources = Vec::new();
+    for (piece, (path, _)) in pieces.iter().zip(files) {
+        sources.push(pq::Source {
+            path,
+            schema: &piece.table.schema,
+            needed: piece.needed(needed),
+            skip: Box::new(move |rows, seen| {
+                (skip.part)(rows, &|c| piece.seen(c, &table.schema, seen))
+            }),
+            rows: skip.rows.map(|(needed, none_stays)| {
+                let f = move |columns, rows| {
+                    let schema = piece.table.schema.clone();
+                    let batch = Table { schema, columns, rows, large: None };
+                    none_stays(&piece.fit(&batch, &table.schema, needed))
+                };
+                (piece.needed(needed), Box::new(f) as _)
+            }),
+        });
+    }
+    pq::each_group(sources, |i, columns, rows| {
+        check(i);
+        let schema = pieces[i].table.schema.clone();
+        let batch = Table { schema, columns, rows, large: None };
+        f(pieces[i].fit(&batch, &table.schema, needed))
+    })
+    .unwrap_or_else(|(i, e)| {
+        check(i);
+        stop(&e)
+    });
 }
 
 /// Puts batches together again.
@@ -387,7 +466,7 @@ pub fn whole(table: &Arc<Table>) -> Arc<Table> {
         return table.clone();
     }
     let mut all = Collected::default();
-    each_batch(table, &vec![true; table.schema.len()], ALL, &mut |batch| {
+    each_batch(table, &vec![true; table.schema.len()], Skip::NOTHING, &mut |batch| {
         all.add(&batch, usize::MAX);
         true
     });
@@ -411,7 +490,7 @@ pub fn values(table: &Table, column: usize, limit: usize) -> Option<Vec<i64>> {
         look(&table.columns[column]);
     } else {
         let needed: Vec<bool> = (0..table.schema.len()).map(|i| i == column).collect();
-        each_batch(table, &needed, ALL, &mut |batch| look(&batch.columns[column]));
+        each_batch(table, &needed, Skip::NOTHING, &mut |batch| look(&batch.columns[column]));
     }
     if found.len() > limit {
         return None;
@@ -607,6 +686,14 @@ impl<'a> Stream<'a> {
         }
     }
 
+    /// Counts rows that the first filters do not let through.
+    fn pass(&mut self, rows: usize) {
+        self.read += rows;
+        if let Some(Work::Kernel(.., before)) = self.works.first_mut() {
+            *before += rows;
+        }
+    }
+
     /// Whether it needs more.
     pub fn add(&mut self, mut batch: Table) -> bool {
         self.read += batch.rows;
@@ -781,11 +868,29 @@ impl Engine {
         for follower in &followers {
             all_needed.iter_mut().zip(&follower.needed).for_each(|(a, b)| *a |= b);
         }
-        each_batch(table, &all_needed, &skip, &mut |batch| {
+        // Followers need other rows.
+        #[cfg(not(target_arch = "wasm32"))]
+        let alone = followers.is_empty();
+        #[cfg(target_arch = "wasm32")]
+        let alone = true;
+        let mut in_rules = vec![false; all_needed.len()];
+        rules.iter().for_each(|r| r.columns(&mut in_rules));
+        let more = all_needed.iter().zip(&in_rules).any(|(needed, rule)| *needed && !rule);
+        let looked = Cell::new(0);
+        let none_stays = |t: &Table| {
+            let none = skip::none_fits(&rules, t);
+            looked.update(|all| all + if none { t.rows } else { 0 });
+            none
+        };
+        let rows =
+            (alone && more && !rules.is_empty()).then_some((&in_rules[..], &none_stays as _));
+        let skip = Skip { part: &skip, rows };
+        each_batch(table, &all_needed, skip, &mut |batch| {
             #[cfg(not(target_arch = "wasm32"))]
             followers.iter().for_each(|f| f.give(&batch));
             stream.add(batch)
         });
+        stream.pass(looked.get());
         let read = stream.read;
         let note = match (table.large.as_deref(), skipped.get()) {
             #[cfg(not(target_arch = "wasm32"))]
@@ -895,6 +1000,11 @@ impl<'a> Groups<'a> {
         if batch.rows == 0 {
             return true;
         }
+        let keys = &batch.columns[..self.keys];
+        if let Some(parts) = few::group(keys, self.aggs, &batch.columns, batch.rows) {
+            self.add_parts(keys, parts, batch.rows);
+            return true;
+        }
         self.rows += batch.rows;
         let mut ids = vec![0; batch.rows];
         if self.keys > 0 {
@@ -903,10 +1013,20 @@ impl<'a> Groups<'a> {
             let new = pick(&batch.columns[..self.keys], &first);
             let global: Vec<u32> =
                 (0..first.len()).map(|g| self.numbers.of(&mut self.columns, &new, g)).collect();
-            ids.iter_mut().for_each(|g| *g = global[*g as usize]);
             self.counts.resize(self.numbers.hashes.len(), 0);
+            for (g, n) in global.iter().zip(keys::counts(&ids, first.len())) {
+                self.counts[*g as usize] += n;
+            }
+            if !global.iter().enumerate().all(|(i, g)| i == *g as usize) {
+                let parts = parallel::parts(ids.len());
+                let size = ids.len().div_ceil(parts);
+                parallel::each(ids.chunks_mut(size).collect(), |ids| {
+                    ids.iter_mut().for_each(|g| *g = global[*g as usize]);
+                });
+            }
+        } else {
+            self.counts[0] += batch.rows as i64;
         }
-        ids.iter().for_each(|g| self.counts[*g as usize] += 1);
         for (state, agg) in self.states.iter_mut().zip(self.aggs) {
             if let (Some(state), Some(i)) = (state, agg.input) {
                 state.add(batch.columns[i].values(), &ids, self.counts.len());
@@ -915,13 +1035,31 @@ impl<'a> Groups<'a> {
         true
     }
 
+    /// Adds what the parts of some rows gave.
+    pub fn add_parts(&mut self, keys: &[Column], parts: Vec<few::Part>, rows: usize) {
+        self.rows += rows;
+        for part in parts {
+            let new = pick(keys, &part.first);
+            let to: Vec<u32> = (0..part.first.len())
+                .map(|g| self.numbers.of(&mut self.columns, &new, g))
+                .collect();
+            self.counts.resize(self.numbers.hashes.len(), 0);
+            to.iter().zip(part.counts).for_each(|(g, n)| self.counts[*g as usize] += n);
+            for (state, later) in self.states.iter_mut().zip(part.states) {
+                if let (Some(state), Some(later)) = (state, later) {
+                    state.merge(later, &to, self.counts.len());
+                }
+            }
+        }
+    }
+
     /// The keys, and how many rows have each.
     pub fn counted(self, schema: Arc<Schema>) -> (Table, Vec<i64>) {
         let columns = self.columns.into_iter().map(Into::into).collect();
         (Table { schema, columns, rows: self.counts.len(), large: None }, self.counts)
     }
 
-    fn table(self, schema: Arc<Schema>, line: usize) -> Table {
+    pub fn table(self, schema: Arc<Schema>, line: usize) -> Table {
         let mut columns: Vec<Column> = self.columns.into_iter().map(Into::into).collect();
         for (state, agg) in self.states.into_iter().zip(self.aggs) {
             columns.push(Column::from(match state {

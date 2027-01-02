@@ -6,12 +6,13 @@ use crate::host;
 use crate::json::quote;
 use crate::kept;
 use crate::large::{self, Large};
+use crate::parallel;
 use crate::skip::{Seen, lift};
 use crate::table::{Column, Table};
 use crate::typed::{self, Problem};
 use crate::types::*;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// One of the files, and where its columns go.
 #[derive(Debug)]
@@ -77,10 +78,17 @@ pub fn read(path: &Path, part: &Part, wish: &Wish) -> Result<Table, String> {
     // The file that each column was first seen in.
     let mut first: Vec<usize> = Vec::new();
     let mut tables = Vec::new();
+    // A look at a Parquet file mostly waits for a single core, so several are opened at once.
+    let mut opened: Vec<_> = found.iter().map(|_| OnceLock::new()).collect();
+    parallel::queue(if in_batches { found.len() } else { 0 }, parallel::cores(), |i| {
+        if Format::of(&found[i]) == Format::Parquet {
+            let _ = opened[i].set(large::open(&found[i], wish));
+        }
+    });
     for (i, file) in found.iter().enumerate() {
         let fails = |e: String| format!("{}: {e}", name(file));
         let table = match in_batches && large::can_batch(file) {
-            true => large::open(file, wish),
+            true => opened[i].take().unwrap_or_else(|| large::open(file, wish)),
             false => files::read_for(file, part, wish),
         };
         let table = table.map_err(fails)?;

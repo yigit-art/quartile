@@ -31,6 +31,7 @@ mod engine;
 mod excel;
 mod expect;
 mod explain;
+mod few;
 mod files;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod fix;
@@ -58,6 +59,8 @@ mod many;
 mod memory;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod page;
+#[cfg(not(target_arch = "wasm32"))]
+mod pages;
 pub mod parallel;
 mod parser;
 mod pivot;

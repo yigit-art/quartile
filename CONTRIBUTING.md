@@ -63,7 +63,7 @@ cargo fmt && cargo clippy --all-targets
 | `ir.rs` | the typed program that comes out |
 | `codegen.rs`, `pairs.rs` | machine code, with [Cranelift](https://cranelift.dev); the same for two rows at once |
 | `interpret.rs` | runs the same program without machine code, for the web page |
-| `engine.rs` | runs kernels on all cores; sort, group and join |
+| `engine.rs`, `few.rs` | runs kernels on all cores; sort, group and join; grouping into few groups |
 | `large.rs`, `ahead.rs` | runs the first steps on files that do not fit into memory, and lets later pipelines read along |
 | `kept.rs` | what `--watch` keeps from one run to the next |
 | `skip.rs` | finds the parts of a file that a filter rules out |
@@ -82,7 +82,7 @@ cargo fmt && cargo clippy --all-targets
 | `editors/vscode/` | the VS Code extension; `node editors/vscode/test.js` checks it |
 | `docs/demo.py` | draws the animation at the top of the README from what Quartile prints |
 | `python/` | the Python package; `python python/test.py` checks it, and `python/wheels.py` packs it for PyPI |
-| `files.rs`, `csv.rs`, `pq.rs`, `table.rs`, `column.rs`, `text.rs` | files, tables, how columns keep small values in little space, and the text table |
+| `files.rs`, `csv.rs`, `pq.rs`, `pages.rs`, `table.rs`, `column.rs`, `text.rs` | files (`pages.rs` takes the pages of most Parquet files apart), tables, how columns keep small values in little space, and the text table |
 
 To test a change to the language, add a script to `tests/programs`, or to `tests/errors` if it should
 fail, and run `BLESS=1 cargo test --test golden`. That writes the output to a `.out` file; read it

@@ -1,10 +1,15 @@
 //! Which parts of a file cannot have a row that a pipeline keeps. A Parquet file says the lowest
 //! and the highest value of every part, so many can be left out without a look at their rows.
 use crate::ast::Op;
+use crate::column::PIECE;
 use crate::ir::{Kernel, Source, Stage, TExpr, TKind, Type};
+use crate::parallel;
+use crate::table::Table;
 use crate::text;
 use crate::types::*;
 use std::cmp::Ordering;
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// What a file says about the values of a column in one of its parts.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,7 +22,22 @@ pub enum Seen {
 }
 
 /// Gets how many rows a part has and what is known about its columns. Says whether to leave it out.
-pub type Skip<'a> = &'a dyn Fn(usize, &dyn Fn(usize) -> Seen) -> bool;
+pub type Part<'a> = dyn Fn(usize, &dyn Fn(usize) -> Seen) -> bool + 'a;
+
+pub type NoneStays<'a> = dyn Fn(&Table) -> bool + 'a;
+
+/// What a pipeline does not need of a file.
+#[derive(Clone, Copy)]
+pub struct Skip<'a> {
+    pub part: &'a Part<'a>,
+    /// For parts that are not left out: these columns already show whether any row stays, and the
+    /// function says whether none does.
+    pub rows: Option<(&'a [bool], &'a NoneStays<'a>)>,
+}
+
+impl Skip<'_> {
+    pub const NOTHING: Skip<'static> = Skip { part: &|_, _| false, rows: None };
+}
 
 /// Something that is true of every row that a pipeline keeps.
 #[derive(Debug)]
@@ -62,6 +82,88 @@ impl Rule {
             }
         }
     }
+}
+
+impl Rule {
+    /// The columns that it is about.
+    pub fn columns(&self, all: &mut [bool]) {
+        match self {
+            Rule::All(rules) | Rule::Any(rules) => rules.iter().for_each(|r| r.columns(all)),
+            Rule::Compare { column, .. } => all[*column] = true,
+        }
+    }
+
+    /// For each of a few rows, whether it is true. Where that takes long, it may say yes.
+    fn check(&self, table: &Table, rows: Range<usize>, out: &mut [bool]) {
+        match self {
+            Rule::All(rules) | Rule::Any(rules) => {
+                let all = matches!(self, Rule::All(_));
+                out.fill(all);
+                let mut one = [false; PIECE];
+                let one = &mut one[..out.len()];
+                for rule in rules {
+                    rule.check(table, rows.clone(), one);
+                    out.iter_mut()
+                        .zip(&*one)
+                        .for_each(|(a, b)| *a = if all { *a & *b } else { *a | *b });
+                }
+            }
+            Rule::Compare { column, from, base, op, value } => {
+                let (from, base, value) = (*from, *base, *value);
+                if base == Base::Str && *op != Op::Eq {
+                    return out.fill(true);
+                }
+                table.columns[*column].values().each(rows, |_, values| {
+                    macro_rules! all {
+                        ($of:expr, $op:tt) => {{
+                            let (of, to) = ($of, $of(value));
+                            for (out, v) in out.iter_mut().zip(values) {
+                                *out = !from.is_missing(*v) & (of(lift(*v, from, base)) $op to);
+                            }
+                        }};
+                    }
+                    macro_rules! each {
+                        ($of:expr) => {
+                            match op {
+                                Op::Eq => all!($of, ==),
+                                Op::Lt => all!($of, <),
+                                Op::Le => all!($of, <=),
+                                Op::Gt => all!($of, >),
+                                Op::Ge => all!($of, >=),
+                                _ => out.fill(true),
+                            }
+                        };
+                    }
+                    match base {
+                        Base::Float => each!(|v: i64| f64::from_bits(v as u64)),
+                        _ => each!(|v: i64| v),
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// Whether no row of a table fits all rules.
+pub fn none_fits(rules: &[Rule], table: &Table) -> bool {
+    let found = AtomicBool::new(false);
+    parallel::pieces(table.rows, |range| {
+        for start in range.clone().step_by(PIECE) {
+            if found.load(Relaxed) {
+                return;
+            }
+            let rows = start..range.end.min(start + PIECE);
+            let (mut all, mut one) = ([true; PIECE], [true; PIECE]);
+            for rule in rules {
+                rule.check(table, rows.clone(), &mut one[..rows.len()]);
+                all.iter_mut().zip(&one).for_each(|(a, b)| *a &= *b);
+            }
+            if all[..rows.len()].contains(&true) {
+                found.store(true, Relaxed);
+            }
+        }
+    });
+    !found.into_inner()
 }
 
 /// A whole number as a number with a fraction, or a date as the time at which it starts.

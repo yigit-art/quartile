@@ -518,7 +518,8 @@ and `select` first. So does a step of your own that is not the first one in the 
 **Filters skip what they can.** A Parquet file says the lowest and the highest value of each of its row groups. A `where` at the
 start of a pipeline that compares a column with a value, such as `where day >= @2026-03-01`, leaves out the groups
 that cannot have such a row, without reading them. This helps most when the file is sorted by that column, and `--trace` shows how many
-rows were left out. A condition on a calculation, such as `month(day) == 3`, needs a look at every row.
+rows were left out. Of the other groups, the columns of such a `where` are read first, and the rest only if a row stays.
+A condition on a calculation, such as `month(day) == 3`, needs a look at every row.
 
 **`sort` goes to disk when it has to.** Rows that fit in a good half of the free memory are sorted there. If there are more, sorted
 parts go to a temporary file, and the next steps read them in order. Saving the result needs no more memory than that. The file needs 8 bytes for

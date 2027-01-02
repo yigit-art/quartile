@@ -6,6 +6,7 @@ use crate::text::FastHasher;
 use crate::types::MISSING;
 use std::borrow::Cow;
 use std::hash::Hasher;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 
 pub const NONE: u32 = u32::MAX;
@@ -240,6 +241,32 @@ fn group_places(
         },
         |(_, first)| first,
     )
+}
+
+/// How many rows each of `n` groups has.
+pub fn counts(ids: &[u32], n: usize) -> Vec<i64> {
+    let count = |range: Range<usize>| {
+        // The same group often comes several times in a row, and then a count waits for the one
+        // before it, unless they are in different places.
+        const AT_ONCE: usize = 4;
+        let mut all = vec![[0u32; AT_ONCE]; n];
+        let (chunks, rest) = ids[range].as_chunks::<AT_ONCE>();
+        for chunk in chunks {
+            (0..AT_ONCE).for_each(|i| all[chunk[i] as usize][i] += 1);
+        }
+        rest.iter().for_each(|g| all[*g as usize][0] += 1);
+        all
+    };
+    if n == 1 {
+        return vec![ids.len() as i64];
+    }
+    // With many groups, adding the counts up would take longer.
+    let parts = if n > 20_000 { 1 } else { parallel::parts(ids.len()) };
+    let mut all = vec![0; n];
+    for part in parallel::map(ids.len(), parts, count) {
+        all.iter_mut().zip(part).for_each(|(a, b)| *a += b.iter().map(|n| *n as i64).sum::<i64>());
+    }
+    all
 }
 
 /// The range of the numbers if it is smaller than `size`.

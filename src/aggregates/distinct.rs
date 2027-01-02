@@ -39,6 +39,10 @@ impl<T> Distinct<T> {
 }
 
 impl<T: Raw> Running for Distinct<T> {
+    fn into_any(self: Box<Self>) -> Box<dyn std::any::Any> {
+        self
+    }
+
     fn add(&mut self, values: Values, groups: &[u32], n: usize) {
         self.n = n;
         // Some values can be written in two ways, such as 0.0 and -0.0.

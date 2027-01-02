@@ -4,6 +4,7 @@ use crate::column::{PIECE, Values};
 use crate::parallel;
 use crate::text;
 use crate::types::*;
+use ::std::any::Any;
 use ::std::ops::Range;
 
 /// Summarizes the values of one group. Large inputs are split between cores,
@@ -55,7 +56,7 @@ pub struct Aggregate {
 }
 
 /// An aggregate at work, with a state for each group.
-pub trait Running {
+pub trait Running: Send {
     /// Takes some rows of the input column, the group of each, and the number
     /// of groups so far.
     fn add(&mut self, values: Values, groups: &[u32], n: usize);
@@ -65,6 +66,20 @@ pub trait Running {
     fn add_made(&mut self, _rows: usize, _read: &Read) -> bool {
         false
     }
+    /// Whether `add_few` and `merge` are worth it.
+    fn for_few(&self) -> bool {
+        false
+    }
+    /// Takes the values of a few rows, beginning with `start`, on this thread.
+    fn add_few(&mut self, _values: Values, _start: usize, _groups: &[u32], _n: usize) {
+        unreachable!()
+    }
+    /// Takes over what the same aggregate has for other rows, which come later. `to` says which of
+    /// the `n` groups each of its groups is.
+    fn merge(&mut self, _later: Box<dyn Running>, _to: &[u32], _n: usize) {
+        unreachable!()
+    }
+    fn into_any(self: Box<Self>) -> Box<dyn Any>;
     /// The result for each group. Every group must have got a value.
     fn finish(self: Box<Self>) -> Vec<i64>;
 }
@@ -86,7 +101,7 @@ pub const fn kind<A: Aggregator>() -> Kind {
 }
 
 /// A Rust type that can be read from and written to a column.
-pub trait Raw: Copy + 'static {
+pub trait Raw: Copy + Send + 'static {
     const TY: Ty;
     fn read(raw: i64) -> Self;
     fn write(self) -> i64;
@@ -253,6 +268,35 @@ impl<A: Aggregator> Running for States<A> {
         });
         states.into_iter().for_each(|state| self.0[0].merge(state));
         true
+    }
+
+    fn add_few(&mut self, values: Values, start: usize, groups: &[u32], n: usize) {
+        self.0.resize(n, A::default());
+        let states = &mut self.0[..];
+        let rows = start..start + groups.len();
+        if let [only] = states {
+            return values.each(rows, |_, values| only.add_all(values));
+        }
+        values.each(rows, |at, values| {
+            for (v, g) in values.iter().zip(&groups[at - start..]) {
+                states[*g as usize].add(A::In::read(*v));
+            }
+        });
+    }
+
+    fn merge(&mut self, later: Box<dyn Running>, to: &[u32], n: usize) {
+        self.0.resize(n, A::default());
+        let later = later.into_any().downcast::<Self>().expect("the same aggregate");
+        later.0.into_iter().zip(to).for_each(|(state, g)| self.0[*g as usize].merge(state));
+    }
+
+    fn for_few(&self) -> bool {
+        // States that hold all values are better given few large parts.
+        !A::HOLDS
+    }
+
+    fn into_any(self: Box<Self>) -> Box<dyn Any> {
+        self
     }
 
     fn finish(self: Box<Self>) -> Vec<i64> {

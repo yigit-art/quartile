@@ -7,6 +7,7 @@ use crate::ast::JoinKind;
 use crate::cell;
 use crate::column::{Code, Codes, How, Narrow, Values, each_size};
 use crate::expect::{Check, Matches};
+use crate::few;
 use crate::host::{self, Clock, stop};
 use crate::import;
 use crate::interpret;
@@ -786,20 +787,18 @@ pub fn aggregate_column(
             states.add(table.columns[i].values(), ids, n);
             states.finish()
         }
-        None => {
-            let mut counts = vec![0; n];
-            if n == 1 {
-                counts[0] = table.rows as i64;
-            } else {
-                ids.iter().for_each(|g| counts[*g as usize] += 1);
-            }
-            counts
-        }
+        None if n == 1 => vec![table.rows as i64],
+        None => keys::counts(ids, n),
     }
 }
 
 fn group(table: &Table, keys: usize, aggs: &[AggCall], schema: Arc<Schema>, line: usize) -> Table {
     check_size(table.rows);
+    if let Some(parts) = few::group(&table.columns[..keys], aggs, &table.columns, table.rows) {
+        let mut groups = large::Groups::new(keys, aggs);
+        groups.add_parts(&table.columns[..keys], parts, table.rows);
+        return groups.table(schema, line);
+    }
     let (ids, first) = if keys == 0 {
         (vec![0; table.rows], vec![0])
     } else {

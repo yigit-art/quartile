@@ -5,17 +5,16 @@
 use crate::anywhere::Anywhere;
 use crate::date;
 use crate::files;
+use crate::pages::{self, Part};
 use crate::parallel;
-use crate::skip::{Seen, Skip};
+use crate::skip::{self, Seen};
 use crate::table::{Column, Table};
 use crate::text;
 use crate::types::*;
 use bytes::Bytes;
 use parquet::basic::{
-    Compression, ConvertedType, Encoding, LogicalType, PageType, Repetition, TimeUnit,
-    Type as Physical,
+    Compression, ConvertedType, LogicalType, Repetition, TimeUnit, Type as Physical,
 };
-use parquet::column::page::Page;
 use parquet::column::reader::{ColumnReader, ColumnReaderImpl};
 use parquet::column::writer::{ColumnCloseResult, ColumnWriter, get_column_writer};
 use parquet::data_type::{ByteArray, DataType};
@@ -33,7 +32,7 @@ use std::sync::{Arc, OnceLock};
 
 /// How the values of a column are stored.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Kind {
+pub enum Kind {
     Bool,
     Int,
     Unsigned32,
@@ -86,25 +85,16 @@ impl Kind {
     }
 }
 
-/// A column of a row group. Times are in microseconds, because only the whole
-/// column shows whether they are just dates.
-struct Part {
-    values: Vec<i64>,
-    missing: usize,
-    only_dates: bool,
-}
-
 fn to_dates(times: Vec<i64>) -> Vec<i64> {
     let date = |v: i64| if v == MISSING { v } else { v.div_euclid(date::DAY) };
     times.into_iter().map(date).collect()
 }
 
-impl Part {
-    fn finish(self, kind: Kind, base: Base) -> Vec<i64> {
-        match (kind, base) {
-            (Kind::Time(_), Base::Date) => to_dates(self.values),
-            _ => self.values,
-        }
+/// Only the whole column shows whether its times are just dates.
+fn finish(part: Part, kind: Kind, base: Base) -> Column {
+    match (kind, base) {
+        (Kind::Time(_), Base::Date) => to_dates(part.values.into_vec()).into(),
+        _ => part.values,
     }
 }
 
@@ -182,6 +172,10 @@ fn read_column(
     kind: Kind,
     threads: usize,
 ) -> Result<Part, String> {
+    let base = base_of(kind, false);
+    if let Some(part) = pages::read(reader, group, c, kind, base) {
+        return Ok(part);
+    }
     let descriptor = reader.metadata().file_metadata().schema_descr().column(c);
     let name = descriptor.name();
     let broken = |e: ParquetError| format!("cannot read column `{name}`: {e}");
@@ -215,7 +209,6 @@ fn read_column(
         }
         _ => whole(v),
     };
-    let base = base_of(kind, false);
     let values = match group.get_column_reader(c).map_err(broken)? {
         ColumnReader::BoolColumnReader(r) => {
             spread(raw(r, optional, rows).map_err(broken)?, base, |v| Ok(v as i64))
@@ -281,9 +274,7 @@ fn read_column(
         ));
     }
     let missing = values.iter().filter(|v| base.is_missing(**v)).count();
-    let only_dates = matches!(kind, Kind::Time(_))
-        && values.iter().all(|v| *v == MISSING || v.rem_euclid(date::DAY) == 0);
-    Ok(Part { values, missing, only_dates })
+    Ok(Part::new(values.into(), missing, kind))
 }
 
 /// A decimal number stored as big-endian bytes.
@@ -387,7 +378,11 @@ pub fn read(path: &Path) -> Result<Table, String> {
     // Each part is packed while it is still in the cache.
     let pack = |part: Part, c: usize| {
         let (missing, only_dates) = (part.missing, part.only_dates);
-        (Column::packed(part.values, base_of(file.kinds[c], false)), missing, only_dates)
+        let values = match part.values.narrow() {
+            Some(_) => part.values,
+            None => Column::packed(part.values.into_vec(), base_of(file.kinds[c], false)),
+        };
+        (values, missing, only_dates)
     };
     let mut parts = read_parts(&file, &jobs, pack)?.into_iter();
     let (mut schema, mut columns) = (Vec::new(), Vec::new());
@@ -429,12 +424,13 @@ pub fn scan(path: &Path, words: Option<&HashSet<String>>) -> Result<(Schema, usi
                 Some((missing, only_dates)) if missing <= rows => {
                     *seen = (seen.0 + missing, seen.1 && only_dates);
                 }
-                _ if !matches!(file.kinds[c], Kind::Time(_))
-                    && words.is_some_and(|w| !w.contains(&file.names[c])) =>
-                {
-                    unread[c] = true;
+                _ => {
+                    unread[c] |= words.is_some_and(|w| !w.contains(&file.names[c]));
+                    // Times may have to be read to know whether they are dates.
+                    if !unread[c] || matches!(file.kinds[c], Kind::Time(_)) {
+                        jobs.push((g, c));
+                    }
                 }
-                _ => jobs.push((g, c)),
             }
         }
     }
@@ -443,10 +439,9 @@ pub fn scan(path: &Path, words: Option<&HashSet<String>>) -> Result<(Schema, usi
     let done = parallel::each((0..threads).collect(), |_: usize| -> Result<_, String> {
         let mut seen = vec![(0, true); width];
         while let Some((g, c)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            if file.kinds[*c] == Kind::Float
-                && let Some(missing) = files::survive(|| Ok(all_numbers(&file.reader, *g, *c)))?
-            {
-                seen[*c].0 += missing;
+            let look = || Ok(pages::look(&file.reader, *g, *c, file.kinds[*c], unread[*c]));
+            if let Some((missing, only_dates)) = files::survive(look)? {
+                seen[*c] = (seen[*c].0 + missing, seen[*c].1 && only_dates);
                 continue;
             }
             let part = files::survive(|| read_column(&file.reader, *g, *c, file.kinds[*c], 1))?;
@@ -467,75 +462,6 @@ pub fn scan(path: &Path, words: Option<&HashSet<String>>) -> Result<(Schema, usi
         made: 0,
     };
     Ok((seen.into_iter().enumerate().map(field).collect(), file.rows))
-}
-
-/// How many values of a part with decimal numbers are missing, if it is surely free of NaN. The
-/// file does not say that, but seeing it takes much less work than reading the values.
-fn all_numbers(reader: &SerializedFileReader<Anywhere>, group: usize, c: usize) -> Option<usize> {
-    let group = reader.get_row_group(group).ok()?;
-    let column = group.metadata().column(c);
-    let missing = column.statistics()?.null_count_opt()? as usize;
-    let (size, optional) = match column.column_type() {
-        Physical::DOUBLE => (8, column.column_descr().max_def_level() > 0),
-        Physical::FLOAT => (4, column.column_descr().max_def_level() > 0),
-        _ => return None,
-    };
-    let fine = |bytes: &[u8]| match size {
-        8 => {
-            let (values, rest) = bytes.as_chunks::<8>();
-            rest.is_empty()
-                && !values.iter().fold(false, |n, v| n | f64::from_le_bytes(*v).is_nan())
-        }
-        _ => {
-            let (values, rest) = bytes.as_chunks::<4>();
-            rest.is_empty()
-                && !values.iter().fold(false, |n, v| n | f32::from_le_bytes(*v).is_nan())
-        }
-    };
-    let in_list = |e: Encoding| matches!(e, Encoding::RLE_DICTIONARY | Encoding::PLAIN_DICTIONARY);
-    // Most files have a list of the different values of a part, and then only places in it.
-    let only_list = match (column.page_encoding_stats(), column.page_encoding_stats_mask()) {
-        (Some(pages), _) => {
-            pages.iter().all(|p| p.page_type == PageType::DICTIONARY_PAGE || in_list(p.encoding))
-        }
-        (_, Some(mask)) => mask.encodings().all(in_list),
-        _ => false,
-    };
-    let mut pages = group.get_column_page_reader(c).ok()?;
-    let mut list = false;
-    while let Some(page) = pages.get_next_page().ok()? {
-        let (buf, encoding, levels) = match page {
-            Page::DictionaryPage { buf, .. } => {
-                if !fine(&buf) {
-                    return None;
-                }
-                if only_list {
-                    return Some(missing);
-                }
-                list = true;
-                continue;
-            }
-            Page::DataPage { buf, encoding, def_level_encoding, .. } => {
-                let levels = match (optional, def_level_encoding) {
-                    (false, _) => 0,
-                    (true, Encoding::RLE) => {
-                        4 + u32::from_le_bytes(*buf.first_chunk::<4>()?) as usize
-                    }
-                    _ => return None,
-                };
-                (buf, encoding, levels)
-            }
-            Page::DataPageV2 {
-                buf, encoding, def_levels_byte_len, rep_levels_byte_len, ..
-            } => (buf, encoding, def_levels_byte_len as usize + rep_levels_byte_len as usize),
-        };
-        match encoding {
-            Encoding::PLAIN if fine(buf.get(levels..)?) => {}
-            e if in_list(e) && list => {}
-            _ => return None,
-        }
-    }
-    Some(missing)
 }
 
 /// How many values of a part are missing and whether its times are only dates, if the file says so.
@@ -605,59 +531,171 @@ fn between(statistics: Option<&Statistics>, kind: Kind, base: Base, rows: usize)
     }
 }
 
-/// Calls `f` with the columns and rows of every row group until it returns
-/// false. Columns that are not needed are left empty.
-pub fn each_group(
-    path: &Path,
-    schema: &Schema,
-    needed: &[bool],
-    skip: Skip,
-    mut f: impl FnMut(Vec<Column>, usize) -> bool,
-) -> Result<(), String> {
-    let file = outline(path)?;
-    let fits = |c: &usize| *c < file.names.len() && schema[*c].name == file.names[*c];
-    if file.names.len() != schema.len() || !(0..schema.len()).all(|c| fits(&c)) {
-        return Err(format!("{} changed while the script was running", path.display()));
+/// Gets some columns and how many rows they have, and says whether no row stays.
+type NoneStays<'a> = dyn Fn(Vec<Column>, usize) -> bool + 'a;
+
+/// What is needed of a file.
+pub struct Source<'a> {
+    pub path: &'a Path,
+    pub schema: &'a Schema,
+    pub needed: Vec<bool>,
+    /// See `Skip`.
+    pub skip: Box<skip::Part<'a>>,
+    pub rows: Option<(Vec<bool>, Box<NoneStays<'a>>)>,
+}
+
+/// A file that is being read.
+struct Opened<'a> {
+    /// Which of the sources it is.
+    source: usize,
+    path: &'a Path,
+    schema: &'a Schema,
+    file: Outline,
+    wanted: Vec<usize>,
+}
+
+/// A file and the number of one of its row groups.
+type Group<'a> = (Arc<Opened<'a>>, usize);
+
+impl<'a> Opened<'a> {
+    fn new(source: usize, of: &Source<'a>) -> Result<Self, String> {
+        let (file, schema) = (outline(of.path)?, of.schema);
+        let fits = |c: &usize| *c < file.names.len() && schema[*c].name == file.names[*c];
+        if file.names.len() != schema.len() || !(0..schema.len()).all(|c| fits(&c)) {
+            return Err(format!("{} changed while the script was running", of.path.display()));
+        }
+        let wanted = (0..schema.len()).filter(|c| of.needed[*c]).collect();
+        Ok(Opened { source, path: of.path, schema, file, wanted })
     }
-    let wanted: Vec<usize> = (0..schema.len()).filter(|c| needed[*c]).collect();
-    let metadata = file.reader.metadata();
-    let rows = |g: usize| metadata.row_group(g).num_rows() as usize;
-    let mut groups = (0..file.groups).filter(|g| {
+
+    fn rows(&self, group: usize) -> usize {
+        self.file.reader.metadata().row_group(group).num_rows() as usize
+    }
+
+    fn is_skipped(&self, group: usize, skip: &skip::Part) -> bool {
+        let (rows, metadata) = (self.rows(group), self.file.reader.metadata());
         let seen = |c: usize| {
-            let statistics = metadata.row_group(*g).column(c).statistics();
-            between(statistics, file.kinds[c], schema[c].ty.base, rows(*g))
+            let statistics = metadata.row_group(group).column(c).statistics();
+            between(statistics, self.file.kinds[c], self.schema[c].ty.base, rows)
         };
-        !skip(rows(*g), &seen)
+        skip(rows, &seen)
+    }
+
+    fn column(&self, part: Part, c: usize) -> Result<Column, String> {
+        let (ty, kind) = (self.schema[c].ty, self.file.kinds[c]);
+        let dates = ty.base == Base::Date && matches!(kind, Kind::Time(_));
+        if part.missing > 0 && !ty.maybe || dates && !part.only_dates {
+            return Err(format!(
+                "{}: the values of column `{}` are not what the file says about them",
+                self.path.display(),
+                self.schema[c].name
+            ));
+        }
+        Ok(finish(part, kind, ty.base))
+    }
+}
+
+/// Reads columns of several row groups: each job names a group and a column.
+fn read_columns(groups: &[Group], jobs: &[(usize, usize)]) -> Vec<Result<Column, String>> {
+    // With few jobs, a column of text can use the other cores.
+    let threads = if jobs.len() < parallel::cores() { parallel::cores() } else { 1 };
+    let done: Vec<OnceLock<_>> = jobs.iter().map(|_| OnceLock::new()).collect();
+    parallel::queue(jobs.len(), parallel::cores(), |job| {
+        let (at, c) = jobs[job];
+        let (Opened { file, .. }, group) = (&*groups[at].0, groups[at].1);
+        let read = || {
+            let part = read_column(&file.reader, group, c, file.kinds[c], threads)?;
+            groups[at].0.column(part, c)
+        };
+        let _ = done[job].set(files::survive(read));
     });
-    // With few columns, several groups are read at once, so that no core has to wait. The first
-    // ones may be enough, so it starts with one.
-    let most = parallel::cores().div_ceil(wanted.len().max(1));
+    done.into_iter().map(|d| d.into_inner().unwrap()).collect()
+}
+
+/// Calls `f` with the columns and rows of every row group of every file, in order, until it
+/// returns false, and with which file it is. Columns that are not needed are left empty. An error
+/// also says which file it is about.
+pub fn each_group(
+    sources: Vec<Source>,
+    mut f: impl FnMut(usize, Vec<Column>, usize) -> bool,
+) -> Result<(), (usize, String)> {
+    /// So many values are in memory at once, unless a single group has more.
+    const MOST: usize = 1 << 25;
+    let mut opened: Option<Group> = None;
+    let mut files = sources.iter().enumerate();
+    let mut next = || -> Result<Option<Group>, (usize, String)> {
+        loop {
+            let Some((file, group)) = &mut opened else {
+                let Some((i, source)) = files.next() else { return Ok(None) };
+                opened = Some((Arc::new(Opened::new(i, source).map_err(|e| (i, e))?), 0));
+                continue;
+            };
+            if *group == file.file.groups {
+                opened = None;
+                continue;
+            }
+            *group += 1;
+            if !file.is_skipped(*group - 1, &sources[file.source].skip) {
+                return Ok(Some((file.clone(), *group - 1)));
+            }
+        }
+    };
+    let is_first = |file: &Opened, c: usize| {
+        sources[file.source].rows.as_ref().is_none_or(|(first, _)| first[c])
+    };
+    // Several groups are read at once, so that no core has to wait. The first ones may be enough,
+    // so it starts with one.
     let mut at_once = 1;
     loop {
-        let now: Vec<usize> = groups.by_ref().take(at_once).collect();
-        if now.is_empty() {
-            return Ok(());
-        }
-        at_once = (at_once * 2).min(most);
-        let jobs: Vec<_> = now.iter().flat_map(|g| wanted.iter().map(move |c| (*g, *c))).collect();
-        let mut parts = read_parts(&file, &jobs, |part, _| part)?.into_iter();
-        for g in now {
-            let mut columns: Vec<Column> = vec![Default::default(); schema.len()];
-            for (c, part) in wanted.iter().zip(parts.by_ref()) {
-                let ty = schema[*c].ty;
-                let dates = ty.base == Base::Date && matches!(file.kinds[*c], Kind::Time(_));
-                if part.missing > 0 && !ty.maybe || dates && !part.only_dates {
-                    return Err(format!(
-                        "{}: the values of column `{}` are not what the file says about them",
-                        path.display(),
-                        schema[*c].name
-                    ));
+        let (mut now, mut first, mut values) = (Vec::new(), 0, 0);
+        let mut error = None;
+        while now.len() < at_once && first < parallel::cores() * 2 && values < MOST {
+            match next() {
+                Ok(Some((file, group))) => {
+                    values += file.rows(group) * file.wanted.len();
+                    first += file.wanted.iter().filter(|c| is_first(&file, **c)).count();
+                    now.push((file, group));
                 }
-                columns[*c] = part.finish(file.kinds[*c], schema[*c].ty.base).into();
+                Ok(None) => break,
+                // What was before it comes first.
+                Err(e) => {
+                    error = Some(e);
+                    break;
+                }
             }
-            if !f(columns, rows(g)) {
+        }
+        if now.is_empty() {
+            return error.map_or(Ok(()), Err);
+        }
+        at_once = (at_once * 2).min(parallel::cores() * 2);
+        let mut columns: Vec<Vec<Column>> =
+            now.iter().map(|(file, _)| vec![Column::default(); file.schema.len()]).collect();
+        let mut stays = vec![true; now.len()];
+        for is_now in [true, false] {
+            let mut jobs = Vec::new();
+            for (at, (file, _)) in now.iter().enumerate().filter(|(at, _)| stays[*at]) {
+                let some = file.wanted.iter().filter(|c| is_first(file, **c) == is_now);
+                jobs.extend(some.map(|c| (at, *c)));
+            }
+            let mut done = read_columns(&now, &jobs).into_iter();
+            for (at, c) in jobs {
+                columns[at][c] = done.next().unwrap().map_err(|e| (now[at].0.source, e))?;
+            }
+            for (at, (file, group)) in now.iter().enumerate().filter(|_| is_now) {
+                if let Some((_, none_stays)) = &sources[file.source].rows {
+                    stays[at] = !none_stays(columns[at].clone(), file.rows(*group));
+                }
+            }
+        }
+        for (((file, group), columns), _) in
+            now.iter().zip(columns).zip(stays).filter(|(_, stays)| *stays)
+        {
+            if !f(file.source, columns, file.rows(*group)) {
                 return Ok(());
             }
+        }
+        if let Some(error) = error {
+            return Err(error);
         }
     }
 }
