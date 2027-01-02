@@ -180,7 +180,7 @@ fn column(line: &[(Tok, Span)], span: Span, file: &mut Described) -> Result<()> 
         _ => return err_help(span, "there is something else after the type", form),
     }
     let ty = Ty::new(base, maybe);
-    file.schema.push(Field { name: name.clone(), ty, seen: None, origin: None });
+    file.schema.push(Field { name: name.clone(), ty, seen: None, origin: None, made: 0 });
     Ok(())
 }
 

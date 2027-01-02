@@ -27,6 +27,7 @@ mod engine;
 #[cfg(not(target_arch = "wasm32"))]
 mod excel;
 mod expect;
+mod explain;
 mod files;
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod fix;
@@ -100,6 +101,17 @@ pub struct Options {
     /// The name and content of a schema file. Checks and tests use it instead
     /// of the data; a run stops if the data is different.
     pub schema: Option<(String, String)>,
+}
+
+impl Options {
+    /// The schema file. An error in it is already printed.
+    fn described(&self) -> std::result::Result<Option<Vec<schema::Described>>, Failed> {
+        let Some((name, text)) = &self.schema else { return Ok(None) };
+        schema::parse(text).map(Some).map_err(|e| {
+            host::note(&e.render(name, text));
+            Failed
+        })
+    }
 }
 
 /// Adds what the options say to a script.
@@ -295,6 +307,29 @@ pub fn describe(file: &str, src: &str, dir: &Path) -> Option<String> {
     }
 }
 
+/// Tells where a column that a script makes comes from, or all that it shows and saves.
+pub fn explain(file: &str, src: &str, dir: &Path, options: Options, column: Option<&str>) -> bool {
+    let Ok(described) = options.described() else { return false };
+    let done = import::read(file, src, dir).and_then(|mut w| {
+        extend(&mut w.program, &options);
+        let stories = check::stories(&w.program, &w.src, dir, described.as_deref());
+        let stories = stories.map_err(|e| w.explain(&e))?;
+        match column {
+            Some(name) => stories.of(name).map_err(|e| format!("error: {e}\n")),
+            None => Ok(stories.overview()),
+        }
+    });
+    match done {
+        Ok(text) => host::print(text.trim_end_matches('\n')),
+        Err(e) => {
+            host::note(&e);
+            return false;
+        }
+    }
+    host::print("\n");
+    true
+}
+
 /// What can be written at the end of an unfinished script, as JSON.
 pub fn complete(src: &str, dir: &Path) -> String {
     #[cfg(not(target_arch = "wasm32"))]
@@ -305,14 +340,7 @@ pub fn complete(src: &str, dir: &Path) -> String {
 /// Checks a script and runs it or its tests. `dir` is where its files are.
 /// Returns whether all went well; errors are already printed.
 pub fn run(file: &str, src: &str, dir: &Path, options: Options) -> bool {
-    let described = match options.schema.as_ref().map(|(_, text)| schema::parse(text)).transpose() {
-        Ok(d) => d,
-        Err(e) => {
-            let (name, text) = options.schema.as_ref().unwrap();
-            host::note(&e.render(name, text));
-            return false;
-        }
-    };
+    let Ok(described) = options.described() else { return false };
     let clock = host::Clock::start();
     let mut notes = Vec::new();
     let module = match import::read(file, src, dir).and_then(|mut w| {

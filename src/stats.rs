@@ -26,7 +26,8 @@ impl Stat {
 
     /// The columns of the result, given those that go in.
     pub fn schema(self, inputs: &[Field]) -> Schema {
-        let field = |name: &str, ty| Field { name: name.into(), ty, seen: None, origin: None };
+        let field =
+            |name: &str, ty| Field { name: name.into(), ty, seen: None, origin: None, made: 0 };
         let mut out = Vec::new();
         match self {
             Stat::Correlate => {

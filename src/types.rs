@@ -105,6 +105,8 @@ pub struct Field {
     /// The table and column that all values come from, if the compiler can look
     /// at them. Steps may have left some out.
     pub origin: Option<(usize, usize)>,
+    /// For `quartile explain`: what made it.
+    pub made: u32,
 }
 
 impl Field {

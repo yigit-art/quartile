@@ -6,6 +6,7 @@ use crate::complete::{MARKER, Offer};
 use crate::date;
 use crate::diag::{Error, Result, Span, closest, err, err_help, line_of};
 use crate::expect::{Rule, RuleKind};
+use crate::explain::{Stories, Used};
 use crate::files::{self, Format, Wish};
 use crate::functions;
 use crate::hints;
@@ -96,6 +97,10 @@ struct Checker<'a> {
     /// Set for a cell of a notebook.
     given: Option<&'a [Given]>,
     kept: Vec<(String, bool, Type)>,
+    /// Set for `quartile explain`, with what the current step used and the stories of variables.
+    stories: Option<Stories>,
+    used: Used,
+    told: HashMap<usize, u32>,
 }
 
 /// A file, the part of it, and the types that the script gives to its columns.
@@ -115,9 +120,13 @@ fn alike(a: &Schema, b: &Schema) -> bool {
 }
 
 /// What is known of a table that comes from one of two places.
-fn either(a: &Schema, b: &Schema) -> Schema {
+fn either(a: &Schema, b: &Schema, stories: Option<&Stories>) -> Schema {
     let field = |(a, b): (&Field, &Field)| Field {
         origin: a.origin.filter(|o| b.origin == Some(*o)),
+        made: match stories {
+            Some(s) if a.made != b.made => s.either(a.made, b.made),
+            _ => a.made,
+        },
         ..a.clone()
     };
     a.iter().zip(b).map(field).collect()
@@ -150,6 +159,21 @@ pub fn check(
     c.described = described.filter(|_| !data);
     c.expected = described.filter(|_| data);
     c.check(program)
+}
+
+/// Where all that a script makes comes from.
+pub fn stories(
+    program: &Program,
+    src: &str,
+    dir: &Path,
+    described: Option<&[Described]>,
+) -> Result<Stories> {
+    let mut c = Checker::new(program, src, dir)?;
+    c.words = Some(words(src));
+    c.described = described;
+    c.stories = Some(Stories::default());
+    c.check(program)?;
+    Ok(c.stories.unwrap())
 }
 
 /// A variable from an earlier cell of a notebook.
@@ -277,6 +301,9 @@ impl<'a> Checker<'a> {
             values: HashMap::new(),
             given: None,
             kept: Vec::new(),
+            stories: None,
+            used: Used::default(),
+            told: HashMap::new(),
         })
     }
 
@@ -539,7 +566,7 @@ impl Checker<'_> {
             ),
             other => {
                 self.result = Some(match other {
-                    Some(other) => Arc::new(either(other, schema)),
+                    Some(other) => Arc::new(either(other, schema, self.stories.as_ref())),
                     None => schema.clone(),
                 });
                 Ok(e)
@@ -637,6 +664,7 @@ impl Checker<'_> {
         let mut never = false;
         let out = match &s.kind {
             StmtKind::Let { name, mutable, value } => {
+                self.used = Used::default();
                 let e = self.expr(value, true)?;
                 match e.ty {
                     Type::Value(_) => {}
@@ -661,6 +689,7 @@ impl Checker<'_> {
                     return err(name.span, format!("`{}` is already a column here", name.text));
                 }
                 let slot = self.declare(name, e.ty.clone(), *mutable);
+                self.tell_of_variable(name, slot, &e.ty, s.span);
                 if let TKind::ConstTable(id) = e.kind {
                     self.as_loaded.insert(slot, id);
                 }
@@ -994,7 +1023,9 @@ impl Checker<'_> {
                             );
                         }
                         let ty = match (&x.ty, &y.ty) {
-                            (Type::Table(p), Type::Table(q)) => Type::Table(Arc::new(either(p, q))),
+                            (Type::Table(p), Type::Table(q)) => {
+                                Type::Table(Arc::new(either(p, q, self.stories.as_ref())))
+                            }
                             _ => unreachable!(),
                         };
                         (a.tail, b.tail) = (Some(x), Some(y));
@@ -1078,7 +1109,14 @@ impl Checker<'_> {
                         id
                     }
                 };
-                self.const_table(id, line)
+                let mut table = self.const_table(id, line);
+                if let (Some(stories), Type::Table(schema)) = (&self.stories, &mut table.ty) {
+                    let title = schema::title(file, part);
+                    for field in Arc::make_mut(schema) {
+                        field.made = stories.file(line, &title, &field.name);
+                    }
+                }
+                table
             }
             ExprKind::Table(cols) => {
                 self.tables_allowed(e.span)?;
@@ -1308,6 +1346,7 @@ impl Checker<'_> {
                 ty,
                 seen: Some((missing, rows)),
                 origin: None,
+                made: 0,
             });
             columns.push(Arc::new(col));
         }
@@ -1633,6 +1672,7 @@ impl Checker<'_> {
                 }
                 (Some(c), _) => {
                     let (ty, source) = (c.field.ty, c.source);
+                    self.used.values.push(c.field.made);
                     rows.read(source);
                     return Ok(value(ty, TKind::Column(source), line));
                 }
@@ -1644,6 +1684,7 @@ impl Checker<'_> {
                             "combine tables with `join`",
                         );
                     }
+                    self.used.values.extend(self.told.get(&v.slot));
                     let e = TExpr { ty: v.ty.clone(), kind: TKind::Local(v.slot), line };
                     return Ok(TExpr {
                         ty: v.ty.clone(),
@@ -1655,6 +1696,7 @@ impl Checker<'_> {
             }
         }
         if let Some(v) = var {
+            self.used.values.extend(self.told.get(&v.slot));
             return Ok(TExpr { ty: v.ty, kind: TKind::Local(v.slot), line });
         }
         let vars = self.scopes.iter().flat_map(|s| s.keys()).map(String::as_str);
@@ -1917,6 +1959,66 @@ impl Checker<'_> {
         Ok(TExpr { ty, kind, line })
     }
 
+    /// For `quartile explain`: a step made a column of what it used.
+    fn tell(&self, before: &str, text: Span) -> u32 {
+        let Some(stories) = &self.stories else { return 0 };
+        let used = self.used.clone();
+        let line = self.line(text);
+        let text = format!("{before}{}", &self.src[text.start..text.end]);
+        match ["derive ", "rename ", "units ", "window"].iter().any(|s| text.starts_with(s)) {
+            true => stories.column(line, &text, used),
+            false => stories.rows(line, &text, used),
+        }
+    }
+
+    /// The same for a variable that holds a table or a value.
+    fn tell_of_variable(&mut self, name: &Name, slot: usize, ty: &Type, text: Span) {
+        let Some(stories) = self.stories.as_ref().filter(|_| !self.in_test) else { return };
+        let line = self.line(text);
+        let result = format!("let {}", name.text);
+        match ty {
+            Type::Table(schema) => {
+                stories.result(line, &result, Some(&name.text), Schema::clone(schema));
+            }
+            Type::Value(ty) => {
+                let made = stories.column(line, &self.src[text.start..text.end], self.used.clone());
+                let field =
+                    Field { name: name.text.clone(), ty: *ty, seen: None, origin: None, made };
+                stories.result(line, &result, Some(&name.text), vec![field]);
+                self.told.insert(slot, made);
+            }
+            _ => {}
+        }
+    }
+
+    /// The same for a step that changes which rows there are, or that shows or saves them.
+    fn tell_of_rows(&mut self, step: &Step) {
+        if self.stories.is_none() {
+            return;
+        }
+        let (line, text) = (self.line(step.span), &self.src[step.span.start..step.span.end]);
+        let stories = self.stories.as_ref().unwrap();
+        let cols = &mut self.rows.as_mut().unwrap().cols;
+        match &step.kind {
+            StepKind::Where(_)
+            | StepKind::DropMissing(_)
+            | StepKind::Sort(_)
+            | StepKind::Distinct(_)
+            | StepKind::Take(_)
+            | StepKind::Join(..) => {
+                for c in cols {
+                    let used = Used { values: vec![c.field.made], rows: Vec::new() };
+                    c.field.made = stories.rows(line, text, used);
+                }
+            }
+            StepKind::Show | StepKind::Save(_) | StepKind::Chart(..) if !self.in_test => {
+                let fields = cols.iter().map(|c| c.field.clone()).collect();
+                stories.result(line, text, None, fields);
+            }
+            _ => {}
+        }
+    }
+
     fn cols(&mut self) -> &mut Vec<Col> {
         &mut self.rows.as_mut().unwrap().cols
     }
@@ -1926,7 +2028,10 @@ impl Checker<'_> {
         self.offer(&name.text, |c| c.column_offers());
         let cols = &self.rows.as_ref().unwrap().cols;
         match cols.iter().position(|c| c.field.name == name.text) {
-            Some(i) => Ok(i),
+            Some(i) => {
+                self.used.values.push(cols[i].field.made);
+                Ok(i)
+            }
             None => {
                 let near = closest(&name.text, cols.iter().map(|c| c.field.name.as_str()));
                 let help = no_column_help(&name.text, cols, near);
@@ -1965,6 +2070,7 @@ impl Checker<'_> {
         let mut kernel = Building { inputs: schema.len(), ..Default::default() };
         for (i, step) in steps.iter().enumerate() {
             let line = self.line(step.span);
+            self.used = Used::default();
             match &step.kind {
                 StepKind::Where(e) => {
                     let cond = self.row_expr(e.span, |c| c.want(e, BOOL, "`where`"))?;
@@ -1972,6 +2078,7 @@ impl Checker<'_> {
                 }
                 StepKind::Derive(cols) => {
                     for (name, e) in cols {
+                        self.used = Used::default();
                         let t = self.row_expr(step.span, |c| c.expr(e, true))?;
                         let ty = match t.ty {
                             Type::Value(ty) => ty,
@@ -1984,8 +2091,15 @@ impl Checker<'_> {
                             _ => return err(e.span, "this does not give a value"),
                         };
                         let source = kernel.derive(t);
+                        let made = self.tell("derive ", name.span.to(e.span));
                         let col = Col {
-                            field: Field { name: name.text.clone(), ty, seen: None, origin: None },
+                            field: Field {
+                                name: name.text.clone(),
+                                ty,
+                                seen: None,
+                                origin: None,
+                                made,
+                            },
                             source,
                         };
                         let cols = self.cols();
@@ -2054,6 +2168,9 @@ impl Checker<'_> {
                             );
                         }
                         self.cols()[i].field.name = new.text.clone();
+                        self.used = Used::default();
+                        self.used.values.push(self.rows.as_ref().unwrap().cols[i].field.made);
+                        self.cols()[i].field.made = self.tell("rename ", new.span.to(old.span));
                     }
                     kernel.changed = true;
                 }
@@ -2084,6 +2201,9 @@ impl Checker<'_> {
                             );
                         }
                         self.cols()[i].field.ty.unit = *unit;
+                        self.used = Used::default();
+                        self.used.values.push(self.rows.as_ref().unwrap().cols[i].field.made);
+                        self.cols()[i].field.made = self.tell("", step.span);
                     }
                     kernel.changed = true;
                 }
@@ -2125,7 +2245,11 @@ impl Checker<'_> {
                     }
                     let mut schema: Schema = kept.iter().map(|c| c.field.clone()).collect();
                     let mut calls = Vec::new();
+                    let by = keys.first().zip(keys.last()).map_or("summarize".into(), |(a, b)| {
+                        format!("group {}", &self.src[a.span.start..b.span.end])
+                    });
                     for (name, agg) in aggs {
+                        self.used = Used::default();
                         if schema.iter().any(|f| f.name == name.text) {
                             return err(
                                 name.span,
@@ -2138,6 +2262,7 @@ impl Checker<'_> {
                             ty,
                             seen: None,
                             origin: None,
+                            made: self.tell(&format!("{by}: "), name.span.to(agg.span)),
                         });
                         calls.push(call);
                     }
@@ -2163,7 +2288,11 @@ impl Checker<'_> {
                     let visible = kept.len();
                     let mut schema: Schema = kept.iter().map(|c| c.field.clone()).collect();
                     let mut made = Vec::new();
+                    let by = keys.first().zip(keys.last()).map_or("window".into(), |(a, b)| {
+                        format!("window {}", &self.src[a.span.start..b.span.end])
+                    });
                     for (name, agg) in calls {
+                        self.used = Used::default();
                         if schema.iter().any(|f| f.name == name.text) {
                             return err_help(
                                 name.span,
@@ -2177,6 +2306,7 @@ impl Checker<'_> {
                             ty,
                             seen: None,
                             origin: None,
+                            made: self.tell(&format!("{by}: "), name.span.to(agg.span)),
                         });
                         made.push(call);
                     }
@@ -2205,6 +2335,7 @@ impl Checker<'_> {
                     // A count of nothing is 0; other aggregates have no result then.
                     let ty = if call.input.is_some() { ty.maybe() } else { ty };
                     let base = kept[rows.len()].field.ty.base;
+                    let made = self.tell("", step.span);
                     for v in &values {
                         let name = table::value_text(base, *v);
                         if schema.iter().any(|f| f.name == name) {
@@ -2213,7 +2344,7 @@ impl Checker<'_> {
                                 format!("this would give two columns called `{name}`"),
                             );
                         }
-                        schema.push(Field { name, ty, seen: None, origin: None });
+                        schema.push(Field { name, ty, seen: None, origin: None, made });
                     }
                     *self.cols() = kept;
                     kernel.changed = true;
@@ -2295,6 +2426,7 @@ impl Checker<'_> {
                             ty,
                             seen: None,
                             origin: None,
+                            made: self.tell("", step.span),
                         });
                     }
                     kept.extend(moved);
@@ -2443,6 +2575,7 @@ impl Checker<'_> {
                             ty,
                             seen: None,
                             origin: f.origin,
+                            made: f.made,
                         });
                         take.push(Some(i));
                     }
@@ -2477,7 +2610,10 @@ impl Checker<'_> {
                         kept.push(col);
                     }
                     let inputs: Schema = kept.iter().map(|c| c.field.clone()).collect();
-                    let schema = Arc::new(stat.schema(&inputs));
+                    let mut schema = stat.schema(&inputs);
+                    let made = self.tell("", step.span);
+                    schema.iter_mut().for_each(|f| f.made = made);
+                    let schema = Arc::new(schema);
                     for (i, f) in schema.iter().enumerate() {
                         if schema[..i].iter().any(|g| g.name == f.name) {
                             return err_help(
@@ -2524,6 +2660,7 @@ impl Checker<'_> {
                     kernel.changed = true;
                     self.flush(&mut kernel, &mut out);
                     out.push(PlanStep::Chart(*chart, file));
+                    self.tell_of_rows(step);
                     return Ok((out, Type::Unit));
                 }
                 StepKind::Show => {
@@ -2550,6 +2687,7 @@ impl Checker<'_> {
                     out.push(PlanStep::Save(self.dir.join(file).to_string_lossy().into_owned()));
                 }
             }
+            self.tell_of_rows(step);
         }
         self.flush(&mut kernel, &mut out);
         let schema = self.cols().iter().map(|c| c.field.clone()).collect();
@@ -2677,6 +2815,8 @@ impl Checker<'_> {
                 );
             }
             let k = &a.kinds[0];
+            let rows = self.rows.as_ref().unwrap().cols.iter().map(|c| c.field.made);
+            self.used.rows.extend(rows);
             return Ok((AggCall { start: k.start, input: None, name: a.name }, k.output));
         };
         if a.name == "count" {
@@ -3011,7 +3151,7 @@ fn input_of(e: TExpr, ty: Ty, kernel: &mut Building, kept: &mut Vec<Col>) -> usi
         _ => kernel.derive(e),
     };
     kept.iter().position(|c| c.source == source).unwrap_or_else(|| {
-        let field = Field { name: String::new(), ty, seen: None, origin: None };
+        let field = Field { name: String::new(), ty, seen: None, origin: None, made: 0 };
         kept.push(Col { field, source });
         kept.len() - 1
     })

@@ -381,6 +381,7 @@ impl Scan {
             ty: Ty::new(base.unwrap_or(Base::Str), missing > 0),
             seen: Some((missing, self.rows)),
             origin: None,
+            made: 0,
         };
         (layout.names.iter().zip(self.seen).map(field).collect(), self.rows)
     }
@@ -496,6 +497,7 @@ pub fn parse(src: &str, sep: u8, types: &[(String, Ty)]) -> Result<Table, String
             ty: Ty::new(*base, missing > 0),
             seen: Some((missing, rows)),
             origin: None,
+            made: 0,
         })
         .collect();
     Ok(Table { schema: Arc::new(schema), columns, rows, large: None })

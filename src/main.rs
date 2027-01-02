@@ -19,6 +19,8 @@ Quartile, a compiled language for data
   quartile test FILE            run the tests in it
   quartile build FILE           make a program of it that runs without Quartile
   quartile report FILE          run it, and make a web page of everything it shows
+  quartile explain FILE [NAME]  show which files and steps the columns of its results come from,
+                                or the whole way of one column or variable
   quartile schema FILE          write down what its data files look like, for `--schema`
   quartile inspect FILE [NAME]  show what is in a file and what looks wrong with it; NAME is a
                                 sheet of an Excel file or a table of a database
@@ -213,6 +215,14 @@ fn start() -> ExitCode {
             }
         }
         ["report", file] => report(file, folder.as_deref(), out, !no_script, options(Mode::Run)),
+        ["explain", file, ref column @ ..] if column.len() < 2 => {
+            let Some(src) = read(file) else { return ExitCode::from(2) };
+            let dir = folder_of(file, folder.as_deref());
+            match quartile::explain(file, &src, dir, options(Mode::Check), column.first().copied()) {
+                true => ExitCode::SUCCESS,
+                false => ExitCode::FAILURE,
+            }
+        }
         ["schema", file] => describe(file, folder.as_deref(), out),
         ["inspect", file, ref part @ ..] if part.len() < 2 => {
             match quartile::inspect(Path::new(file), part.first().copied()) {
