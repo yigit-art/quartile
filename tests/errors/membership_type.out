@@ -3,4 +3,3 @@ error: this is int, but the other side is str
   |
 1 | print("Lima" in ["Osaka", 1])
   |                           ^
-  = help: `to_int("Lima") ?? 0` reads the text as a number, with 0 for what is not one; `"1"` in quotes is a text
